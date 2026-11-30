@@ -5,6 +5,10 @@ import type { RegionContent } from "./CMakeRegions.js";
 
 export const projectCMakePath = "source/generated/Project.cmake";
 
+//What Roux generates for RetroFuturaGUI. Its prefabs' and its own styles' C++ (and roux schema's Schema.json). In the
+//project, as RetroFuturaGUI is a submodule Roux never writes to. The library compiles it from here
+export const libraryGeneratedFolder = "source/generated/RetroFuturaGUI";
+
 //The value the project's CMakeLists.txt takes in LANG for the steps after a binding's library is built.
 const bindingLanguages: Record<string, string> = { "C#": "CSharp", "Python": "Python", "Rust": "Rust" };
 
@@ -119,6 +123,9 @@ export function projectCMakeText(values: ProjectValues, files: ProjectFiles): st
         "set(RETROFUTURAGUI_ROYALTY_FREE_CODECS_ONLY " + (values.allowNonRoyaltyFreeCodecs ? "OFF" : "ON") + ")",
         //Feature names are from a fixed list, so the ; between them stays a list separator.
         "set(ROUX_FEATURES \"" + values.features.join(";") + "\")",
+        "# The C++ Roux generates for RetroFuturaGUI, its prefabs' and its own styles', kept in the project and compiled by the",
+        "# library: Roux never writes into RetroFuturaGUI.",
+        "set(RETROFUTURAGUI_GENERATED_DIR " + projectPath(libraryGeneratedFolder) + ")",
         "",
         "# The project's own files are found while building, so a new one needs no Generate. Hidden folders and other",
         "# tools' output (a C# project's bin/ and obj/, ...) are left out.",

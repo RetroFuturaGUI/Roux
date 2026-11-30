@@ -3,9 +3,12 @@ import type { Document, Element, Value } from "../bechaml/Syntax.js";
 import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import { CppWriter, generatedMark, MarkupGenerator, type Statement } from "./MarkupGenerator.js";
+import { libraryGeneratedFolder } from "./ProjectCMake.js";
 
 export const generatedStylesFolder = "source/generated/impl/Styles";
-export const libraryStylesFolder = "source/Styling/generated"; //inside RetroFuturaGUI, which compiles it
+//RetroFuturaGUI's own flavors and Aesthetics. In the project, as RetroFuturaGUI is a submodule Roux never writes to. The
+//library compiles them from there, through RETROFUTURAGUI_GENERATED_DIR
+export const libraryStylesFolder = libraryGeneratedFolder + "/Styles";
 export const libraryStylesHeader = "RetroFuturaGuiStyles.hpp";
 
 //A style file: <Flavors> holding <Flavor Name="…"> entries (.bechaml/Plan.md 6), or an <Aesthetic Name="…"> holding entries
@@ -17,13 +20,14 @@ export interface StyleInput
     readonly document: Document;
 }
 
-//Where a style file's C++ goes: the project's generated folder, or RetroFuturaGUI's own, checked into the library (7.1)
+//Where a style file's C++ goes: the project's generated folder, or the one for RetroFuturaGUI's own styles (7.1), which
+//is in the project as well
 export interface StyleTarget
 {
     readonly namespace: string;
     readonly outputFolder: string; //Absolute
     readonly header: string; //Declares RegisterStyles and the register functions
-    readonly isLibrary: boolean; //Checked into RetroFuturaGUI, so its #line names files relative to it, the same on every machine
+    readonly isLibrary: boolean; //RetroFuturaGUI's own styles, which the library compiles and Start registers first
     readonly flavorNames?: ReadonlySet<string>; //The flavors an Aesthetic's entries may borrow; left out, none are checked
 }
 
@@ -32,9 +36,9 @@ export function projectStyleTarget(folder: string, namespace: string, flavorName
     return { namespace: namespace, outputFolder: path.join(folder, ...generatedStylesFolder.split("/")), header: "Styles.hpp", isLibrary: false, flavorNames: flavorNames };
 }
 
-export function libraryStyleTarget(libraryFolder: string, flavorNames?: ReadonlySet<string>): StyleTarget
+export function libraryStyleTarget(folder: string, flavorNames?: ReadonlySet<string>): StyleTarget
 {
-    return { namespace: "RetroFuturaGUI", outputFolder: path.join(libraryFolder, ...libraryStylesFolder.split("/")), header: libraryStylesHeader, isLibrary: true, flavorNames: flavorNames };
+    return { namespace: "RetroFuturaGUI", outputFolder: path.join(folder, ...libraryStylesFolder.split("/")), header: libraryStylesHeader, isLibrary: true, flavorNames: flavorNames };
 }
 
 export interface StyleResult
@@ -58,7 +62,7 @@ export function stylesFiles(target: StyleTarget, registerFunctions: readonly str
     const brief = target.isLibrary
         ? "Writes RetroFuturaGUI's own flavors and Aesthetics into StylingManager. Start calls it before the project's RegisterStyles."
         : "Writes every flavor and Aesthetic of the project's style files into StylingManager. Start calls it before the first window.";
-    const mark = generatedMark + (target.isLibrary ? ". GenerateLibrary rewrites it." : ". Generate rewrites it.");
+    const mark = generatedMark + ". Generate rewrites it.";
     const header =
     [
         mark,
@@ -141,10 +145,8 @@ class StylesGenerator extends MarkupGenerator
         const stem = path.basename(this._input.file).replace(/\.bechaml$/i, "");
         const registerFunction = ("Aesthetic" === kind ? "RegisterAesthetic" : "RegisterFlavors") + stem.replace(/\W/g, "_");
         const sourceFile = path.join(this._target.outputFolder, stem + ("Aesthetic" === kind ? "_aesthetic.cpp" : "_flavors.cpp"));
-        const writer = this._target.isLibrary
-            ? new CppWriter(path.basename(sourceFile), path.relative(path.dirname(sourceFile), this._input.file))
-            : new CppWriter(sourceFile, this._input.file);
-        writer.write(generatedMark + " from " + this.markupPath() + ". " + (this._target.isLibrary ? "GenerateLibrary" : "Generate") + " rewrites it, so change the .bechaml instead.");
+        const writer = new CppWriter(sourceFile, this._input.file);
+        writer.write(generatedMark + " from " + this.markupPath() + ". Generate rewrites it, so change the .bechaml instead.");
         writer.write("#include \"" + this._target.header + "\"");
         writer.write("#include \"StylingManager.hpp\"");
 

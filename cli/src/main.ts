@@ -4,7 +4,7 @@ import { readdir, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import path from "node:path";
-import { Core, currentEnvironment, findClang, findProjectFolder, generateLibrary, generateProject, makeSchema } from "@retrofuturagui/roux-core";
+import { Core, currentEnvironment, findClang, findProjectFolder, generateProject, makeSchema, schemaPath } from "@retrofuturagui/roux-core";
 import { checkPaths } from "./Check.js";
 import { ServeHost } from "./ServeHost.js";
 
@@ -18,15 +18,13 @@ Commands:
   core --stdio [--project <folder>]      The core alone, for an IDE plugin: one JSON-RPC message per line on stdin, its
                                         answers and events, one per line, on stdout
   check [<file or folder>...]           Reports the errors in .bechaml files (in the current folder when none is named)
-  generate [--project <folder>]         Writes source/generated/Project.cmake and Roux's regions in CMakeLists.txt
-                                        from Project.bechaml (the scenes' C++ comes later)
+  generate [--project <folder>]         Writes source/generated/ and Roux's regions in CMakeLists.txt from Project.bechaml
+                                        and the .bechaml files: the project's and RetroFuturaGUI's (its prefabs and styles,
+                                        into source/generated/RetroFuturaGUI/, as Roux never writes into the library)
   schema [--project <folder>] [--build <folder>]
-                                        Writes RetroFuturaGUI/Schema.json from the library's headers through Clang, with
-                                        the flags of a configured build (the newest under build/ when none is named)
-  library <folder>                      Writes the C++ of RetroFuturaGUI's predefined prefabs (source/Prefabs/<Name>/generated/)
-                                        and of its own flavors and Aesthetics (source/Styling/generated/) from their
-                                        .bechaml files, with the library's Schema.json. RetroFuturaGUI's GenerateLibrary
-                                        script runs it
+                                        Writes source/generated/RetroFuturaGUI/Schema.json from RetroFuturaGUI's headers
+                                        through Clang, with the flags of a configured build (the newest under build/ when
+                                        none is named)
   build                                 Generate, configure and build (not built yet)
   run                                   Build, then start the program (not built yet)`;
 
@@ -46,8 +44,6 @@ async function main(args: string[]): Promise<number>
             return generate(options);
         case "schema":
             return schema(options);
-        case "library":
-            return library(options);
         case "build":
         case "run":
             console.error("roux " + command + " isn't built yet.");
@@ -194,35 +190,6 @@ async function serve(options: string[]): Promise<number>
     return 0;
 }
 
-//RetroFuturaGUI's GenerateLibrary. The library's predefined prefabs and its own styles, generated into the library, which compiles them
-async function library(options: string[]): Promise<number>
-{
-    if (1 !== options.length)
-    {
-        console.error("library takes <folder>, RetroFuturaGUI's.\n\n" + usage);
-        return 1;
-    }
-
-    const result = await generateLibrary(path.resolve(options[0] ?? ""));
-    const relative = (file: string) => path.relative(process.cwd(), file) || file;
-
-    for (const problem of result.problems)
-        console.log(relative(problem.file) + ":" + problem.line + ":" + problem.column + ": " + problem.severity + ": " + problem.message);
-
-    for (const file of result.written)
-        console.log("Wrote " + relative(file) + ".");
-
-    for (const file of result.removed)
-        console.log("Removed " + relative(file) + ".");
-
-    const failed = result.problems.some(problem => "error" === problem.severity);
-
-    if (!failed && 0 === result.written.length + result.removed.length)
-        console.log("Every prefab and style is up to date.");
-
-    return failed ? 1 : 0;
-}
-
 async function generate(options: string[]): Promise<number>
 {
     let projectFolder: string | undefined;
@@ -307,7 +274,7 @@ async function schema(options: string[]): Promise<number>
         return 1;
     }
 
-    const result = await makeSchema({ libraryFolder: path.join(folder, "RetroFuturaGUI"), compileCommandsFile: compileCommandsFile, clang: chosen.path });
+    const result = await makeSchema({ libraryFolder: path.join(folder, "RetroFuturaGUI"), file: path.join(folder, ...schemaPath.split("/")), compileCommandsFile: compileCommandsFile, clang: chosen.path });
 
     if (result.error)
     {

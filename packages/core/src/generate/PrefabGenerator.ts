@@ -4,14 +4,16 @@ import type { AssetKind } from "../project/Assets.js";
 import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import { builtInArguments, CppWriter, generatedMark, lowerFirst, valueTypes, type Statement } from "./MarkupGenerator.js";
+import { libraryGeneratedFolder } from "./ProjectCMake.js";
 import { SceneGenerator, type SceneInput, type WidgetNode } from "./SceneGenerator.js";
 
 //Generate's prefabs. A <Prefab> file and Schema.json become a struct, <Name>_prefab.hpp and .cpp, whose
 //Build adds the prefab to a container with the file's values and keeps a reference to each of its widgets. Scenes reuse it
 //for every instance they place. The project's prefabs go to source/generated/Prefabs/, RetroFuturaGUI's predefined ones to
-//their own folder's generated/, where GenerateLibrary writes them
+//source/generated/RetroFuturaGUI/Prefabs/: into the project too, since RetroFuturaGUI is a submodule Roux never writes to
 
 export const generatedPrefabsFolder = "source/generated/Prefabs";
+export const libraryPrefabsFolder = libraryGeneratedFolder + "/Prefabs";
 
 //A prefab as the scenes placing it need to know it
 export interface PrefabModel
@@ -39,7 +41,6 @@ export interface PrefabProject
     readonly schema: Schema;
     readonly assetFolders: readonly string[];
     readonly outputFolder: string; //Absolute.
-    readonly isLibrary: boolean; //Checked into RetroFuturaGUI, so its #line names files relative to it, the same on every machine
     readonly codeFolder: string; //Where the prefab's own code class goes, absolute. Its folder's code/, or beside a project's .bechaml
     readonly userHeader: string | undefined; //<Name>Code.hpp as it is now; undefined when it doesn't exist yet
     readonly userSource: string | undefined;
@@ -448,10 +449,7 @@ class PrefabGenerator extends SceneGenerator
 
     private prefabSourceText(file: string, build: Statement[], setups: { widget: WidgetNode; statements: Statement[] }[], connections: { widget: WidgetNode; statements: Statement[] }[]): string
     {
-        //RetroFuturaGUI's copy names the files relative to itself, so #line reads the same on every machine
-        const writer = this._prefabProject.isLibrary
-            ? new CppWriter(path.basename(file), path.relative(path.dirname(file), this._scene.file))
-            : new CppWriter(file, this._scene.file);
+        const writer = new CppWriter(file, this._scene.file);
         const name = this._prefabProject.namespace + "::" + this._name;
         const includes = ["\"" + this._name + "_prefab.hpp\"", ...(this.hasCode() ? ["\"" + this.codeName() + ".hpp\"", "<memory>"] : []), ...[...this._headers].filter(header => header.startsWith("<"))];
 

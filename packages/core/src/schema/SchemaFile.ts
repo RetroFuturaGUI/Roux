@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { schemaVersion, type Schema } from "./Schema.js";
@@ -8,12 +8,27 @@ import { bridgeNamespace, buildSchema, type AstNode } from "./SchemaBuilder.js";
 
 export const schemaFileName = "Schema.json";
 
+//Where roux schema writes it, relative to the project. In the project, since RetroFuturaGUI is a submodule Roux never
+//writes to. A Schema.json committed in RetroFuturaGUI is only read, while the project has none of its own
+export const schemaPath = "source/generated/RetroFuturaGUI/" + schemaFileName;
+
+//The Schema.json Generate reads. The project's, else the one committed in RetroFuturaGUI. The project's when neither exists
+export async function schemaFile(folder: string): Promise<string>
+{
+    const own = path.join(folder, ...schemaPath.split("/"));
+    const library = path.join(folder, "RetroFuturaGUI", schemaFileName);
+    const exists = async (file: string) => (await stat(file).catch(() => undefined))?.isFile() ?? false;
+
+    return await exists(own) || !await exists(library) ? own : library;
+}
+
 //The library's folders whose headers the schema reads; every class the generator may call is declared in them.
 const schemaFolders = ["Widgets", "Scenes", "Styling"];
 
 export interface SchemaRequest
 {
-    libraryFolder: string; //RetroFuturaGUI, holding source/.
+    libraryFolder: string; //RetroFuturaGUI, holding source/. Only read
+    file: string; //Where Schema.json goes: the project's schemaPath
     compileCommandsFile: string; //a configured build's compile_commands.json, for the library's includes and defines.
     clang: string; //clang-cl on Windows, clang elsewhere.
 }
@@ -28,11 +43,11 @@ export interface SchemaResult
     error?: string; //why no schema was made.
 }
 
-//roux schema: dumps the library's declarations through Clang and writes RetroFuturaGUI/Schema.json (Roux plan, 2.5).
+//roux schema: dumps the library's declarations through Clang and writes the project's Schema.json (Roux plan, 2.5)
 export async function makeSchema(request: SchemaRequest): Promise<SchemaResult>
 {
     const sourceFolder = path.join(request.libraryFolder, "source");
-    const file = path.join(request.libraryFolder, schemaFileName);
+    const file = request.file;
     const failed = (error: string): SchemaResult => ({ file: file, isWritten: false, classCount: 0, enumCount: 0, problems: [], error: error });
 
     const flags = await libraryFlags(request.compileCommandsFile, sourceFolder);
@@ -74,7 +89,10 @@ export async function makeSchema(request: SchemaRequest): Promise<SchemaResult>
         const isWritten = text !== await readFile(file, "utf8").catch(() => undefined);
 
         if (isWritten)
+        {
+            await mkdir(path.dirname(file), { recursive: true });
             await writeFile(file, text, "utf8");
+        }
 
         return { file: file, isWritten: isWritten, classCount: Object.keys(built.classes).length, enumCount: Object.keys(built.enums).length, problems: [...new Set(built.problems)] };
     }

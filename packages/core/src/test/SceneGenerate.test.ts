@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { generateLibrary, generateNeed, generateProject } from "../generate/Generator.js";
+import { generateNeed, generateProject } from "../generate/Generator.js";
 import { newProjectText } from "../project/ProjectFile.js";
 import { schemaVersion, type Schema, type SchemaClass } from "../schema/Schema.js";
 import { headersHash } from "../schema/SchemaFile.js";
@@ -410,6 +410,47 @@ test("generates a prefab once and places it in a scene, its entries in cascade o
         const messages = (await generateProject(folder)).problems.map(problem => path.basename(problem.file) + ":" + problem.line + ":" + problem.column + " " + problem.message);
         assert.ok(messages.includes("MenuScene.bechaml:15:13 Stepper has no widget named Nope: Root, Up, Level."), messages.join("\n"));
         assert.ok(messages.some(message => message.endsWith("Slider's MinValue needs the value type first: Type=\"F32\" or another of I8, I16, I32, I64, U8, U16, U32, U64, F32, F64.")), messages.join("\n"));
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("generates RetroFuturaGUI's prefabs into the project, and reports a code class of the library that lacks a slot instead of writing it", async () =>
+{
+    const folder = await sceneProject();
+    const library = path.join(folder, "RetroFuturaGUI");
+    const prefabFolder = path.join(library, "source", "Prefabs", "Stepper");
+    const libraryFiles = () => readdirSync(library, { recursive: true }).map(file => String(file).split(path.sep).join("/")).sort();
+
+    try
+    {
+        mkdirSync(path.join(prefabFolder, "code"), { recursive: true });
+        writeFileSync(path.join(prefabFolder, "Stepper.bechaml"), stepperPrefab.replace("<Prefab Name=\"Stepper\">", "<Prefab Name=\"Stepper\">\n    <Slot>void Moved()</Slot>").replace("OnClick=@Level.StepUp", "OnClick=Slots.Moved"));
+        const codeHeader = "#pragma once\n#include \"StepperCode_p.hpp\"\n\nnamespace RetroFuturaGUI::Prefabs\n{\n    class StepperCode final : public StepperCode_p\n    {\n    public:\n        explicit StepperCode(const Stepper& widgets) : StepperCode_p(widgets) {}\n\n    privateSlots:\n        void Moved() override;\n    };\n}\n";
+        writeFileSync(path.join(prefabFolder, "code", "StepperCode.hpp"), codeHeader);
+        writeFileSync(path.join(prefabFolder, "code", "StepperCode.cpp"), "#include \"StepperCode.hpp\"\n\nvoid RetroFuturaGUI::Prefabs::StepperCode::Moved()\n{\n}\n");
+        const before = libraryFiles();
+
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+        assert.deepEqual(libraryFiles(), before, "nothing is written into RetroFuturaGUI");
+        assert.deepEqual(result.written.map(file => path.relative(folder, file).split(path.sep).join("/")).filter(file => file.startsWith("source/generated/RetroFuturaGUI/")).sort(),
+        [
+            "source/generated/RetroFuturaGUI/Prefabs/StepperCode_p.hpp",
+            "source/generated/RetroFuturaGUI/Prefabs/Stepper_prefab.cpp",
+            "source/generated/RetroFuturaGUI/Prefabs/Stepper_prefab.hpp"
+        ]);
+        assert.ok(!read(folder, "source/generated/Project.cmake").includes("Stepper_prefab"), "the library compiles its prefabs, not the project");
+
+        //A slot the code class lacks is the library's to add: Roux reports it and writes nothing
+        writeFileSync(path.join(prefabFolder, "Stepper.bechaml"), readFileSync(path.join(prefabFolder, "Stepper.bechaml"), "utf8").replace("    <Slot>void Moved()</Slot>", "    <Slot>void Moved()</Slot>\n    <Slot>void Pressed()</Slot>").replace("OnClick=Slots.Moved", "OnClick=Slots.Pressed"));
+        const lacking = await generateProject(folder);
+        assert.deepEqual(lacking.problems.map(problem => path.basename(problem.file) + ": " + problem.message), ["StepperCode.hpp: The prefab's slots need this file of its code class changed, and Roux doesn't write into RetroFuturaGUI: add the slots there yourself.", "StepperCode.cpp: The prefab's slots need this file of its code class changed, and Roux doesn't write into RetroFuturaGUI: add the slots there yourself."]);
+        assert.deepEqual(lacking.written, []);
+        assert.equal(readFileSync(path.join(prefabFolder, "code", "StepperCode.hpp"), "utf8"), codeHeader);
+        assert.deepEqual(libraryFiles(), before, "nothing is written into RetroFuturaGUI");
     }
     finally
     {
@@ -1103,12 +1144,14 @@ test("lets an Aesthetic's entries borrow flavors and style the window naming it,
     }
 });
 
-test("generates RetroFuturaGUI's own flavors and Aesthetics into the library, registers them in Start before the project's, and checks names against them", async () =>
+test("generates RetroFuturaGUI's own flavors and Aesthetics into the project, never the library, registers them in Start before the project's, and checks names against them", async () =>
 {
     const folder = await windowProject(appWindow.replace("<Window Name=\"AppWindow\"", "<Window Name=\"AppWindow\" Aesthetic=Aesthetics.Neon"));
     const library = path.join(folder, "RetroFuturaGUI");
     const libraryFlavors = path.join(library, "source", "Flavors", "Neon.bechaml");
     const libraryAesthetic = path.join(library, "source", "Aesthetics", "Neon.bechaml");
+    const libraryGlow = path.join(library, "source", "Flavors", "Glow.bechaml");
+    const libraryFiles = () => readdirSync(library, { recursive: true }).map(file => String(file).split(path.sep).join("/")).sort();
 
     try
     {
@@ -1116,45 +1159,44 @@ test("generates RetroFuturaGUI's own flavors and Aesthetics into the library, re
         mkdirSync(path.dirname(libraryAesthetic), { recursive: true });
         writeFileSync(libraryFlavors, "<Flavors>\n    <Flavor Name=\"NeonFrame\">\n        <Background Colors=#22F0FF/>\n    </Flavor>\n    <Flavor Name=\"Frame\"/>\n</Flavors>\n");
         writeFileSync(libraryAesthetic, "<Aesthetic Name=\"Neon\">\n    <Button Flavors={ Flavors.NeonFrame }/>\n</Aesthetic>\n");
+        writeFileSync(libraryGlow, "<Flavors>\n    <Flavor Name=\"NeonGlow\"/>\n</Flavors>\n");
+        const before = libraryFiles();
 
-        const generated = await generateProject(folder);
-        assert.deepEqual(generated.problems.map(problem => problem.message), ["RetroFuturaGUI's generated styles are missing: run its GenerateLibrary."]);
-
-        const result = await generateLibrary(library);
+        const result = await generateProject(folder);
         assert.deepEqual(result.problems.map(problem => problem.severity + ": " + problem.message), ["warning: RetroFuturaGUI's flavor Frame doesn't start with the name of one of its Aesthetics (Neon), as the library's flavors do: NeonFrame."]);
-        assert.deepEqual(result.written.map(file => path.relative(library, file).split(path.sep).join("/")).sort(),
+        assert.deepEqual(libraryFiles(), before, "nothing is written into RetroFuturaGUI");
+        assert.deepEqual(result.written.map(file => path.relative(folder, file).split(path.sep).join("/")).filter(file => file.startsWith("source/generated/RetroFuturaGUI/")).sort(),
         [
-            "source/Styling/generated/Neon_aesthetic.cpp",
-            "source/Styling/generated/Neon_flavors.cpp",
-            "source/Styling/generated/RetroFuturaGuiStyles.cpp",
-            "source/Styling/generated/RetroFuturaGuiStyles.hpp"
+            "source/generated/RetroFuturaGUI/Styles/Glow_flavors.cpp",
+            "source/generated/RetroFuturaGUI/Styles/Neon_aesthetic.cpp",
+            "source/generated/RetroFuturaGUI/Styles/Neon_flavors.cpp",
+            "source/generated/RetroFuturaGUI/Styles/RetroFuturaGuiStyles.cpp",
+            "source/generated/RetroFuturaGUI/Styles/RetroFuturaGuiStyles.hpp"
         ]);
 
-        const aesthetic = read(library, "source/Styling/generated/Neon_aesthetic.cpp");
-        assert.ok(aesthetic.startsWith("//Generated by Roux from RetroFuturaGUI/source/Aesthetics/Neon.bechaml. GenerateLibrary rewrites it, so change the .bechaml instead.\n#include \"RetroFuturaGuiStyles.hpp\"\n"));
+        const aesthetic = read(folder, "source/generated/RetroFuturaGUI/Styles/Neon_aesthetic.cpp");
+        assert.ok(aesthetic.startsWith("//Generated by Roux from RetroFuturaGUI/source/Aesthetics/Neon.bechaml. Generate rewrites it, so change the .bechaml instead.\n#include \"RetroFuturaGuiStyles.hpp\"\n"));
         assert.ok(aesthetic.includes("void RetroFuturaGUI::RegisterAestheticNeon()\n"));
-        assert.ok(aesthetic.includes("#line 2 \"../../Aesthetics/Neon.bechaml\"\n"), "the library's copy names its files relative to itself");
-        assert.ok(read(library, "source/Styling/generated/RetroFuturaGuiStyles.cpp").includes("void RetroFuturaGUI::RegisterStyles()\n{\n    RegisterFlavorsNeon();\n    RegisterAestheticNeon();\n}\n"));
-        assert.deepEqual((await generateLibrary(library)).written, [], "an unchanged file isn't written again");
+        assert.ok(read(folder, "source/generated/RetroFuturaGUI/Styles/RetroFuturaGuiStyles.cpp").includes("void RetroFuturaGUI::RegisterStyles()\n{\n    RegisterFlavorsGlow();\n    RegisterFlavorsNeon();\n    RegisterAestheticNeon();\n}\n"));
 
-        assert.deepEqual((await generateProject(folder)).problems, []);
+        const projectCMake = read(folder, "source/generated/Project.cmake");
+        assert.ok(projectCMake.includes("set(RETROFUTURAGUI_GENERATED_DIR \"${PROJECT_SOURCE_DIR}/source/generated/RetroFuturaGUI\")"), "the library finds its generated code in the project");
+        assert.ok(!projectCMake.includes("RetroFuturaGUI/Styles"), "the library compiles its generated code, not the project");
+
         const start = read(folder, "source/generated/impl/Start.cpp");
         assert.ok(start.includes("#include \"Styles.hpp\"\n#include \"RetroFuturaGuiStyles.hpp\"\n"));
         assert.ok(start.includes("    RetroFuturaGUI::RegisterStyles(); //the library's own flavors and Aesthetics, before the project's\n    RegisterStyles();"));
         assert.ok(read(folder, "source/generated/impl/Windows/AppWindow_setup.cpp").includes("SetAesthetic(\"Neon\");"), "a window may name the library's Aesthetic");
 
-        writeFileSync(libraryAesthetic, "<Aesthetic Name=\"Neon\">\n    <Button Flavors={ Flavors.NeonFrame }/>\n    <AnyWidget/>\n</Aesthetic>\n");
         mkdirSync(path.join(folder, "source", "code", "Aesthetics"));
         writeFileSync(path.join(folder, "source", "code", "Aesthetics", "Neon.bechaml"), "<Aesthetic Name=\"Neon\"/>\n");
-        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.severity + ": " + problem.message).sort(),
-        [
-            "error: Another Aesthetic is named Neon already: " + path.join("RetroFuturaGUI", "source", "Aesthetics", "Neon.bechaml") + ".",
-            "warning: RetroFuturaGUI's generated styles are out of date: run its GenerateLibrary."
-        ].sort());
+        assert.ok((await generateProject(folder)).problems.some(problem => "Another Aesthetic is named Neon already: " + path.join("RetroFuturaGUI", "source", "Aesthetics", "Neon.bechaml") + "." === problem.message));
+        rmSync(path.join(folder, "source", "code", "Aesthetics"), { recursive: true });
 
-        rmSync(libraryAesthetic);
-        const removed = await generateLibrary(library);
-        assert.deepEqual(removed.removed.map(file => path.basename(file)), ["Neon_aesthetic.cpp"], "what Roux wrote for a style file that's gone goes too");
+        rmSync(libraryGlow);
+        const removed = await generateProject(folder);
+        assert.deepEqual(removed.removed.map(file => path.basename(file)), ["Glow_flavors.cpp"], "what Roux wrote for a style file that's gone goes too");
+        assert.deepEqual(libraryFiles(), before.filter(file => !file.endsWith("Flavors/Glow.bechaml")), "nothing is written into RetroFuturaGUI");
     }
     finally
     {
