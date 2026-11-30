@@ -86,7 +86,7 @@ export class SetupChecks
         run("Submodules", async () => checkSubmodules(chosenPath(await git), context.projectFolder));
         run("CMake", () => findCMake(env, context.requiredCMakeVersion, choices.CMake));
         run("Ninja", () => findNinja(env, choices.Ninja));
-        run("Compiler", () => findCompiler(env, choices.Compiler));
+        run("Compiler", () => findCompiler(env, choices.Compiler, context.platformSettings?.compiler));
 
         const vcpkg = run("VCPKG_ROOT", () => findVcpkg(env, choices.VCPKG_ROOT));
         const root = vcpkg.then(chosenPath);

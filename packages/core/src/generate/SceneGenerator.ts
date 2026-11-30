@@ -242,6 +242,7 @@ export class SceneGenerator extends MarkupGenerator
     protected _name = "";
     protected _usesForward = false;
     private readonly _loads = new Set<string>(); //The scenes its Slots.LoadScene(Scenes.X) load.
+    private readonly _sceneParts: Element[] = []; //The scene's own parts written on <Scene>, such as its <Background>
 
     constructor(scene: SceneInput, project: SceneProject)
     {
@@ -328,6 +329,13 @@ export class SceneGenerator extends MarkupGenerator
             if ("Layout" === child.name)
             {
                 this.error(child, "<Layout> isn't generated yet.");
+                continue;
+            }
+
+            //The scene's own parts, such as the <Background> it draws behind its widgets
+            if (this._schema.classes["Scene"]?.parts[child.name])
+            {
+                this._sceneParts.push(child);
                 continue;
             }
 
@@ -662,6 +670,9 @@ export class SceneGenerator extends MarkupGenerator
                 statements.push(...this.aestheticStatements(aesthetic, "_scene->"));
 
             statements.push(...this.attributeStatements(sceneClass, "Scene", attributes.filter(attribute => attribute !== aesthetic), "_scene->"));
+
+            for (const part of this._sceneParts)
+                statements.push(...this.partStatements(sceneClass, part, "_scene->"));
         }
 
         statements.push(

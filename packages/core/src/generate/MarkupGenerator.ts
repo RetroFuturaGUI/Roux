@@ -746,12 +746,23 @@ export abstract class MarkupGenerator
         return statements;
     }
 
+    //Why Flavors= can't go on an element of the class, or undefined where it can: on a widget and a model's mesh
+    protected flavorsMistake(schemaClass: SchemaClass): string | undefined
+    {
+        if ("widget" === schemaClass.role || "named" === schemaClass.role)
+            return undefined;
+
+        return "Flavors go on a widget or a model's mesh, and reach its parts from there.";
+    }
+
     //Flavors={ Flavors.Primary, Flavors.Wide } on a widget. Each added in its order, the first winning over the later ones
     private flavorStatements(schemaClass: SchemaClass, attribute: Attribute, target: string): Statement[]
     {
-        if ("widget" !== schemaClass.role && "named" !== schemaClass.role)
+        const mistake = this.flavorsMistake(schemaClass);
+
+        if (mistake)
         {
-            this.error(attribute, "Flavors go on a widget or a model's mesh, and reach its parts from there.");
+            this.error(attribute, mistake);
             return [];
         }
 

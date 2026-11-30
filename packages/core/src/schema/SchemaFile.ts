@@ -97,10 +97,15 @@ export async function headersHash(sourceFolder: string): Promise<string>
 {
     const hash = createHash("sha256");
 
-    //The predefined prefabs' code is generated from Schema.json, so it never makes Schema.json stale
-    const isPrefab = (header: string) => path.relative(sourceFolder, header).split(path.sep)[0] === "Prefabs";
+    //The predefined prefabs' code and the library's own styles (Styling/generated) are generated from Schema.json, so they
+    //never make Schema.json stale
+    const isGenerated = (header: string) =>
+    {
+        const parts = path.relative(sourceFolder, header).split(path.sep);
+        return "Prefabs" === parts[0] || ("Styling" === parts[0] && "generated" === parts[1]);
+    };
 
-    for (const header of (await filesUnder(sourceFolder, ".hpp")).filter(header => !isPrefab(header)))
+    for (const header of (await filesUnder(sourceFolder, ".hpp")).filter(header => !isGenerated(header)))
     {
         hash.update(path.relative(sourceFolder, header).split(path.sep).join("/") + "\n");
         hash.update(await readFile(header));

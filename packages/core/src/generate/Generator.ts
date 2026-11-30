@@ -15,7 +15,7 @@ import { generatedMark } from "./MarkupGenerator.js";
 import { generatePrefab, generatedPrefabsFolder, prefabName, type PrefabModel, type PrefabProject } from "./PrefabGenerator.js";
 import { generateScene, generatedSceneBase, sceneName, type SceneInput } from "./SceneGenerator.js";
 import { generatedWindowBase, generateWindow, startFiles } from "./WindowGenerator.js";
-import { generateStyles, stylesFiles, type StyleInput } from "./StylesGenerator.js";
+import { generateStyles, libraryStylesFolder, libraryStyleTarget, projectStyleTarget, stylesFiles, type StyleInput, type StyleTarget } from "./StylesGenerator.js";
 
 export interface GenerateProblem
 {
@@ -76,9 +76,10 @@ async function inputsText(folder: string): Promise<string>
     const markup = (await markupFiles(folder)).map(file => path.relative(folder, file).split(path.sep).join("/"));
     const companions = markup.flatMap(file => [".hpp", ".cpp"].map(extension => file.replace(/\.bechaml$/, extension)));
 
-    const libraryPrefabs = (await libraryPrefabFiles(path.join(folder, "RetroFuturaGUI"))).map(file => path.relative(folder, file).split(path.sep).join("/"));
+    const libraryFolder = path.join(folder, "RetroFuturaGUI");
+    const libraryInputs = [...await libraryPrefabFiles(libraryFolder), ...await libraryStyleFiles(libraryFolder)].map(file => path.relative(folder, file).split(path.sep).join("/"));
 
-    for (const file of [...inputFiles, ...markup, ...companions, ...libraryPrefabs])
+    for (const file of [...inputFiles, ...markup, ...companions, ...libraryInputs])
     {
         const bytes = await readFile(path.join(folder, ...file.split("/"))).catch(() => undefined);
         hashes[file] = bytes ? createHash("sha256").update(bytes).digest("hex") : "";
@@ -148,31 +149,20 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
         return outputs;
     }
 
-    //The flavors and Aesthetics first, so every scene, prefab and window can check the ones it names. A name is the project's once
-    const flavorNames = new Map<string, string>();
-    const aestheticNames = new Map<string, string>();
-    const registerFunctions: string[] = [];
+    //The flavors and Aesthetics first, so every scene, prefab and window can check the ones it names. RetroFuturaGUI's, whose
+    //code GenerateLibrary writes into the library, so a stale copy is only reported, then the project's. A name is one file's only
+    const styleNames: StyleNames = { flavors: new Map(), aesthetics: new Map() };
+    const library = await libraryStyles(path.join(folder, "RetroFuturaGUI"), folder, schema, styleNames, problems);
+    const libraryFiles = await Promise.all([...library.outputs].map(async ([file, text]) => ({ file: file, existing: await readText(file), text: text })));
+    const missing = libraryFiles.find(output => undefined === output.existing);
+    const stale = libraryFiles.find(output => output.text !== output.existing);
 
-    for (const styleFile of styleFiles)
-    {
-        const result = generateStyles(styleFile, folder, namespace, schema, assetFolders);
-        const known = "Aesthetic" === result.kind ? aestheticNames : flavorNames;
-        problems.push(...result.problems);
-        result.outputs.forEach((text, file) => outputs.set(file, text));
+    if (missing || stale)
+        problems.push({ file: (missing ?? stale)?.file ?? folder, line: 1, column: 1, severity: missing ? "error" : "warning", message: "RetroFuturaGUI's generated styles are " + (missing ? "missing" : "out of date") + ": run its GenerateLibrary." });
 
-        if (result.registerFunction)
-            registerFunctions.push(result.registerFunction);
-
-        for (const { name } of result.names)
-        {
-            const other = known.get(name);
-
-            if (undefined !== other)
-                problems.push({ file: styleFile.file, line: 1, column: 1, severity: "error", message: ("Aesthetic" === result.kind ? "Another Aesthetic is named " : "Another Flavors file names a flavor ") + name + " already: " + other + "." });
-            else
-                known.set(name, path.relative(folder, styleFile.file));
-        }
-    }
+    const registerFunctions = generateStyleFiles(styleFiles, folder, schema, assetFolders, flavorNames => projectStyleTarget(folder, namespace, flavorNames), styleNames, problems, outputs);
+    const flavorNames = styleNames.flavors;
+    const aestheticNames = styleNames.aesthetics;
 
     const prefabs = await prefabModels(folder, namespace, schema, assetFolders, projectPrefabs, problems, outputs);
     const names = new Map<string, string>();
@@ -264,13 +254,13 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
         const start = [...windowNames].find(([, file]) => file === startFile)?.[0];
 
         if (start)
-            startFiles(folder, namespace, start, projectFileName).forEach((text, file) => outputs.set(file, text));
+            startFiles(folder, namespace, start, projectFileName, library.hasStyles).forEach((text, file) => outputs.set(file, text));
         else
             startWindowMistake("<StartWindow> names " + startWindow + ", which isn't a window file that could be generated.");
     }
     //Start calls RegisterStyles, and every Flavors file's source is declared in Styles.hpp
     if (startWindow || 0 < styleFiles.length)
-        stylesFiles(folder, namespace, registerFunctions).forEach((text, file) => outputs.set(file, text));
+        stylesFiles(projectStyleTarget(folder, namespace), registerFunctions).forEach((text, file) => outputs.set(file, text));
 
     const generated = path.join(folder, ...generatedFolder.split("/")) + path.sep;
 
@@ -304,6 +294,77 @@ async function libraryPrefabFiles(libraryFolder: string): Promise<string[]>
     return files;
 }
 
+//RetroFuturaGUI's own style files (.bechaml/Plan.md 7.1): its flavors in source/Flavors/, its Aesthetics in source/Aesthetics/
+async function libraryStyleFiles(libraryFolder: string): Promise<string[]>
+{
+    const files: string[] = [];
+
+    for (const kind of ["Flavors", "Aesthetics"])
+    {
+        const kindFolder = path.join(libraryFolder, "source", kind);
+        const entries = await readdir(kindFolder, { withFileTypes: true }).catch(() => []);
+
+        for (const entry of entries.filter(candidate => candidate.isFile() && ".bechaml" === path.extname(candidate.name).toLowerCase()).sort((left, right) => byName(left.name, right.name)))
+            files.push(path.join(kindFolder, entry.name));
+    }
+
+    return files;
+}
+
+//Every flavor and Aesthetic known so far, by name, with the file defining it relative to the project
+interface StyleNames
+{
+    readonly flavors: Map<string, string>;
+    readonly aesthetics: Map<string, string>;
+}
+
+//Generates style files for one target and adds their names to the known ones, a name given twice being an error. The
+//Flavors files go first, so an Aesthetic's entries are checked against every flavor they may borrow. Returns the
+//functions RegisterStyles calls
+function generateStyleFiles(inputs: readonly StyleInput[], folder: string, schema: Schema, assetFolders: readonly string[], target: (flavorNames: ReadonlySet<string>) => StyleTarget, names: StyleNames, problems: GenerateProblem[], outputs: Map<string, string>): string[]
+{
+    const registerFunctions: string[] = [];
+    const isAesthetic = (input: StyleInput) => "Aesthetic" === input.document.root?.name;
+
+    for (const input of [...inputs.filter(candidate => !isAesthetic(candidate)), ...inputs.filter(isAesthetic)])
+    {
+        const result = generateStyles(input, folder, schema, assetFolders, target(new Set(names.flavors.keys())));
+        const known = "Aesthetic" === result.kind ? names.aesthetics : names.flavors;
+        problems.push(...result.problems);
+        result.outputs.forEach((text, file) => outputs.set(file, text));
+
+        if (result.registerFunction)
+            registerFunctions.push(result.registerFunction);
+
+        for (const { name } of result.names)
+        {
+            const other = known.get(name);
+
+            if (undefined !== other)
+                problems.push({ file: input.file, line: 1, column: 1, severity: "error", message: ("Aesthetic" === result.kind ? "Another Aesthetic is named " : "Another Flavors file names a flavor ") + name + " already: " + other + "." });
+            else
+                known.set(name, path.relative(folder, input.file));
+        }
+    }
+
+    return registerFunctions;
+}
+
+//RetroFuturaGUI's own flavors and Aesthetics, as GenerateLibrary writes them into source/Styling/generated/, with
+//RegisterStyles in RetroFuturaGuiStyles.cpp. Their names go into names. Nothing when the library has no style files
+async function libraryStyles(libraryFolder: string, folder: string, schema: Schema, names: StyleNames, problems: GenerateProblem[]): Promise<{ outputs: Map<string, string>; hasStyles: boolean }>
+{
+    const outputs = new Map<string, string>();
+    const inputs = await readInputs(await libraryStyleFiles(libraryFolder), problems);
+
+    if (0 === inputs.length)
+        return { outputs: outputs, hasStyles: false };
+
+    const registerFunctions = generateStyleFiles(inputs, folder, schema, [], flavorNames => libraryStyleTarget(libraryFolder, flavorNames), names, problems, outputs);
+    stylesFiles(libraryStyleTarget(libraryFolder), registerFunctions).forEach((text, file) => outputs.set(file, text));
+    return { outputs: outputs, hasStyles: true };
+}
+
 async function readInputs(files: readonly string[], problems: GenerateProblem[]): Promise<SceneInput[]>
 {
     const inputs: SceneInput[] = [];
@@ -323,7 +384,7 @@ async function readInputs(files: readonly string[], problems: GenerateProblem[])
 
 //What the library's predefined prefabs generate: their code goes to their own folder's generated/, as RetroFuturaGUI
 //compiles it. The folder is the project's (the one holding RetroFuturaGUI), so their files read the same from Generate
-//and from GeneratePrefabs.
+//and from GenerateLibrary
 async function libraryPrefabProject(folder: string, schema: Schema, input: SceneInput, problems: GenerateProblem[]): Promise<PrefabProject>
 {
     const prefabFolder = path.dirname(input.file);
@@ -348,8 +409,8 @@ async function prefabCode(codeFolder: string, input: SceneInput, problems: Gener
     return { codeFolder: codeFolder, userHeader: await read(path.join(codeFolder, name + "Code.hpp")), userSource: await read(path.join(codeFolder, name + "Code.cpp")) };
 }
 
-//Every prefab a scene may place, by name: RetroFuturaGUI's, whose code GeneratePrefabs writes into the library, so a stale
-//copy is only reported, and the project's, whose code goes to source/generated/Prefabs/ with the scenes'.
+//Every prefab a scene may place, by name: RetroFuturaGUI's, whose code GenerateLibrary writes into the library, so a stale
+//copy is only reported, and the project's, whose code goes to source/generated/Prefabs/ with the scenes'
 async function prefabModels(folder: string, namespace: string, schema: Schema, assetFolders: readonly string[], projectPrefabs: readonly SceneInput[], problems: GenerateProblem[], outputs: Map<string, string>): Promise<Map<string, PrefabModel>>
 {
     const models = new Map<string, PrefabModel>();
@@ -376,7 +437,7 @@ async function prefabModels(folder: string, namespace: string, schema: Schema, a
             if (text === await readText(file))
                 continue;
 
-            problems.push({ file: input.file, line: 1, column: 1, severity: "warning", message: "RetroFuturaGUI's generated code of the " + result.model.name + " prefab is out of date: run its GeneratePrefabs." });
+            problems.push({ file: input.file, line: 1, column: 1, severity: "warning", message: "RetroFuturaGUI's generated code of the " + result.model.name + " prefab is out of date: run its GenerateLibrary." });
             break;
         }
 
@@ -397,9 +458,11 @@ async function prefabModels(folder: string, namespace: string, schema: Schema, a
     return models;
 }
 
-//GeneratePrefabs (roux prefabs --library): RetroFuturaGUI's predefined prefabs become their C++ in source/Prefabs/<Name>/
-//generated/, with the library's Schema.json. Nothing is written while one has an error, and an unchanged file isn't written.
-export async function generateLibraryPrefabs(libraryFolder: string): Promise<{ problems: GenerateProblem[]; written: string[] }>
+//GenerateLibrary (roux library <folder>): RetroFuturaGUI's predefined prefabs become their C++ in source/Prefabs/<Name>/
+//generated/, and its own flavors and Aesthetics theirs in source/Styling/generated/, with the library's Schema.json.
+//Nothing is written while one has an error, and an unchanged file isn't written. A style file Roux wrote for a style file
+//that's gone is removed
+export async function generateLibrary(libraryFolder: string): Promise<{ problems: GenerateProblem[]; written: string[]; removed: string[] }>
 {
     const problems: GenerateProblem[] = [];
     const schemaFile = path.join(libraryFolder, schemaFileName);
@@ -409,10 +472,11 @@ export async function generateLibraryPrefabs(libraryFolder: string): Promise<{ p
     if (!schema || schemaVersion !== schema.schemaVersion)
     {
         problems.push({ file: schemaFile, line: 1, column: 1, severity: "error", message: schema ? "Schema.json was made by another Roux: run roux schema." : "Schema.json is missing: run roux schema." });
-        return { problems: problems, written: [] };
+        return { problems: problems, written: [], removed: [] };
     }
 
-    const folder = path.dirname(path.resolve(libraryFolder));
+    libraryFolder = path.resolve(libraryFolder);
+    const folder = path.dirname(libraryFolder);
     const outputs = new Map<string, string>();
 
     for (const input of await readInputs(await libraryPrefabFiles(libraryFolder), problems))
@@ -420,6 +484,18 @@ export async function generateLibraryPrefabs(libraryFolder: string): Promise<{ p
         const result = generatePrefab(input, await libraryPrefabProject(folder, schema, input, problems));
         problems.push(...result.problems);
         result.outputs.forEach((text, file) => outputs.set(file, text));
+    }
+
+    const styleNames: StyleNames = { flavors: new Map(), aesthetics: new Map() };
+    (await libraryStyles(libraryFolder, folder, schema, styleNames, problems)).outputs.forEach((text, file) => outputs.set(file, text));
+
+    //The library's flavors start with the name of the Aesthetic they're made for (7.1), so a project's names rarely clash
+    const aestheticNames = [...styleNames.aesthetics.keys()];
+
+    for (const [name, file] of styleNames.flavors)
+    {
+        if (!aestheticNames.some(aesthetic => name.startsWith(aesthetic)))
+            problems.push({ file: path.join(folder, file), line: 1, column: 1, severity: "warning", message: "RetroFuturaGUI's flavor " + name + " doesn't start with the name of one of its Aesthetics" + (aestheticNames.length ? " (" + aestheticNames.join(", ") + ")" : "") + ", as the library's flavors do: " + (aestheticNames[0] ?? "Synthwave") + name + "." });
     }
 
     //A file in generated/ that Roux didn't write is someone's work: it stays, and nothing is written. The code class in code/
@@ -433,7 +509,7 @@ export async function generateLibraryPrefabs(libraryFolder: string): Promise<{ p
     }
 
     if (problems.some(problem => "error" === problem.severity))
-        return { problems: problems, written: [] };
+        return { problems: problems, written: [], removed: [] };
 
     const written: string[] = [];
 
@@ -447,7 +523,22 @@ export async function generateLibraryPrefabs(libraryFolder: string): Promise<{ p
         written.push(file);
     }
 
-    return { problems: problems, written: written };
+    //What Roux wrote for a flavor or an Aesthetic file that's gone would still be compiled
+    const removed: string[] = [];
+    const stylesFolder = path.join(libraryFolder, ...libraryStylesFolder.split("/"));
+
+    for (const entry of await readdir(stylesFolder, { withFileTypes: true }).catch(() => []))
+    {
+        const file = path.join(stylesFolder, entry.name);
+
+        if (!entry.isFile() || outputs.has(file) || !(await readText(file))?.startsWith(generatedMark))
+            continue;
+
+        await rm(file);
+        removed.push(file);
+    }
+
+    return { problems: problems, written: written, removed: removed };
 }
 
 //Generate's first part (Roux plan, 6.1 and 6.2): Project.bechaml becomes source/generated/Project.cmake and Roux's

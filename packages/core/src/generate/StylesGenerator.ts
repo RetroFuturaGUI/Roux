@@ -5,6 +5,8 @@ import type { GenerateProblem } from "./Generator.js";
 import { CppWriter, generatedMark, MarkupGenerator, type Statement } from "./MarkupGenerator.js";
 
 export const generatedStylesFolder = "source/generated/impl/Styles";
+export const libraryStylesFolder = "source/Styling/generated"; //inside RetroFuturaGUI, which compiles it
+export const libraryStylesHeader = "RetroFuturaGuiStyles.hpp";
 
 //A style file: <Flavors> holding <Flavor Name="…"> entries (.bechaml/Plan.md 6), or an <Aesthetic Name="…"> holding entries
 //by widget type (7)
@@ -13,6 +15,26 @@ export interface StyleInput
     readonly file: string; //Absolute.
     readonly text: string;
     readonly document: Document;
+}
+
+//Where a style file's C++ goes: the project's generated folder, or RetroFuturaGUI's own, checked into the library (7.1)
+export interface StyleTarget
+{
+    readonly namespace: string;
+    readonly outputFolder: string; //Absolute
+    readonly header: string; //Declares RegisterStyles and the register functions
+    readonly isLibrary: boolean; //Checked into RetroFuturaGUI, so its #line names files relative to it, the same on every machine
+    readonly flavorNames?: ReadonlySet<string>; //The flavors an Aesthetic's entries may borrow; left out, none are checked
+}
+
+export function projectStyleTarget(folder: string, namespace: string, flavorNames?: ReadonlySet<string>): StyleTarget
+{
+    return { namespace: namespace, outputFolder: path.join(folder, ...generatedStylesFolder.split("/")), header: "Styles.hpp", isLibrary: false, flavorNames: flavorNames };
+}
+
+export function libraryStyleTarget(libraryFolder: string, flavorNames?: ReadonlySet<string>): StyleTarget
+{
+    return { namespace: "RetroFuturaGUI", outputFolder: path.join(libraryFolder, ...libraryStylesFolder.split("/")), header: libraryStylesHeader, isLibrary: true, flavorNames: flavorNames };
 }
 
 export interface StyleResult
@@ -24,24 +46,27 @@ export interface StyleResult
     readonly problems: GenerateProblem[];
 }
 
-export function generateStyles(input: StyleInput, folder: string, namespace: string, schema: Schema, assetFolders: readonly string[]): StyleResult
+export function generateStyles(input: StyleInput, folder: string, schema: Schema, assetFolders: readonly string[], target: StyleTarget): StyleResult
 {
-    return new StylesGenerator(input, folder, namespace, schema, assetFolders).generate();
+    return new StylesGenerator(input, folder, schema, assetFolders, target).generate();
 }
 
-//Styles.hpp and Styles.cpp: RegisterStyles, which Start calls before the first window is built, so every widget finds its
-//flavors and its Aesthetic's entries in StylingManager from its first frame on.
-export function stylesFiles(folder: string, namespace: string, registerFunctions: readonly string[]): Map<string, string>
+//RegisterStyles' header and source, which Start calls before the first window is built, so every widget finds its
+//flavors and its Aesthetic's entries in StylingManager from its first frame on: RetroFuturaGUI's own first, then the project's.
+export function stylesFiles(target: StyleTarget, registerFunctions: readonly string[]): Map<string, string>
 {
-    const folderPath = path.join(folder, ...generatedStylesFolder.split("/"));
+    const brief = target.isLibrary
+        ? "Writes RetroFuturaGUI's own flavors and Aesthetics into StylingManager. Start calls it before the project's RegisterStyles."
+        : "Writes every flavor and Aesthetic of the project's style files into StylingManager. Start calls it before the first window.";
+    const mark = generatedMark + (target.isLibrary ? ". GenerateLibrary rewrites it." : ". Generate rewrites it.");
     const header =
     [
-        generatedMark + ". Generate rewrites it.",
+        mark,
         "#pragma once",
         "",
-        "namespace " + namespace,
+        "namespace " + target.namespace,
         "{",
-        "    /// @brief Writes every flavor and Aesthetic of the project's style files into StylingManager. Start calls it before the first window.",
+        "    /// @brief " + brief,
         "    void RegisterStyles();",
         "",
         ...registerFunctions.map(name => "    void " + name + "();"),
@@ -51,29 +76,38 @@ export function stylesFiles(folder: string, namespace: string, registerFunctions
 
     const source =
     [
-        generatedMark + ". Generate rewrites it.",
-        "#include \"Styles.hpp\"",
+        mark,
+        "#include \"" + target.header + "\"",
         "",
-        "void " + namespace + "::RegisterStyles()",
+        "void " + target.namespace + "::RegisterStyles()",
         "{",
         ...registerFunctions.map(name => "    " + name + "();"),
         "}",
         ""
     ];
 
-    return new Map([[path.join(folderPath, "Styles.hpp"), header.join("\n")], [path.join(folderPath, "Styles.cpp"), source.join("\n")]]);
+    const sourceFile = target.header.replace(/\.hpp$/, ".cpp");
+    return new Map([[path.join(target.outputFolder, target.header), header.join("\n")], [path.join(target.outputFolder, sourceFile), source.join("\n")]]);
 }
 
 class StylesGenerator extends MarkupGenerator
 {
     private readonly _input: StyleInput;
-    private readonly _namespace: string;
+    private readonly _target: StyleTarget;
+    private _isInAesthetic = false; //While an Aesthetic's entries are written, which may borrow flavors
 
-    constructor(input: StyleInput, folder: string, namespace: string, schema: Schema, assetFolders: readonly string[])
+    constructor(input: StyleInput, folder: string, schema: Schema, assetFolders: readonly string[], target: StyleTarget)
     {
         super(input.file, input.text, folder, schema, assetFolders);
         this._input = input;
-        this._namespace = namespace;
+        this._target = target;
+        this._flavorNames = target.flavorNames;
+    }
+
+    //An Aesthetic's entries borrow flavors (.bechaml/Plan.md 7). A flavor doesn't
+    protected flavorsMistake(): string | undefined
+    {
+        return this._isInAesthetic ? undefined : "A flavor doesn't borrow other flavors; an Aesthetic's entries do.";
     }
 
     generate(): StyleResult
@@ -98,6 +132,7 @@ class StylesGenerator extends MarkupGenerator
             return result(undefined);
         }
 
+        this._isInAesthetic = "Aesthetic" === kind;
         const blocks = "Aesthetic" === kind ? this.aestheticBlocks(root, flavorClass, names) : this.flavorBlocks(root, flavorClass, names);
 
         if (this.hasErrors())
@@ -105,17 +140,19 @@ class StylesGenerator extends MarkupGenerator
 
         const stem = path.basename(this._input.file).replace(/\.bechaml$/i, "");
         const registerFunction = ("Aesthetic" === kind ? "RegisterAesthetic" : "RegisterFlavors") + stem.replace(/\W/g, "_");
-        const sourceFile = path.join(this._folder, ...generatedStylesFolder.split("/"), stem + ("Aesthetic" === kind ? "_aesthetic.cpp" : "_flavors.cpp"));
-        const writer = new CppWriter(sourceFile, this._input.file);
-        writer.write(generatedMark + " from " + path.relative(this._folder, this._input.file).split(path.sep).join("/") + ". Generate rewrites it, so change the .bechaml instead.");
-        writer.write("#include \"Styles.hpp\"");
+        const sourceFile = path.join(this._target.outputFolder, stem + ("Aesthetic" === kind ? "_aesthetic.cpp" : "_flavors.cpp"));
+        const writer = this._target.isLibrary
+            ? new CppWriter(path.basename(sourceFile), path.relative(path.dirname(sourceFile), this._input.file))
+            : new CppWriter(sourceFile, this._input.file);
+        writer.write(generatedMark + " from " + this.markupPath() + ". " + (this._target.isLibrary ? "GenerateLibrary" : "Generate") + " rewrites it, so change the .bechaml instead.");
+        writer.write("#include \"" + this._target.header + "\"");
         writer.write("#include \"StylingManager.hpp\"");
 
         for (const header of [...this._headers].sort())
             writer.write(header.startsWith("<") ? "#include " + header : "#include \"" + header + "\"");
 
         writer.write("");
-        writer.write("void " + this._namespace + "::" + registerFunction + "()");
+        writer.write("void " + this._target.namespace + "::" + registerFunction + "()");
         writer.write("{");
 
         blocks.forEach((block, index) =>
@@ -235,12 +272,15 @@ class StylesGenerator extends MarkupGenerator
         return blocks;
     }
 
-    //The FlavorScope call an Aesthetic's entry is reached by: GetEntry(WidgetTypeID::Button), GetAnyWidget(), and inside a
-    //popup type GetTitle() and GetIcon().
+    //The FlavorScope call an Aesthetic's entry is reached by. GetEntry(WidgetTypeID::Button), GetAnyWidget(), <Window> for
+    //the window naming the Aesthetic (its Background and Border), and inside a popup type GetTitle() and GetIcon()
     private entryGetter(element: Element, isInPopup = false): string | undefined
     {
         if ("AnyWidget" === element.name)
             return "GetAnyWidget()";
+
+        if (!isInPopup && "Window" === element.name && "window" === this._schema.classes["Window"]?.role)
+            return "GetEntry(RetroFuturaGUI::WidgetTypeID::Window)";
 
         if (isInPopup && ("Title" === element.name || "Icon" === element.name))
             return "Get" + element.name + "()";
@@ -250,7 +290,7 @@ class StylesGenerator extends MarkupGenerator
         if ("widget" === this._schema.classes[element.name]?.role && widgetTypes.includes(element.name))
             return "GetEntry(RetroFuturaGUI::WidgetTypeID::" + element.name + ")";
 
-        this.error(element, "<" + element.name + "> isn't a widget type, <AnyWidget>" + (isInPopup ? ", <Title> or <Icon>." : " or a popup type."));
+        this.error(element, "<" + element.name + "> isn't a widget type, <AnyWidget>" + (isInPopup ? ", <Title> or <Icon>." : ", <Window> or a popup type."));
         return undefined;
     }
 

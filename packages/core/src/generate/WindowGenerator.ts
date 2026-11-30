@@ -3,6 +3,7 @@ import type { Document, Element, Value } from "../bechaml/Syntax.js";
 import type { Schema } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import { CppWriter, generatedMark, MarkupGenerator, type Statement } from "./MarkupGenerator.js";
+import { libraryStylesHeader } from "./StylesGenerator.js";
 
 //Generate's windows and start (Roux plan, 6.2.1): a <Window> file lists the scenes it shows, those marked Start shown from
 //the beginning, and becomes the window's base class (<Name>_p.hpp and _setup.cpp in source/generated/impl/Windows/); the
@@ -355,7 +356,8 @@ export function generatedWindowBase(folder: string, namespace: string): Map<stri
 }
 
 //Start.hpp and Start.cpp: the function main.cpp calls, which opens the start window and runs the frames until it closes.
-export function startFiles(folder: string, namespace: string, startWindow: string, projectFile: string): Map<string, string>
+//hasLibraryStyles: RetroFuturaGUI has flavors or Aesthetics of its own, which its RegisterStyles writes before the project's
+export function startFiles(folder: string, namespace: string, startWindow: string, projectFile: string, hasLibraryStyles: boolean): Map<string, string>
 {
     const folderPath = path.join(folder, ...generatedStartFolder.split("/"));
     const header =
@@ -377,6 +379,7 @@ export function startFiles(folder: string, namespace: string, startWindow: strin
         generatedMark + " from " + projectFile + ". Generate rewrites it.",
         "#include \"Start.hpp\"",
         "#include \"Styles.hpp\"",
+        ...(hasLibraryStyles ? ["#include \"" + libraryStylesHeader + "\""] : []),
         "#include \"" + startWindow + ".hpp\"",
         "#include \"FontManager.hpp\"",
         "#include \"PlatformBridge.hpp\"",
@@ -396,6 +399,7 @@ export function startFiles(folder: string, namespace: string, startWindow: strin
         "",
         "    RetroFuturaGUI::GlfwInit();",
         "    RetroFuturaGUI::FontManager::Init();",
+        ...(hasLibraryStyles ? ["    RetroFuturaGUI::RegisterStyles(); //the library's own flavors and Aesthetics, before the project's"] : []),
         "    RegisterStyles(); //every flavor, before any widget looks for one",
         "",
         "    {",

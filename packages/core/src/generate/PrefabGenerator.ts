@@ -9,7 +9,7 @@ import { SceneGenerator, type SceneInput, type WidgetNode } from "./SceneGenerat
 //Generate's prefabs. A <Prefab> file and Schema.json become a struct, <Name>_prefab.hpp and .cpp, whose
 //Build adds the prefab to a container with the file's values and keeps a reference to each of its widgets. Scenes reuse it
 //for every instance they place. The project's prefabs go to source/generated/Prefabs/, RetroFuturaGUI's predefined ones to
-//their own folder's generated/, where GeneratePrefabs writes them
+//their own folder's generated/, where GenerateLibrary writes them
 
 export const generatedPrefabsFolder = "source/generated/Prefabs";
 

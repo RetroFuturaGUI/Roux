@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { generateNeed, generateProject } from "../generate/Generator.js";
+import { generateLibrary, generateNeed, generateProject } from "../generate/Generator.js";
 import { newProjectText } from "../project/ProjectFile.js";
 import { schemaVersion, type Schema, type SchemaClass } from "../schema/Schema.js";
 import { headersHash } from "../schema/SchemaFile.js";
@@ -43,7 +43,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                 setters: { Title: [{ call: "SetWindowTitle", params: [{ name: "title", type: "std::string_view" }] }] },
                 slots: { Maximize: { call: "ToggleMaximize", params: [] } }
             }),
-            Scene: schemaClass("Scene", "Scenes/Scene.hpp", "scene", { signals: { OnUpdate: { connect: "Connect_OnUpdate", slot: "typename Signal<>::Slot" } } }),
+            Scene: schemaClass("Scene", "Scenes/Scene.hpp", "scene", { parts: { Background: { getter: "GetBackground", type: "Background" } }, signals: { OnUpdate: { connect: "Connect_OnUpdate", slot: "typename Signal<>::Slot" } } }),
             Lasagna: schemaClass("Lasagna", "Widgets/Containers/Lasagna.hpp", "widget", { constructorArgs: [{ name: "axisDefinition", type: "AxisDefinition" }], container: { add: "AddWidget", placement: "CellPlacement" } }),
             MenuBar: schemaClass("MenuBar", "Widgets/Containers/MenuBar.hpp", "widget", { container: { add: "AddWidget", placement: "uSize", children: { call: "SetFlexDefinition", type: "MenuBar::FlexDefinition" } } }),
             Button: schemaClass("Button", "Widgets/Button.hpp", "widget",
@@ -609,8 +609,8 @@ test("registers an Aesthetic's entries by widget type, AnyWidget and popup type,
         writeFileSync(markup, menuScene.replace("<Scene Name=\"MenuScene\" OnUpdate=Slots.Tick>", "<Scene Name=\"MenuScene\" Aesthetic=Aesthetics.Sleek OnUpdate=Slots.Tick>"));
         assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message).sort(),
         [
-            "<Title> isn't a widget type, <AnyWidget> or a popup type.",
-            "<Wheel> isn't a widget type, <AnyWidget> or a popup type.",
+            "<Title> isn't a widget type, <AnyWidget>, <Window> or a popup type.",
+            "<Wheel> isn't a widget type, <AnyWidget>, <Window> or a popup type.",
             "No Aesthetic is named Sleek: Shiny.",
             "The Aesthetic is named Shiny, but its file Sleek.bechaml: the two have to match."
         ].sort());
@@ -1049,6 +1049,134 @@ test("sets a model's meshes by name with <@Name>, quoted where the name isn't a 
             "Box's mesh Base isn't set in the markup: add <@Base/> inside <Model Name=\"Box\">.",
             "A mesh has no function Fly: StartMotions, StopMotions."
         ]);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("lets an Aesthetic's entries borrow flavors and style the window naming it, and keeps a flavor from borrowing", async () =>
+{
+    const folder = await sceneProject();
+    const flavors = path.join(folder, "source", "code", "Flavors", "Looks.bechaml");
+    const aesthetic = path.join(folder, "source", "code", "Aesthetics", "Sleek.bechaml");
+
+    try
+    {
+        mkdirSync(path.dirname(flavors), { recursive: true });
+        mkdirSync(path.dirname(aesthetic), { recursive: true });
+        writeFileSync(flavors, "<Flavors>\n    <Flavor Name=\"Metal\">\n        <Background Colors:Hover=#FF0000/>\n    </Flavor>\n    <Flavor Name=\"Glass\"/>\n</Flavors>\n");
+        writeFileSync(aesthetic, [
+            "<Aesthetic Name=\"Sleek\">",
+            "    <Button Flavors={ Flavors.Metal, Flavors.Glass }>",
+            "        <Background Colors=#00FF00/>",
+            "    </Button>",
+            "    <AnyWidget Flavors=Flavors.Glass/>",
+            "    <Window>",
+            "        <Background Colors=#0000FF/>",
+            "    </Window>",
+            "</Aesthetic>",
+            ""].join("\n"));
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+
+        const source = read(folder, "source/generated/impl/Styles/Sleek_aesthetic.cpp");
+        const metal = source.indexOf("        flavor.AddFlavor(\"Metal\");\n");
+        assert.ok(-1 !== metal && metal < source.indexOf("        flavor.AddFlavor(\"Glass\");\n"), "borrowed in their order");
+        assert.ok(source.includes("GetAesthetic(\"Sleek\").GetAnyWidget() };\n"));
+        assert.ok(source.includes("RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetAesthetic(\"Sleek\").GetEntry(RetroFuturaGUI::WidgetTypeID::Window) };"), "<Window> styles the window naming the Aesthetic");
+        assert.ok(read(folder, "source/generated/impl/Styles/Styles.cpp").includes("    RegisterFlavorsLooks();\n    RegisterAestheticSleek();\n"), "the flavors go first, so the entries can be checked against them");
+
+        writeFileSync(flavors, "<Flavors>\n    <Flavor Name=\"Metal\" Flavors={ Flavors.Glass }/>\n    <Flavor Name=\"Glass\"/>\n</Flavors>\n");
+        writeFileSync(aesthetic, "<Aesthetic Name=\"Sleek\">\n    <Button Flavors={ Flavors.Chrome, Flavors.Default }/>\n</Aesthetic>\n");
+        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message).sort(),
+        [
+            "A flavor doesn't borrow other flavors; an Aesthetic's entries do.",
+            "Every widget has Flavors.Default already, after its own flavors.",
+            "No flavor is named Chrome: Metal, Glass."
+        ].sort());
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("generates RetroFuturaGUI's own flavors and Aesthetics into the library, registers them in Start before the project's, and checks names against them", async () =>
+{
+    const folder = await windowProject(appWindow.replace("<Window Name=\"AppWindow\"", "<Window Name=\"AppWindow\" Aesthetic=Aesthetics.Neon"));
+    const library = path.join(folder, "RetroFuturaGUI");
+    const libraryFlavors = path.join(library, "source", "Flavors", "Neon.bechaml");
+    const libraryAesthetic = path.join(library, "source", "Aesthetics", "Neon.bechaml");
+
+    try
+    {
+        mkdirSync(path.dirname(libraryFlavors), { recursive: true });
+        mkdirSync(path.dirname(libraryAesthetic), { recursive: true });
+        writeFileSync(libraryFlavors, "<Flavors>\n    <Flavor Name=\"NeonFrame\">\n        <Background Colors=#22F0FF/>\n    </Flavor>\n    <Flavor Name=\"Frame\"/>\n</Flavors>\n");
+        writeFileSync(libraryAesthetic, "<Aesthetic Name=\"Neon\">\n    <Button Flavors={ Flavors.NeonFrame }/>\n</Aesthetic>\n");
+
+        const generated = await generateProject(folder);
+        assert.deepEqual(generated.problems.map(problem => problem.message), ["RetroFuturaGUI's generated styles are missing: run its GenerateLibrary."]);
+
+        const result = await generateLibrary(library);
+        assert.deepEqual(result.problems.map(problem => problem.severity + ": " + problem.message), ["warning: RetroFuturaGUI's flavor Frame doesn't start with the name of one of its Aesthetics (Neon), as the library's flavors do: NeonFrame."]);
+        assert.deepEqual(result.written.map(file => path.relative(library, file).split(path.sep).join("/")).sort(),
+        [
+            "source/Styling/generated/Neon_aesthetic.cpp",
+            "source/Styling/generated/Neon_flavors.cpp",
+            "source/Styling/generated/RetroFuturaGuiStyles.cpp",
+            "source/Styling/generated/RetroFuturaGuiStyles.hpp"
+        ]);
+
+        const aesthetic = read(library, "source/Styling/generated/Neon_aesthetic.cpp");
+        assert.ok(aesthetic.startsWith("//Generated by Roux from RetroFuturaGUI/source/Aesthetics/Neon.bechaml. GenerateLibrary rewrites it, so change the .bechaml instead.\n#include \"RetroFuturaGuiStyles.hpp\"\n"));
+        assert.ok(aesthetic.includes("void RetroFuturaGUI::RegisterAestheticNeon()\n"));
+        assert.ok(aesthetic.includes("#line 2 \"../../Aesthetics/Neon.bechaml\"\n"), "the library's copy names its files relative to itself");
+        assert.ok(read(library, "source/Styling/generated/RetroFuturaGuiStyles.cpp").includes("void RetroFuturaGUI::RegisterStyles()\n{\n    RegisterFlavorsNeon();\n    RegisterAestheticNeon();\n}\n"));
+        assert.deepEqual((await generateLibrary(library)).written, [], "an unchanged file isn't written again");
+
+        assert.deepEqual((await generateProject(folder)).problems, []);
+        const start = read(folder, "source/generated/impl/Start.cpp");
+        assert.ok(start.includes("#include \"Styles.hpp\"\n#include \"RetroFuturaGuiStyles.hpp\"\n"));
+        assert.ok(start.includes("    RetroFuturaGUI::RegisterStyles(); //the library's own flavors and Aesthetics, before the project's\n    RegisterStyles();"));
+        assert.ok(read(folder, "source/generated/impl/Windows/AppWindow_setup.cpp").includes("SetAesthetic(\"Neon\");"), "a window may name the library's Aesthetic");
+
+        writeFileSync(libraryAesthetic, "<Aesthetic Name=\"Neon\">\n    <Button Flavors={ Flavors.NeonFrame }/>\n    <AnyWidget/>\n</Aesthetic>\n");
+        mkdirSync(path.join(folder, "source", "code", "Aesthetics"));
+        writeFileSync(path.join(folder, "source", "code", "Aesthetics", "Neon.bechaml"), "<Aesthetic Name=\"Neon\"/>\n");
+        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.severity + ": " + problem.message).sort(),
+        [
+            "error: Another Aesthetic is named Neon already: " + path.join("RetroFuturaGUI", "source", "Aesthetics", "Neon.bechaml") + ".",
+            "warning: RetroFuturaGUI's generated styles are out of date: run its GenerateLibrary."
+        ].sort());
+
+        rmSync(libraryAesthetic);
+        const removed = await generateLibrary(library);
+        assert.deepEqual(removed.removed.map(file => path.basename(file)), ["Neon_aesthetic.cpp"], "what Roux wrote for a style file that's gone goes too");
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("writes a scene's own background, which goes on <Scene> beside its root Lasagna", async () =>
+{
+    const folder = await sceneProject();
+    const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+
+    try
+    {
+        writeFileSync(markup, menuScene.replace("    <Slot Async>void Save()</Slot>\n", "    <Slot Async>void Save()</Slot>\n    <Background Colors=#3F5BFF CornerRadii={ 0.0, 0.0, 12.0, 12.0 }/>\n"));
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+
+        const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        assert.ok(setup.includes("_scene->GetBackground().SetColors(std::array { glm::vec4(0.247059f, 0.356863f, 1.0f, 1.0f) }, RetroFuturaGUI::ColorState::Enabled);"));
+        assert.ok(setup.includes("_scene->GetBackground().SetCornerRadii(glm::vec4(0.0f, 0.0f, 12.0f, 12.0f));"));
+        assert.ok(setup.indexOf("_scene->GetBackground()") < setup.indexOf("= _scene->GetRootContainer<RetroFuturaGUI::Lasagna>();"), "set on the scene before its widgets");
     }
     finally
     {

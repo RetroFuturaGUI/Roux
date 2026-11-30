@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -59,6 +59,31 @@ test("tells whether a build folder was configured with the chosen compiler", () 
     assert.ok(isSameCompiler("C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.43.34808/bin/Hostx64/x64/cl.exe", studio, windows));
     assert.ok(!isSameCompiler("C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.50.35717/bin/Hostx64/x64/cl.exe", studio, windows));
     assert.ok(!isSameCompiler("C:/Program Files/Microsoft Visual Studio/2022/CommunityPreview/VC/cl.exe", studio, windows));
+});
+
+test("takes a compiler under another name for the same one", { skip: "win32" === process.platform }, () =>
+{
+    const folder = mkdtempSync(path.join(os.tmpdir(), "roux-compiler-"));
+    const linux: MachineEnvironment = { platform: "linux", variables: {}, homeDirectory: folder };
+
+    try
+    {
+        const gcc = path.join(folder, "g++");
+        const clang = path.join(folder, "clang++");
+        writeFileSync(gcc, "gcc");
+        writeFileSync(clang, "clang");
+        linkSync(gcc, path.join(folder, "c++")); //CMake's default, a hard link to g++ on Arch
+        symlinkSync(clang, path.join(folder, "clang++-22"));
+
+        assert.ok(isSameCompiler(path.join(folder, "c++"), gcc, linux));
+        assert.ok(isSameCompiler(path.join(folder, "clang++-22"), clang, linux));
+        assert.ok(!isSameCompiler(path.join(folder, "c++"), clang, linux));
+        assert.ok(!isSameCompiler(path.join(folder, "missing"), gcc, linux));
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
 });
 
 test("finds the program to run in CMake's file API reply", async () =>

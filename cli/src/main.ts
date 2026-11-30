@@ -4,7 +4,7 @@ import { readdir, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import path from "node:path";
-import { Core, currentEnvironment, findClang, findProjectFolder, generateLibraryPrefabs, generateProject, makeSchema } from "@retrofuturagui/roux-core";
+import { Core, currentEnvironment, findClang, findProjectFolder, generateLibrary, generateProject, makeSchema } from "@retrofuturagui/roux-core";
 import { checkPaths } from "./Check.js";
 import { ServeHost } from "./ServeHost.js";
 
@@ -23,9 +23,10 @@ Commands:
   schema [--project <folder>] [--build <folder>]
                                         Writes RetroFuturaGUI/Schema.json from the library's headers through Clang, with
                                         the flags of a configured build (the newest under build/ when none is named)
-  prefabs --library <folder>            Writes the C++ of RetroFuturaGUI's predefined prefabs (source/Prefabs/<Name>/generated/)
-                                        from their .bechaml files, with the library's Schema.json. RetroFuturaGUI's
-                                        GeneratePrefabs script runs it
+  library <folder>                      Writes the C++ of RetroFuturaGUI's predefined prefabs (source/Prefabs/<Name>/generated/)
+                                        and of its own flavors and Aesthetics (source/Styling/generated/) from their
+                                        .bechaml files, with the library's Schema.json. RetroFuturaGUI's GenerateLibrary
+                                        script runs it
   build                                 Generate, configure and build (not built yet)
   run                                   Build, then start the program (not built yet)`;
 
@@ -45,8 +46,8 @@ async function main(args: string[]): Promise<number>
             return generate(options);
         case "schema":
             return schema(options);
-        case "prefabs":
-            return prefabs(options);
+        case "library":
+            return library(options);
         case "build":
         case "run":
             console.error("roux " + command + " isn't built yet.");
@@ -193,16 +194,16 @@ async function serve(options: string[]): Promise<number>
     return 0;
 }
 
-//RetroFuturaGUI's GeneratePrefabs: the library's predefined prefabs, generated into the library, which compiles them.
-async function prefabs(options: string[]): Promise<number>
+//RetroFuturaGUI's GenerateLibrary. The library's predefined prefabs and its own styles, generated into the library, which compiles them
+async function library(options: string[]): Promise<number>
 {
-    if ("--library" !== options[0] || !options[1] || 2 < options.length)
+    if (1 !== options.length)
     {
-        console.error("prefabs takes --library <folder>, RetroFuturaGUI's.\n\n" + usage);
+        console.error("library takes <folder>, RetroFuturaGUI's.\n\n" + usage);
         return 1;
     }
 
-    const result = await generateLibraryPrefabs(path.resolve(options[1]));
+    const result = await generateLibrary(path.resolve(options[0] ?? ""));
     const relative = (file: string) => path.relative(process.cwd(), file) || file;
 
     for (const problem of result.problems)
@@ -211,10 +212,13 @@ async function prefabs(options: string[]): Promise<number>
     for (const file of result.written)
         console.log("Wrote " + relative(file) + ".");
 
+    for (const file of result.removed)
+        console.log("Removed " + relative(file) + ".");
+
     const failed = result.problems.some(problem => "error" === problem.severity);
 
-    if (!failed && 0 === result.written.length)
-        console.log("Every prefab is up to date.");
+    if (!failed && 0 === result.written.length + result.removed.length)
+        console.log("Every prefab and style is up to date.");
 
     return failed ? 1 : 0;
 }

@@ -5,7 +5,7 @@ import { toolCheck } from "./CMake.js";
 import { pathDirectories, type MachineEnvironment } from "./Environment.js";
 import { addInstallFix, type Check } from "./Fixes.js";
 import { runProcess } from "./Process.js";
-import { probeCandidates, type Candidate } from "./Tool.js";
+import { chosenIndexOf, probeCandidates, type Candidate } from "./Tool.js";
 import { compareVersions } from "./Version.js";
 import { vcvars64Path, visualStudioInstallations } from "./VisualStudio.js";
 
@@ -15,10 +15,12 @@ const minimumVersions: Record<string, string> = { "GCC": "14", "Clang": "18" };
 
 //Windows: Visual Studio or its Build Tools with the C++ workload and vcvars64.bat, which Roux runs the build in. Elsewhere:
 //GCC or Clang new enough for C++23
-export async function findCompiler(environment: MachineEnvironment, chosenPath?: string): Promise<Check>
+//projectCompiler is the project's <Compiler> for this platform ("GCC", "Clang"): without a choice of this computer's, the
+//newest of that kind is taken rather than the newest of any
+export async function findCompiler(environment: MachineEnvironment, chosenPath?: string, projectCompiler?: string): Promise<Check>
 {
     if ("win32" !== environment.platform)
-        return findUnixCompiler(environment, chosenPath);
+        return findUnixCompiler(environment, chosenPath, projectCompiler);
 
     const installations: Installation[] = (await visualStudioInstallations(environment, true))
         .filter(studio => existsSync(vcvars64Path(studio.installationPath)))
@@ -35,7 +37,7 @@ export async function findCompiler(environment: MachineEnvironment, chosenPath?:
     return check;
 }
 
-async function findUnixCompiler(environment: MachineEnvironment, chosenPath?: string): Promise<Check>
+async function findUnixCompiler(environment: MachineEnvironment, chosenPath?: string, projectCompiler?: string): Promise<Check>
 {
     //g++, g++-14, clang++, clang++-18 and so on, in every PATH folder
     const candidates: Candidate[] = [];
@@ -73,7 +75,33 @@ async function findUnixCompiler(environment: MachineEnvironment, chosenPath?: st
     if (0 === usable.length && 0 < installations.length)
         check.result.detail = "needs GCC " + minimumVersions.GCC + " or Clang " + minimumVersions.Clang + " for C++23; found " + installations.map(installation => installation.source + " " + installation.version).join(", ");
 
+    preferProjectCompiler(check, chosenPath, projectCompiler);
     return check;
+}
+
+//toolCheck takes the newest installation of any kind, so Clang 22 would win over the GCC 16 a project asks for. A choice
+//made in Setup still wins; the list keeps every installation, so another kind can be chosen there
+function preferProjectCompiler(check: Check, chosenPath: string | undefined, projectCompiler: string | undefined): void
+{
+    if (!projectCompiler)
+        return;
+
+    if ("error" === check.result.status)
+        return;
+
+    const installations = check.result.installations;
+
+    if (0 <= chosenIndexOf(installations, chosenPath))
+        return;
+
+    const wanted = projectCompiler.toLowerCase();
+    const index = installations.findIndex(installation => wanted === installation.source.toLowerCase()); //newest first
+
+    if (0 > index)
+        return;
+
+    check.result.chosenIndex = index;
+    check.result.detail = [check.result.detail, "the " + installations[index].source + " Project.bechaml asks for"].filter(Boolean).join("; ");
 }
 
 //The version on the first line: "g++ (Ubuntu 14.2.0-4ubuntu2) 14.2.0", "clang version 18.1.3 (...)"

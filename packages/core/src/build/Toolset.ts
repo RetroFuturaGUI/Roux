@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { MachineEnvironment } from "../setup/Environment.js";
@@ -123,5 +124,22 @@ export function isSameCompiler(configured: string, chosen: string, environment: 
 
     const configuredPath = normalize(configured);
     const chosenPath = normalize(chosen);
-    return "win32" === environment.platform ? configuredPath.startsWith(chosenPath + path.sep) : configuredPath === chosenPath;
+
+    if ("win32" === environment.platform)
+        return configuredPath.startsWith(chosenPath + path.sep);
+
+    if (configuredPath === chosenPath)
+        return true;
+
+    //One compiler under several names: CMake's /usr/bin/c++ is g++ as a link, and clang++-18 may link to clang++
+    try
+    {
+        const configuredFile = statSync(configuredPath);
+        const chosenFile = statSync(chosenPath);
+        return configuredFile.dev === chosenFile.dev && configuredFile.ino === chosenFile.ino;
+    }
+    catch
+    {
+        return false;
+    }
 }
