@@ -83,8 +83,18 @@
                             </li>
                             <li class="check ok">
                                 <span class="status" aria-label="ok">✔</span>
-                                <span class="name">Clang</span>
+                                <span class="name">Clang<span class="hint optional">optional</span></span>
                                 <span class="detail">23.1.5 &middot; LLVM &middot; only for RetroFuturaGUI's Schema.json (roux schema)</span>
+                            </li>
+                            <li class="check warning">
+                                <span class="status" aria-label="warning">⚠</span>
+                                <span class="name">clangd<span class="hint optional">optional · recommended</span></span>
+                                <span class="detail">not found: the editors' C++ language server, which no build needs</span>
+                                <details class="action">
+                                    <summary>Install</summary>
+                                    <code>call C:\Roux\packages\core\scripts\InstallClangd.cmd</code>
+                                    <button>Run</button>
+                                </details>
                             </li>
                         </ul>
                     </section>

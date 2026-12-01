@@ -1,5 +1,6 @@
 //Packs the extension into a .vsix without vsce or a bundler: the extension's own files, and Roux's packages it loads at
-//run time (core, protocol, ui) copied into its node_modules, since none of them has a third-party dependency.
+//run time (core, protocol, ui) copied into its node_modules, since none of them has a third-party dependency. The core's
+//install scripts go along: Setup runs them from there.
 //Usage: npm run package (after npm run build), then code --install-extension roux-vscode-<version>.vsix
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -61,7 +62,7 @@ const vsixManifest = `<?xml version="1.0" encoding="utf-8"?>
 `;
 
 const contentTypes = `<?xml version="1.0" encoding="utf-8"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${[["json", "application/json"], ["js", "application/javascript"], ["map", "application/json"], ["ts", "text/plain"], ["html", "text/html"], ["css", "text/css"], ["vsixmanifest", "text/xml"]].map(([extension, type]) => `<Default Extension=".${extension}" ContentType="${type}"/>`).join("")}</Types>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">${[["json", "application/json"], ["js", "application/javascript"], ["map", "application/json"], ["ts", "text/plain"], ["html", "text/html"], ["css", "text/css"], ["sh", "text/plain"], ["cmd", "text/plain"], ["vsixmanifest", "text/xml"]].map(([extension, type]) => `<Default Extension=".${extension}" ContentType="${type}"/>`).join("")}</Types>
 `;
 
 entries.push({ name: "extension.vsixmanifest", data: Buffer.from(vsixManifest) });
@@ -70,6 +71,7 @@ addFile("extension/package.json", path.join(extensionFolder, "package.json"));
 addFolder("extension/out/", path.join(extensionFolder, "out"));
 addFolder("extension/syntaxes/", path.join(extensionFolder, "syntaxes"));
 addPackage("roux-core", path.join(packagesFolder, "core"), "out");
+addFolder("extension/node_modules/@retrofuturagui/roux-core/scripts/", path.join(packagesFolder, "core", "scripts"));
 addPackage("roux-protocol", path.join(packagesFolder, "protocol"), "out");
 addPackage("roux-ui", path.join(packagesFolder, "ui"), "src");
 

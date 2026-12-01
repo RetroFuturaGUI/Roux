@@ -170,6 +170,11 @@ body
     font-weight: bold;
 }
 
+.check .name .optional
+{
+    font-weight: normal;
+}
+
 .check .detail
 {
     overflow-wrap: anywhere;

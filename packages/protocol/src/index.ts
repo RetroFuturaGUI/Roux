@@ -85,6 +85,7 @@ export interface CheckPlace
     section?: string; //the platform the row belongs to, such as "Android"; none for this computer's own tools
     sectionNote?: string; //how the section's platform builds: "this computer", "built on Windows for now"
     name?: string; //what the row is called in its section, such as "Ports · x64-android", the component when none
+    optional?: "plain" | "recommended"; //a tool no build needs, so a missing one is only a warning. "recommended" when it's worth having all the same
 }
 
 //The result of one Setup check, one row of the Setup tab.

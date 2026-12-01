@@ -198,13 +198,17 @@ test("runs only the fixes a check offered, and chooses only found installations"
         //This computer's tools, then the section of its platform, the only one without a Project.bechaml
         const host = hostPlatform(process.platform);
         const triplet = hostTriplet({ platform: process.platform, variables: {}, homeDirectory: "" });
-        assert.deepEqual(checks.checks.map(check => check.component), ["Git", "Submodules", "CMake", "Ninja", "VCPKG_ROOT", "vcpkg tool", "Node", "Clang",
+        assert.deepEqual(checks.checks.map(check => check.component), ["Git", "Submodules", "CMake", "Ninja", "VCPKG_ROOT", "vcpkg tool", "Node", "Clang", "clangd",
             "Compiler", host + "/Ports/" + triplet, host + "/FFmpeg licensing", host + "/PlatformBridge", host + "/Language"]);
-        assert.deepEqual(checks.checks.map(check => check.section ?? ""), ["", "", "", "", "", "", "", "", host, host, host, host, host]);
+        assert.deepEqual(checks.checks.map(check => check.section ?? ""), ["", "", "", "", "", "", "", "", "", host, host, host, host, host]);
         assert.equal(checks.checks.find(check => "Compiler" === check.component)?.name, "Compiler");
 
         const clang = checks.checks.find(check => "Clang" === check.component);
         assert.ok(clang && "error" !== clang.status, "a missing Clang is a warning at most: only roux schema needs it");
+        assert.equal(clang?.optional, "plain");
+        const clangd = checks.checks.find(check => "clangd" === check.component);
+        assert.ok(clangd && "error" !== clangd.status, "a missing clangd is a warning at most: no build needs it");
+        assert.equal(clangd?.optional, "recommended");
 
         const unknownFix = (await call("setup.runFix", { component: "CMake", fixId: "rm-rf" })) as JsonRpcFailure;
         assert.equal(unknownFix.error.message, "CMake offers no fix rm-rf.");

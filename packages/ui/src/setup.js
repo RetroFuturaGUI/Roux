@@ -55,6 +55,15 @@ function setupRow(place)
     name.className = "name";
     name.textContent = place.name || place.component;
 
+    //A tool no build needs: "optional", and "recommended" when it's worth having all the same
+    if (place.optional)
+    {
+        const tag = document.createElement("span");
+        tag.className = "hint optional";
+        tag.textContent = "recommended" == place.optional ? "optional · recommended" : "optional";
+        name.append(tag);
+    }
+
     row.append(status, name, textDetail(""));
     setupSection(place).append(row);
     return row;

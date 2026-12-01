@@ -112,8 +112,8 @@ test("lays Setup out in sections: this computer's tools, then each platform's ow
 
     try
     {
-        mkdirSync(path.join(project, "RetroFuturaGUI", "tools", "Android"), { recursive: true });
-        writeFileSync(path.join(project, "RetroFuturaGUI", "tools", "Android", "Versions.txt"), "RUST_TARGETS=aarch64-linux-android\n");
+        mkdirSync(path.join(project, "RetroFuturaGUI", "cmake"), { recursive: true });
+        writeFileSync(path.join(project, "RetroFuturaGUI", "cmake", "AndroidVersions.txt"), "RUST_TARGETS=aarch64-linux-android\n");
         const checks = new SetupChecks(linux, new MachineSettings(path.join(project, "Machine.bechaml")), nothing, (event, params) => { if ("setup.checkStarted" === event) started.push(params.component); });
         const results = await checks.run(
         {
@@ -129,7 +129,7 @@ test("lays Setup out in sections: this computer's tools, then each platform's ow
         });
 
         const rows = (section: string) => results.filter((result: CheckResult) => section === (result.section ?? "")).map(result => result.name ?? result.component);
-        assert.deepEqual(rows(""), ["Git", "Submodules", "CMake", "Ninja", "VCPKG_ROOT", "vcpkg tool", "Node", "Clang"]);
+        assert.deepEqual(rows(""), ["Git", "Submodules", "CMake", "Ninja", "VCPKG_ROOT", "vcpkg tool", "Node", "Clang", "clangd"]);
         assert.deepEqual(rows("Windows"), ["Compiler", "Ports", "PlatformBridge", "Language"]);
         assert.deepEqual(rows("Linux"), ["Compiler", "Ports · x64-linux", "FFmpeg licensing", "PlatformBridge", "Language"]);
         assert.deepEqual(rows("Android"), ["SDK", "Ports · x64-android", "Ports · arm64-android", "FFmpeg licensing", "PlatformBridge", "Language"]);

@@ -2,8 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { Installation } from "@retrofuturagui/roux-protocol";
 import { variable, type MachineEnvironment } from "./Environment.js";
-import { commandLine, FixList, type Check } from "./Fixes.js";
+import { FixList, type Check } from "./Fixes.js";
 import { runProcess } from "./Process.js";
+import { scriptCommand } from "./Scripts.js";
 import { withPathCandidates } from "./Tool.js";
 import { parseDotnetSdks } from "./Toolchains.js";
 import { compareVersions } from "./Version.js";
@@ -17,7 +18,7 @@ export interface AndroidBindingContext
     projectFolder: string;
 }
 
-//The install script for each binding language, in RetroFuturaGUI/tools/Android, and the host project it may warm up
+//The install script for each binding language, in Roux's scripts folder, and the host project it may warm up
 const scripts: Record<string, { name: string; hostProject?: string }> =
 {
     "Rust": { name: "InstallRust" },
@@ -26,7 +27,8 @@ const scripts: Record<string, { name: string; hostProject?: string }> =
 };
 
 //What a binding's Android app needs, beyond the Android rows: Rust's Android targets, CPython's Android packages, or a
-//.NET SDK whose NativeAOT builds for Android. RetroFuturaGUI's tools/Android scripts install it, this row runs them
+//.NET SDK whose NativeAOT builds for Android. Roux's install scripts install it, this row runs them with the versions
+//RetroFuturaGUI's cmake/AndroidVersions.txt pins, which the build checks against as well
 export async function checkAndroidBinding(environment: MachineEnvironment, context: AndroidBindingContext | undefined): Promise<Check>
 {
     if (!context)
@@ -37,17 +39,15 @@ export async function checkAndroidBinding(environment: MachineEnvironment, conte
     if (!script)
         return skipped("not needed for " + context.language);
 
-    const tools = path.join(context.projectFolder, "RetroFuturaGUI", "tools", "Android");
-    const versions = readVersions(path.join(tools, "Versions.txt"));
+    const versionsFile = androidVersionsFile(context.projectFolder);
+    const versions = readVersions(versionsFile);
 
     if (!versions)
-        return new FixList().check({ component: component, status: "error", detail: "RetroFuturaGUI/tools/Android/Versions.txt is missing: update the RetroFuturaGUI submodule", installations: [], chosenIndex: -1 });
+        return new FixList().check({ component: component, status: "error", detail: "RetroFuturaGUI/cmake/AndroidVersions.txt is missing: update the RetroFuturaGUI submodule", installations: [], chosenIndex: -1 });
 
     const fixes = new FixList();
-    const isWindows = "win32" === environment.platform;
-    const scriptFile = path.join(tools, script.name + (isWindows ? ".cmd" : ".sh"));
-    const args = script.hostProject ? [path.join(context.projectFolder, script.hostProject)] : [];
-    fixes.terminal("Install for Android", isWindows ? "call " + commandLine(scriptFile, args) : commandLine("sh", [scriptFile, ...args]), context.projectFolder);
+    const args = [versionsFile, ...(script.hostProject ? [path.join(context.projectFolder, script.hostProject)] : [])];
+    fixes.terminal("Install for Android", scriptCommand(environment, script.name, args), context.projectFolder);
 
     const state = "Rust" === context.language ? await rustState(environment, versions)
         : "Python" === context.language ? pythonState(environment, versions)
@@ -132,7 +132,13 @@ async function dotnetState(environment: MachineEnvironment, versions: Map<string
     return { status: "ok", detail: "NativeAOT for linux-bionic (Microsoft marks it experimental); the build fetches its packs", installations: sdks, chosenIndex: 0 };
 }
 
-//Versions.txt: KEY=VALUE lines, # comments. Undefined when the file can't be read
+//The versions RetroFuturaGUI's Android bindings are built with, read by its cmake/AndroidHost.cmake too
+export function androidVersionsFile(projectFolder: string): string
+{
+    return path.join(projectFolder, "RetroFuturaGUI", "cmake", "AndroidVersions.txt");
+}
+
+//AndroidVersions.txt: KEY=VALUE lines, # comments. Undefined when the file can't be read
 export function readVersions(file: string): Map<string, string> | undefined
 {
     let text: string;

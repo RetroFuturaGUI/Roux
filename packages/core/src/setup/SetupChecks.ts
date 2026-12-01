@@ -11,6 +11,7 @@ import type { FixOutcome, FixRunner } from "./FixRunner.js";
 import { checkSubmodules, findGit } from "./Git.js";
 import { isChoosable, type MachineSettings } from "./Machine.js";
 import { findClang } from "./Clang.js";
+import { findClangd } from "./Clangd.js";
 import { findNinja } from "./Ninja.js";
 import { checkPrebuiltPlatformBridge } from "./PlatformBridgeLibrary.js";
 import { checkOtherPlatformToolchain, checkToolchain } from "./Toolchains.js";
@@ -139,7 +140,8 @@ export class SetupChecks
             { component: "VCPKG_ROOT", task: () => findVcpkg(env, choices.VCPKG_ROOT) },
             { component: "vcpkg tool", task: async get => checkVcpkgTool(env, await root(get)) },
             { component: "Node", task: async () => new FixList().check({ component: "Node", status: "ok", detail: "runs Roux", installations: [{ version: process.versions.node, path: process.execPath, source: "Node", isOnPath: false }], chosenIndex: 0 }) },
-            { component: "Clang", task: () => findClang(env, choices.Clang) }
+            { component: "Clang", optional: "plain", task: () => findClang(env, choices.Clang) },
+            { component: "clangd", optional: "recommended", task: () => findClangd(env) }
         ];
 
         for (const platform of context.platforms)
@@ -310,7 +312,7 @@ function skippedCheck(detail: string, status: "ok" | "skipped" = "skipped"): Che
 //The row's place, without its task
 function place(row: CheckPlace): CheckPlace
 {
-    return { component: row.component, ...(row.section ? { section: row.section } : {}), ...(row.sectionNote ? { sectionNote: row.sectionNote } : {}), ...(row.name ? { name: row.name } : {}) };
+    return { component: row.component, ...(row.section ? { section: row.section } : {}), ...(row.sectionNote ? { sectionNote: row.sectionNote } : {}), ...(row.name ? { name: row.name } : {}), ...(row.optional ? { optional: row.optional } : {}) };
 }
 
 //The check as its row shows it: its id, section and name, whatever the check called itself
