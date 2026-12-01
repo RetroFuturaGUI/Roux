@@ -8,14 +8,18 @@ import { runProcess } from "./Process.js";
 import { chosenIndexOf, fileKey } from "./Tool.js";
 
 //The ports RetroFuturaGUI's CMakeLists.txt finds, plus libopenmpt for the TrackerModules feature
-const basePorts = ["glfw3", "glm", "glew", "glad", "freetype", "harfbuzz", "sheenbidi", "stb", "assimp", "lunasvg", "ffmpeg", "miniaudio"];
+const basePorts = ["glfw3", "glm", "glad", "freetype", "harfbuzz", "sheenbidi", "stb", "assimp", "lunasvg", "clipper2", "earcut-hpp", "ffmpeg", "miniaudio"];
+
+//Android has no GLFW window and loads no GL functions itself: the NDK's EGL and GLES take their place
+const desktopOnlyPorts = ["glfw3", "glad"];
 
 //ffmpeg features that make a build GPL or not redistributable at all, which a commercial build can't ship
 const forbiddenFfmpegFeatures = ["gpl", "nonfree", "x264", "x265", "postproc", "fdk-aac", "avisynthplus"];
 
-export function requiredPorts(hasTrackerModules: boolean): string[]
+export function requiredPorts(hasTrackerModules: boolean, platform = ""): string[]
 {
-    return hasTrackerModules ? [...basePorts, "libopenmpt"] : basePorts;
+    const ports = "Android" === platform ? basePorts.filter(port => !desktopOnlyPorts.includes(port)) : basePorts;
+    return hasTrackerModules ? [...ports, "libopenmpt"] : ports;
 }
 
 //vcpkg's triplet for this computer: x64-windows, arm64-linux and so on

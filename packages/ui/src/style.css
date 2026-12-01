@@ -125,11 +125,31 @@ body
 .check
 {
     display: grid;
-    grid-template-columns: 1.5em 9em 1fr auto;
+    grid-template-columns: 1.5em 11em 1fr auto;
     align-items: start;
     gap: 4px 8px;
     padding: 8px 0;
     border-bottom: 1px solid var(--roux-border);
+}
+
+.setup-section + .setup-section
+{
+    margin-top: 18px;
+}
+
+.setup-section h4
+{
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    margin: 0 0 2px;
+    font-size: 1em;
+}
+
+.setup-section h4 .hint
+{
+    display: inline;
+    font-weight: normal;
 }
 
 .check.ok .status { color: var(--roux-ok); }

@@ -39,10 +39,16 @@ test("keeps the build target in Project.user.bechaml", async () =>
 
     try
     {
-        assert.deepEqual(await readBuildTarget(folder), { platform: "", buildType: "" });
+        assert.deepEqual(await readBuildTarget(folder), { platform: "", buildType: "", device: "" });
         assert.equal(await writeBuildTarget(folder, "Windows", "Release"), "");
-        assert.deepEqual(await readBuildTarget(folder), { platform: "Windows", buildType: "Release" });
+        assert.deepEqual(await readBuildTarget(folder), { platform: "Windows", buildType: "Release", device: "" });
         assert.equal(readFileSync(path.join(folder, "Project.user.bechaml"), "utf8"), "<ProjectUser>\n    <BuildType>\"Release\"</BuildType>\n    <ActivePlatform>\"Windows\"</ActivePlatform>\n</ProjectUser>\n");
+
+        //An Android build's device is kept too, and stays when only the build type changes
+        assert.equal(await writeBuildTarget(folder, "Android", "Debug", "avd:test"), "");
+        assert.deepEqual(await readBuildTarget(folder), { platform: "Android", buildType: "Debug", device: "avd:test" });
+        assert.equal(await writeBuildTarget(folder, "Android", "Release"), "");
+        assert.equal((await readBuildTarget(folder)).device, "avd:test");
 
         writeFileSync(path.join(folder, "Project.user.bechaml"), "<ProjectUser>\n    <BuildType>Release</BuildType>\n</ProjectUser>\n");
         assert.match(await writeBuildTarget(folder, "Windows", "Debug"), /has errors, so it isn't written over/);
@@ -119,7 +125,7 @@ function failingSession(folder: string, values: ProjectValues | undefined, event
     const setup = { chosenTools: async () => ({ paths: { CMake: process.execPath, Ninja: "ninja", Compiler: "cc", VCPKG_ROOT: folder }, problems: [] }) } as unknown as SetupChecks;
     const linux: MachineEnvironment = { platform: "linux", variables: process.env, homeDirectory: folder };
     const emit = <E extends keyof Events>(event: E, params: Events[E]) => { events.push({ method: event, params: params }); };
-    return new BuildSession(linux, setup, async () => ({ folder: folder, values: values, setup: { requiredCMakeVersion: "3.16", hasTrackerModules: true } }), emit);
+    return new BuildSession(linux, setup, async () => ({ folder: folder, values: values, setup: { requiredCMakeVersion: "3.16", hasTrackerModules: true, platforms: [{ name: "Linux" }] } }), emit);
 }
 
 async function waitUntilDone(events: { method: string; params: unknown }[]): Promise<BuildState>

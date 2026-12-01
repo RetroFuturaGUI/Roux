@@ -66,7 +66,9 @@ export function projectCMakeText(values: ProjectValues, files: ProjectFiles): st
         "",
         "# The platform being built. Roux passes it; a configure without Roux takes this computer's.",
         "if(NOT DEFINED ROUX_PLATFORM)",
-        "    if(WIN32)",
+        "    if(ANDROID)",
+        "        set(ROUX_PLATFORM \"Android\")",
+        "    elseif(WIN32)",
         "        set(ROUX_PLATFORM \"Windows\")",
         "    elseif(APPLE)",
         "        set(ROUX_PLATFORM \"macOS\")",
@@ -113,7 +115,15 @@ export function projectCMakeText(values: ProjectValues, files: ProjectFiles): st
         "",
         "if(ROUX_DYNLIB)",
         "    add_compile_definitions(DYNLIB_MODE)",
+        "",
+        "    # Which language's binding: ROUX_BINDING_PYTHON, _RUST or _CSHARP. On Android it picks the host that starts the app",
+        "    if(LANG)",
+        "        string(TOUPPER \"${LANG}\" ROUX_BINDING)",
+        "        add_compile_definitions(ROUX_BINDING_${ROUX_BINDING})",
+        "    endif()",
         "    message(STATUS \"Roux: ${ROUX_PLATFORM}, ${ROUX_LANGUAGE} ${ROUX_LANGUAGE_STANDARD}, a shared library for the C interface\")",
+        "elseif(ANDROID)",
+        "    message(STATUS \"Roux: ${ROUX_PLATFORM}, ${ROUX_LANGUAGE} ${ROUX_LANGUAGE_STANDARD}, a library Android loads, packed into an APK\")",
         "else()",
         "    message(STATUS \"Roux: ${ROUX_PLATFORM}, ${ROUX_LANGUAGE} ${ROUX_LANGUAGE_STANDARD}, a program\")",
         "endif()",
@@ -166,12 +176,13 @@ export function cmakeRegions(values: ProjectValues, files: ProjectFiles): Region
 {
     const target = cmakeString(values.name);
     const assetsTarget = cmakeString(values.name + "Assets");
-    const output = "$<TARGET_FILE_DIR:" + values.name + ">";
     const copy = (from: string, to: string) => [
         "    COMMAND ${CMAKE_COMMAND} -E ${ROUX_COPY_DIRECTORY}",
         "        \"${CMAKE_CURRENT_SOURCE_DIR}/" + cmakeString(from).slice(1),
-        "        \"" + output + "/" + to + "\""
+        "        \"${ROUX_ASSETS_FOLDER}/" + to + "\""
     ];
+    //Android names an app by a reverse domain. A project without an <Identifier> gets a placeholder one
+    const identifier = values.identifier || "com.example." + (values.name.toLowerCase().replace(/[^a-z0-9]/g, "") || "app");
 
     return [
         {
@@ -189,7 +200,15 @@ export function cmakeRegions(values: ProjectValues, files: ProjectFiles): Region
             description: "Rewritten on every Generate. The files come from source/code/ and source/generated/",
             lines:
             [
-                "if(ROUX_DYNLIB)",
+                "if(ANDROID)",
+                "    # Android loads the app as a library: lib" + values.name + ".so, which the APK holds (assets region). A binding's",
+                "    # host loads it by the name it has on the desktop: lib" + values.name + "Native.so",
+                "    add_library(" + target + " SHARED ${ROUX_SOURCES})",
+                "",
+                "    if(ROUX_DYNLIB)",
+                "        set_target_properties(" + target + " PROPERTIES OUTPUT_NAME " + cmakeString(values.name + "Native") + ")",
+                "    endif()",
+                "elseif(ROUX_DYNLIB)",
                 "    add_library(" + target + " SHARED ${ROUX_SOURCES})",
                 "    set_target_properties(" + target + " PROPERTIES OUTPUT_NAME " + cmakeString(values.name + "Native") + ")",
                 "else()",
@@ -216,7 +235,14 @@ export function cmakeRegions(values: ProjectValues, files: ProjectFiles): Region
             description: "Rewritten on every Generate. The asset folders are listed in Project.bechaml.",
             lines:
             [
-                "# Copied on every build, after the program, so a changed asset or shader arrives even when the program isn't rebuilt",
+                "# Copied on every build, after the program, so a changed asset or shader arrives even when the program isn't rebuilt.",
+                "# Next to the program, or on Android into the folder the APK's assets are packed from",
+                "if(ANDROID)",
+                "    set(ROUX_ASSETS_FOLDER \"${CMAKE_BINARY_DIR}/apk/assets\")",
+                "else()",
+                "    set(ROUX_ASSETS_FOLDER \"$<TARGET_FILE_DIR:" + values.name + ">\")",
+                "endif()",
+                "",
                 "if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)",
                 "    set(ROUX_COPY_DIRECTORY copy_directory_if_different)",
                 "else()",
@@ -229,7 +255,24 @@ export function cmakeRegions(values: ProjectValues, files: ProjectFiles): Region
                 ...files.assetFolders.flatMap(folder => copy(folder, "Assets")),
                 "    VERBATIM",
                 ")",
-                "add_dependencies(" + assetsTarget + " " + target + ")"
+                "add_dependencies(" + assetsTarget + " " + target + ")",
+                "",
+                "# Android: the library and the assets packed into a signed APK, and a target that installs and starts it",
+                "if(ANDROID)",
+                "    include(\"${CMAKE_CURRENT_SOURCE_DIR}/RetroFuturaGUI/cmake/AndroidPackage.cmake\")",
+                "    set(ROUX_APK_DEPENDS " + assetsTarget + ")",
+                "    set(ROUX_APK_LIBRARIES \"\")",
+                "",
+                "    # A binding's host goes in too: CPython and the scripts, or the host's own library built for Android",
+                "    if(ROUX_DYNLIB AND LANG)",
+                "        include(\"${CMAKE_CURRENT_SOURCE_DIR}/RetroFuturaGUI/cmake/AndroidHost.cmake\")",
+                "        rfg_android_host(" + target + " LANGUAGE \"${LANG}\" CODE \"${CMAKE_CURRENT_SOURCE_DIR}/source/code\" ASSETS \"${ROUX_ASSETS_FOLDER}\" NAME " + cmakeString(values.name + "Host") + ")",
+                "        list(APPEND ROUX_APK_DEPENDS ${RFG_ANDROID_HOST_TARGET})",
+                "        list(APPEND ROUX_APK_LIBRARIES ${RFG_ANDROID_HOST_LIBRARIES})",
+                "    endif()",
+                "",
+                "    rfg_add_apk(" + target + " ASSETS \"${ROUX_ASSETS_FOLDER}\" DEPENDS ${ROUX_APK_DEPENDS} LIBRARIES ${ROUX_APK_LIBRARIES} IDENTIFIER " + cmakeString(identifier) + " LABEL " + cmakeString(values.name) + " VERSION " + cmakeString(values.version) + ")",
+                "endif()"
             ]
         }
     ];

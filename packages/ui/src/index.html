@@ -23,91 +23,157 @@
         <div id="tabcontainer">
             <div id="Setup" class="tabcontent">
                 <h3>Setup</h3>
-                <!-- Mockup: fake data showing every state a row can be in. Rows with data-component are filled in by the core
-                     (setup.js); the others stay fake until their checks exist. -->
-                <ul class="checks">
-                    <li class="check ok">
-                        <span class="status" aria-label="ok">✔</span>
-                        <span class="name">Git</span>
-                        <span class="detail">2.47.1 &middot; C:\Program Files\Git</span>
-                    </li>
-                    <li class="check ok">
-                        <span class="status" aria-label="ok">✔</span>
-                        <span class="name">Submodules</span>
-                        <span class="detail">RetroFuturaGUI, PlatformBridge</span>
-                    </li>
-                    <li class="check ok" data-component="CMake">
-                        <span class="status" aria-label="ok">✔</span>
-                        <span class="name">CMake</span>
-                        <span class="detail">
-                            <select aria-label="CMake installation">
-                                <option>3.31.2 &middot; C:\Program Files\CMake</option>
-                                <option>3.29.5 &middot; Visual Studio 2022 (bundled)</option>
-                            </select>
-                            <span class="hint">needs 3.16 or newer</span>
-                        </span>
-                    </li>
-                    <li class="check error">
-                        <span class="status" aria-label="error">✖</span>
-                        <span class="name">Ninja</span>
-                        <span class="detail">not found</span>
-                        <details class="action">
-                            <summary>Install</summary>
-                            <code>winget install Ninja-build.Ninja</code>
-                            <button>Run</button>
-                        </details>
-                    </li>
-                    <li class="check ok">
-                        <span class="status" aria-label="ok">✔</span>
-                        <span class="name">Compiler</span>
-                        <span class="detail">Visual Studio 2022 Community &middot; vcvars64 found</span>
-                    </li>
-                    <li class="check ok">
-                        <span class="status" aria-label="ok">✔</span>
-                        <span class="name">VCPKG_ROOT</span>
-                        <span class="detail">C:\vcpkg</span>
-                    </li>
-                    <li class="check error">
-                        <span class="status" aria-label="error">✖</span>
-                        <span class="name">vcpkg tool</span>
-                        <span class="detail">older than its ports tree</span>
-                        <details class="action">
-                            <summary>Bootstrap</summary>
-                            <code>C:\vcpkg\bootstrap-vcpkg.bat</code>
-                            <button>Run</button>
-                        </details>
-                    </li>
-                    <li class="check warning">
-                        <span class="status" aria-label="warning">⚠</span>
-                        <span class="name">Ports</span>
-                        <span class="detail">libopenmpt missing for x64-windows</span>
-                        <details class="action">
-                            <summary>Dry run</summary>
-                            <code>vcpkg install libopenmpt:x64-windows --dry-run</code>
-                            <pre>The following packages will be built and installed:
+                <!-- fake data showing every state a row can be in, as a Windows computer sees a project for Windows,
+                     Linux and Android. Served by Roux, the core's rows replace it (setup.js). This computer's tools first, then
+                     a section for each of the project's platforms. -->
+                <div id="setup-sections">
+                    <section class="setup-section">
+                        <h4>This computer<span class="hint"></span></h4>
+                        <ul class="checks">
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">Git</span>
+                                <span class="detail">2.47.1 &middot; C:\Program Files\Git</span>
+                            </li>
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">Submodules</span>
+                                <span class="detail">RetroFuturaGUI, PlatformBridge</span>
+                            </li>
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">CMake</span>
+                                <span class="detail">
+                                    <select aria-label="CMake installation">
+                                        <option>3.31.2 &middot; C:\Program Files\CMake</option>
+                                        <option>3.29.5 &middot; Visual Studio 2022 (bundled)</option>
+                                    </select>
+                                    <span class="hint">needs 3.16 or newer</span>
+                                </span>
+                            </li>
+                            <li class="check error">
+                                <span class="status" aria-label="error">✖</span>
+                                <span class="name">Ninja</span>
+                                <span class="detail">not found</span>
+                                <details class="action">
+                                    <summary>Install</summary>
+                                    <code>winget install Ninja-build.Ninja</code>
+                                    <button>Run</button>
+                                </details>
+                            </li>
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">VCPKG_ROOT</span>
+                                <span class="detail">C:\vcpkg</span>
+                            </li>
+                            <li class="check error">
+                                <span class="status" aria-label="error">✖</span>
+                                <span class="name">vcpkg tool</span>
+                                <span class="detail">older than its ports tree</span>
+                                <details class="action">
+                                    <summary>Bootstrap</summary>
+                                    <code>C:\vcpkg\bootstrap-vcpkg.bat</code>
+                                    <button>Run</button>
+                                </details>
+                            </li>
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">Node</span>
+                                <span class="detail">24.11.0 &middot; Node<span class="hint">runs Roux</span></span>
+                            </li>
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">Clang</span>
+                                <span class="detail">23.1.5 &middot; LLVM &middot; only for RetroFuturaGUI's Schema.json (roux schema)</span>
+                            </li>
+                        </ul>
+                    </section>
+                    <section class="setup-section">
+                        <h4>Windows<span class="hint">this computer</span></h4>
+                        <ul class="checks">
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">Compiler</span>
+                                <span class="detail">Visual Studio 2022 Community &middot; vcvars64 found</span>
+                            </li>
+                            <li class="check warning">
+                                <span class="status" aria-label="warning">⚠</span>
+                                <span class="name">Ports · x64-windows</span>
+                                <span class="detail">libopenmpt missing for x64-windows</span>
+                                <details class="action">
+                                    <summary>Dry run</summary>
+                                    <code>vcpkg install libopenmpt --triplet x64-windows --dry-run</code>
+                                    <pre>The following packages will be built and installed:
     libopenmpt:x64-windows
   * mpg123:x64-windows
   * libvorbis:x64-windows
 Rebuilt for other projects: none</pre>
-                            <button>Install</button>
-                        </details>
-                    </li>
-                    <li class="check ok">
-                        <span class="status" aria-label="ok">✔</span>
-                        <span class="name">FFmpeg licensing</span>
-                        <span class="detail">no gpl, no nonfree</span>
-                    </li>
-                    <li class="check skipped">
-                        <span class="status" aria-label="not needed">&ndash;</span>
-                        <span class="name">.NET SDK</span>
-                        <span class="detail">not needed for C++</span>
-                    </li>
-                    <li class="check ok">
-                        <span class="status" aria-label="ok">✔</span>
-                        <span class="name">Clang</span>
-                        <span class="detail">23.1.5 · LLVM · only for RetroFuturaGUI's Schema.json (roux schema)</span>
-                    </li>
-                </ul>
+                                    <button>Install</button>
+                                </details>
+                            </li>
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">FFmpeg licensing</span>
+                                <span class="detail">no gpl, no nonfree</span>
+                            </li>
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">PlatformBridge</span>
+                                <span class="detail">built from its sources with every build, which refreshes its prebuilt library in libs/</span>
+                            </li>
+                            <li class="check skipped">
+                                <span class="status" aria-label="not needed">&ndash;</span>
+                                <span class="name">Language</span>
+                                <span class="detail">not needed for C++</span>
+                            </li>
+                        </ul>
+                    </section>
+                    <section class="setup-section">
+                        <h4>Linux<span class="hint">built on Linux for now</span></h4>
+                        <ul class="checks">
+                            <li class="check skipped">
+                                <span class="status" aria-label="not needed">&ndash;</span>
+                                <span class="name">Compiler</span>
+                                <span class="detail">Linux builds on Linux for now: building it from Windows (cross-compiling) comes later</span>
+                            </li>
+                            <li class="check error">
+                                <span class="status" aria-label="error">✖</span>
+                                <span class="name">PlatformBridge</span>
+                                <span class="detail">prebuilt libraries: Debug: 2 sources changed since it was built (Input.hpp, Fonts.cpp); Release missing. A Linux build refreshes them</span>
+                            </li>
+                            <li class="check error">
+                                <span class="status" aria-label="error">✖</span>
+                                <span class="name">Language</span>
+                                <span class="detail">1.91.0 &middot; rustup<span class="hint">the target x86_64-unknown-linux-gnu is missing</span></span>
+                                <details class="action">
+                                    <summary>Add the target</summary>
+                                    <code>rustup target add x86_64-unknown-linux-gnu</code>
+                                    <button>Run</button>
+                                </details>
+                            </li>
+                        </ul>
+                    </section>
+                    <section class="setup-section">
+                        <h4>Android<span class="hint">from this computer, for the emulator and phones</span></h4>
+                        <ul class="checks">
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">SDK</span>
+                                <span class="detail">NDK 30.0.16248370 &middot; Android SDK<span class="hint">build-tools 36.1.0, android-36</span></span>
+                            </li>
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">Ports · arm64-android</span>
+                                <span class="detail">14 ports for arm64-android</span>
+                            </li>
+                            <li class="check ok">
+                                <span class="status" aria-label="ok">✔</span>
+                                <span class="name">Language</span>
+                                <span class="detail">1.29.3 &middot; rustup<span class="hint">with the targets aarch64-linux-android, x86_64-linux-android</span></span>
+                            </li>
+                        </ul>
+                    </section>
+                </div>
                 <div class="setup-footer">
                     <span class="hint">The chosen installations are saved for this computer (Machine.bechaml).</span>
                     <button id="setup-search-again">Search again</button>
@@ -398,6 +464,13 @@ Rebuilt for other projects: none</pre>
                                 <option>MinSizeRel</option>
                             </select>
                             <span class="hint" id="build-target-hint"></span>
+                        </div>
+                        <!-- Android only! Where Run starts the app. A phone adb sees, or an emulator, started on Run when it doesn't run -->
+                        <div class="field" id="build-device-field" hidden>
+                            <label for="build-device">Device</label>
+                            <select id="build-device"></select>
+                            <button type="button" id="build-device-refresh">Refresh</button>
+                            <span class="hint" id="build-device-hint"></span>
                         </div>
                     </fieldset>
 

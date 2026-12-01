@@ -23,13 +23,16 @@ export const languageStandards: Record<string, readonly string[]> =
 
 const desktopLanguages = ["C++", "C", "C#", "Python", "Rust"];
 const consoleLanguages = ["C++", "C"];
+//Android runs a binding's host as well. Rust and C# built into a library, Python with CPython inside the APK
+//(RetroFuturaGUI/cmake/AndroidHost.cmake)
+const androidLanguages = ["C++", "C", "C#", "Python", "Rust"];
 
 export const platformLanguages: Record<string, readonly string[]> =
 {
     "Windows": desktopLanguages,
     "Linux": desktopLanguages,
     "macOS": desktopLanguages,
-    "Android": consoleLanguages,
+    "Android": androidLanguages,
     "GameCube": consoleLanguages,
     "Wii": consoleLanguages,
     "WiiU": consoleLanguages,

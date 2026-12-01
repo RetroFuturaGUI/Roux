@@ -4,9 +4,10 @@ import type { Schema } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import { CppWriter, generatedMark, MarkupGenerator, type Statement } from "./MarkupGenerator.js";
 import { libraryStylesHeader } from "./StylesGenerator.js";
+import { excludeOnAttribute, excludeOnCondition, platformDefine, readExcludeOn } from "./PlatformExclusion.js";
 
-//Generate's windows and start (Roux plan, 6.2.1): a <Window> file lists the scenes it shows, those marked Start shown from
-//the beginning, and becomes the window's base class (<Name>_p.hpp and _setup.cpp in source/generated/impl/Windows/); the
+//Generate's windows and start (Roux plan, 6.2.1). A <Window> file lists the scenes it shows, those marked Start shown from
+//the beginning, and becomes the window's base class (<Name>_p.hpp and _setup.cpp in source/generated/impl/Windows/), the
 //project's start window becomes the start function main.cpp calls (source/generated/impl/Start.cpp).
 
 export const generatedWindowsFolder = "source/generated/impl/Windows";
@@ -170,7 +171,7 @@ export function generatedWindowBase(folder: string, namespace: string): Map<stri
         "        return;",
         "",
         "    //The scenes' widgets go with this window's GL context current, while the window still exists.",
-        "    glfwMakeContextCurrent(_window->GetGlfwWindow());",
+        "    RetroFuturaGUI::Surface::MakeCurrent(_window->GetSurface());",
         "    _scenes.clear();",
         "}",
         "",
@@ -196,6 +197,9 @@ export function generatedWindowBase(folder: string, namespace: string): Map<stri
         "",
         "        for(const std::unique_ptr<GeneratedWindow>& window : windows)",
         "            window->Draw();",
+        "",
+        "        //Every window has drawn: on Android the screen shows its frame now, with the popups over it.",
+        "        RetroFuturaGUI::Surface::EndFrame();",
         "",
         "        //After the frame, never during: a scene closed from a widget's slot would otherwise free a widget that is still running.",
         "        RetroFuturaGUI::SceneLoader::DrainPending();",
@@ -259,7 +263,7 @@ export function generatedWindowBase(folder: string, namespace: string): Map<stri
         "        return;",
         "",
         "    //The scenes' widgets are made and freed with this window's GL context current.",
-        "    glfwMakeContextCurrent(_window->GetGlfwWindow());",
+        "    RetroFuturaGUI::Surface::MakeCurrent(_window->GetSurface());",
         "",
         "    for(PendingScene& pending : std::exchange(_pendingScenes, {}))",
         "    {",
@@ -356,9 +360,21 @@ export function generatedWindowBase(folder: string, namespace: string): Map<stri
 }
 
 //Start.hpp and Start.cpp: the function main.cpp calls, which opens the start window and runs the frames until it closes.
+//platformStartWindows: The platforms with a start window of their own, such as a one-screen window on Android.
 //hasLibraryStyles: RetroFuturaGUI has flavors or Aesthetics of its own, which its RegisterStyles writes before the project's
-export function startFiles(folder: string, namespace: string, startWindow: string, projectFile: string, hasLibraryStyles: boolean): Map<string, string>
+export function startFiles(folder: string, namespace: string, startWindow: string, platformStartWindows: ReadonlyMap<string, string>, projectFile: string, hasLibraryStyles: boolean): Map<string, string>
 {
+    const startWindows = [...new Set([startWindow, ...platformStartWindows.values()])];
+    const createStart = (window: string) => "        windows.push_back(GeneratedWindow::Create<" + window + ">());";
+    //The start window per platform: each one with its own first, the project's for the rest
+    const createLines = 0 === platformStartWindows.size ? [createStart(startWindow)] :
+    [
+        ...[...platformStartWindows].flatMap(([platform, window], index) => [(0 === index ? "#if" : "#elif") + " defined(" + platformDefine(platform) + ")", createStart(window)]),
+        "#else",
+        createStart(startWindow),
+        "#endif"
+    ];
+
     const folderPath = path.join(folder, ...generatedStartFolder.split("/"));
     const header =
     [
@@ -380,7 +396,7 @@ export function startFiles(folder: string, namespace: string, startWindow: strin
         "#include \"Start.hpp\"",
         "#include \"Styles.hpp\"",
         ...(hasLibraryStyles ? ["#include \"" + libraryStylesHeader + "\""] : []),
-        "#include \"" + startWindow + ".hpp\"",
+        ...startWindows.map(window => "#include \"" + window + ".hpp\""),
         "#include \"FontManager.hpp\"",
         "#include \"PlatformBridge.hpp\"",
         "#include \"RetroFuturaGuiInit.hpp\"",
@@ -397,14 +413,14 @@ export function startFiles(folder: string, namespace: string, startWindow: strin
         "    programFolder = programFolder.substr(0, programFolder.find_last_of(R\"(\\/)\"));",
         "    PlatformBridge::Paths::SetWorkingDir(programFolder.c_str());",
         "",
-        "    RetroFuturaGUI::GlfwInit();",
+        "    RetroFuturaGUI::PlatformInit();",
         "    RetroFuturaGUI::FontManager::Init();",
         ...(hasLibraryStyles ? ["    RetroFuturaGUI::RegisterStyles(); //the library's own flavors and Aesthetics, before the project's"] : []),
         "    RegisterStyles(); //every flavor, before any widget looks for one",
         "",
         "    {",
         "        std::vector<std::unique_ptr<GeneratedWindow>> windows {};",
-        "        windows.push_back(GeneratedWindow::Create<" + startWindow + ">());",
+        ...createLines,
         "        GeneratedWindow::RunFrames(windows);",
         "",
         "        //The other windows go first, the start window last.",
@@ -413,9 +429,26 @@ export function startFiles(folder: string, namespace: string, startWindow: strin
         "    }",
         "",
         "    PlatformBridge::Input::Stop();",
-        "    RetroFuturaGUI::GlfwTerminate();",
+        "    RetroFuturaGUI::PlatformTerminate();",
         "    return 0;",
         "}",
+        "",
+        "#if defined(TARGET_PLATFORM_ANDROID)",
+        "#include \"AndroidHost.hpp\"",
+        "",
+        "//Android starts the app in RetroFuturaGUI's android_main, which calls this once it has the app's files ready. A binding's",
+        "//app hands over to its host's code the APK holds, which runs the app through the C interface as on the desktop",
+        "extern \"C\" void RetroFuturaGUI_AppMain()",
+        "{",
+        "#if defined(ROUX_BINDING_PYTHON)",
+        "    RetroFuturaGUI::AndroidHost::RunPython(\"Python/main.py\");",
+        "#elif defined(ROUX_BINDING_RUST) || defined(ROUX_BINDING_CSHARP)",
+        "    RetroFuturaGUI::AndroidHost::RunLibrary(\"" + namespace + "Host\", \"RetroFuturaGUI_HostMain\");",
+        "#else",
+        "    " + namespace + "::Start();",
+        "#endif",
+        "}",
+        "#endif",
         ""
     ];
 
@@ -426,7 +459,7 @@ class WindowGenerator extends MarkupGenerator
 {
     private readonly _window: WindowInput;
     private readonly _project: WindowProject;
-    private readonly _scenes: { name: string; element: Element; isStart: boolean }[] = [];
+    private readonly _scenes: { name: string; element: Element; isStart: boolean; excludeOn: readonly string[] }[] = [];
     private _name = "";
 
     constructor(window: WindowInput, project: WindowProject)
@@ -534,7 +567,7 @@ class WindowGenerator extends MarkupGenerator
 
         //In the order they're listed, which is also the order docked scenes take their strips in.
         for (const scene of shown)
-            statements.push({ text: "showScene(" + JSON.stringify(scene.name) + ");", line: this.lineOf(scene.element) });
+            statements.push(...this.excluded(scene, [{ text: "showScene(" + JSON.stringify(scene.name) + ");", line: this.lineOf(scene.element) }]));
 
         return statements;
     }
@@ -544,6 +577,7 @@ class WindowGenerator extends MarkupGenerator
     {
         let name: string | undefined;
         let isStart = false;
+        let excludeOn: readonly string[] = [];
 
         for (const attribute of element.attributes)
         {
@@ -551,8 +585,17 @@ class WindowGenerator extends MarkupGenerator
                 name = attribute.value.value;
             else if ("Start" === attribute.name && (!attribute.value || "Bool" === attribute.value.kind))
                 isStart = !attribute.value || ("Bool" === attribute.value.kind && attribute.value.value);
+            else if (excludeOnAttribute === attribute.name)
+            {
+                const read = readExcludeOn(attribute.value);
+
+                if ("mistake" in read)
+                    this.error(attribute, read.mistake);
+                else
+                    excludeOn = read.platforms;
+            }
             else
-                this.error(attribute, "A window's <Scene> takes Name=\"…\" and Start.");
+                this.error(attribute, "A window's <Scene> takes Name=\"…\", Start and ExcludeOn={ … }.");
         }
 
         if (!name)
@@ -573,7 +616,16 @@ class WindowGenerator extends MarkupGenerator
             return;
         }
 
-        this._scenes.push({ name: name, element: element, isStart: isStart });
+        this._scenes.push({ name: name, element: element, isStart: isStart, excludeOn: excludeOn });
+    }
+
+    //The lines inside the #if that keeps them out of the platforms the scene's ExcludeOn names, or as they are without one
+    private excluded(scene: { excludeOn: readonly string[] }, lines: Statement[]): Statement[]
+    {
+        if (0 === scene.excludeOn.length)
+            return lines;
+
+        return [{ text: excludeOnCondition(scene.excludeOn) }, ...lines, { text: "#endif" }];
     }
 
     //A scene the window shows may only load scenes the window lists, since the window builds them.
@@ -651,10 +703,17 @@ class WindowGenerator extends MarkupGenerator
         writer.write("std::unique_ptr<" + this._project.namespace + "::GeneratedScene> " + name + "::createScene(" + parameter + ")");
         writer.write("{");
 
+        //A scene left out of a platform isn't named there, so the name is marked used for a window that leaves out every one
+        if (this._scenes.some(scene => 0 < scene.excludeOn.length))
+            writer.write("    static_cast<void>(sceneName);");
+
         for (const scene of this._scenes)
         {
-            writer.write("    if(" + JSON.stringify(scene.name) + " == sceneName)", this.lineOf(scene.element));
-            writer.write("        return GeneratedScene::Create<" + scene.name + ">(_window.get(), sceneRequest());", this.lineOf(scene.element));
+            writer.writeAll(this.excluded(scene,
+            [
+                { text: "if(" + JSON.stringify(scene.name) + " == sceneName)", line: this.lineOf(scene.element) },
+                { text: "    return GeneratedScene::Create<" + scene.name + ">(_window.get(), sceneRequest());", line: this.lineOf(scene.element) }
+            ]), "    ");
             writer.write("");
         }
 
@@ -664,10 +723,19 @@ class WindowGenerator extends MarkupGenerator
         writer.write("void " + name + "::queueAssets(" + parameter + ")");
         writer.write("{");
 
+        //One chain, unless a scene is left out of a platform. Then each scene on its own, so its #if can go around it
+        const hasExclusions = this._scenes.some(scene => 0 < scene.excludeOn.length);
+
+        if (hasExclusions)
+            writer.write("    static_cast<void>(sceneName);");
+
         for (const [index, scene] of this._scenes.entries())
         {
-            writer.write((0 === index ? "    " : "    else ") + "if(" + JSON.stringify(scene.name) + " == sceneName)", this.lineOf(scene.element));
-            writer.write("        " + scene.name + "::QueueAssets();", this.lineOf(scene.element));
+            writer.writeAll(this.excluded(scene,
+            [
+                { text: (0 === index || hasExclusions ? "" : "else ") + "if(" + JSON.stringify(scene.name) + " == sceneName)", line: this.lineOf(scene.element) },
+                { text: "    " + scene.name + "::QueueAssets();", line: this.lineOf(scene.element) }
+            ]), "    ");
         }
 
         writer.write("}");
@@ -677,8 +745,18 @@ class WindowGenerator extends MarkupGenerator
 
         if (0 === this._scenes.length)
             writer.write("    return false;");
-        else
+        else if (this._scenes.every(scene => 0 === scene.excludeOn.length))
             writer.write("    return " + this._scenes.map(scene => JSON.stringify(scene.name) + " == sceneName").join(" || ") + ";");
+        else
+        {
+            //Each scene on its own, so one left out of a platform goes inside its #if
+            writer.write("    static_cast<void>(sceneName);");
+
+            for (const scene of this._scenes)
+                writer.writeAll(this.excluded(scene, [{ text: "if(" + JSON.stringify(scene.name) + " == sceneName)" }, { text: "    return true;" }]), "    ");
+
+            writer.write("    return false;");
+        }
 
         writer.write("}");
         return writer.text();

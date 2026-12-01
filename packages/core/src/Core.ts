@@ -73,7 +73,10 @@ export class Core
             if ("string" !== typeof params?.platform || "string" !== typeof params.buildType)
                 throw new InvalidParamsError("build.setTarget needs a platform and a build type.");
 
-            return this._build.setTarget(params.platform, params.buildType);
+            if (undefined !== params.device && "string" !== typeof params.device)
+                throw new InvalidParamsError("build.setTarget's device is a device's id.");
+
+            return this._build.setTarget(params.platform, params.buildType, params.device);
         });
 
         this.server.register("build.start", params =>
@@ -180,17 +183,21 @@ export class Core
     //a readable Project.bechaml, RetroFuturaGUI's defaults (tracker modules are on there)
     private async setupContext(): Promise<SetupContext>
     {
+        const host = hostPlatform(this._environment.platform);
+
         if (!this._project)
-            return { requiredCMakeVersion: defaultCMakeVersion, hasTrackerModules: true };
+            return { requiredCMakeVersion: defaultCMakeVersion, hasTrackerModules: true, platforms: [{ name: host }] };
 
         const values = (await this._project.load()).project.values;
         const version = values?.cmakeVersion ?? "";
+        const platforms = values && 0 < values.platforms.length ? values.platforms : [host];
 
         return {
             projectFolder: this._project.folder,
             requiredCMakeVersion: version && !projectEditMistake({ key: "cmakeVersion", value: version }) ? version : defaultCMakeVersion,
             hasTrackerModules: values ? values.features.includes("TrackerModules") : true,
-            platformSettings: values?.platformSettings[hostPlatform(this._environment.platform)]
+            //Every platform gets its own section of Setup, with its block of Project.bechaml
+            platforms: platforms.map(platform => ({ name: platform, settings: values?.platformSettings[platform] }))
         };
     }
 }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { CheckResult, JsonRpcFailure, JsonRpcSuccess } from "@retrofuturagui/roux-protocol";
 import { Core } from "../Core.js";
+import { hostPlatform } from "../project/Catalog.js";
 import { parseCompilerVersion } from "../setup/Compiler.js";
 import type { MachineEnvironment } from "../setup/Environment.js";
 import { FixList } from "../setup/Fixes.js";
@@ -159,12 +160,12 @@ test("runs a dry run before its install, then checks again", { timeout: 60000 },
         const call = async (method: string, params: object = {}) => ((await core.server.handle({ jsonrpc: "2.0", id: 1, method: method, params: params })) as JsonRpcSuccess).result;
 
         const { checks } = await call("setup.runChecks") as { checks: CheckResult[] };
-        const ports = checks.find(check => "Ports" === check.component);
+        const ports = checks.find(check => "Windows/Ports/x64-windows" === check.component);
         assert.equal(ports?.status, "error");
 
-        assert.deepEqual(await call("setup.runFix", { component: "Ports", fixId: "install" }), { isDone: false, output: "Dry run has to run first." });
-        assert.deepEqual(await call("setup.runFix", { component: "Ports", fixId: "dry-run" }), { isDone: true, output: "would install" });
-        assert.deepEqual(await call("setup.runFix", { component: "Ports", fixId: "install" }), { isDone: true, output: "" });
+        assert.deepEqual(await call("setup.runFix", { component: "Windows/Ports/x64-windows", fixId: "install" }), { isDone: false, output: "Dry run has to run first." });
+        assert.deepEqual(await call("setup.runFix", { component: "Windows/Ports/x64-windows", fixId: "dry-run" }), { isDone: true, output: "would install" });
+        assert.deepEqual(await call("setup.runFix", { component: "Windows/Ports/x64-windows", fixId: "install" }), { isDone: true, output: "" });
         assert.equal(asked.length, 2);
         assert.match(asked[0] ?? "", /^capture vcpkg\.exe install glfw3 .* --triplet x64-windows --dry-run$/);
         assert.match(asked[1] ?? "", /^terminal .*vcpkg\.exe install glfw3 .* --triplet x64-windows$/);
@@ -194,7 +195,13 @@ test("runs only the fixes a check offered, and chooses only found installations"
         const call = async (method: string, params: object = {}) => core.server.handle({ jsonrpc: "2.0", id: 1, method: method, params: params });
 
         const checks = ((await call("setup.runChecks")) as JsonRpcSuccess).result as { checks: CheckResult[] };
-        assert.deepEqual(checks.checks.map(check => check.component), ["Git", "Submodules", "CMake", "Ninja", "Compiler", "VCPKG_ROOT", "vcpkg tool", "Ports", "FFmpeg licensing", "Language toolchain", "Node", "Clang"]);
+        //This computer's tools, then the section of its platform, the only one without a Project.bechaml
+        const host = hostPlatform(process.platform);
+        const triplet = hostTriplet({ platform: process.platform, variables: {}, homeDirectory: "" });
+        assert.deepEqual(checks.checks.map(check => check.component), ["Git", "Submodules", "CMake", "Ninja", "VCPKG_ROOT", "vcpkg tool", "Node", "Clang",
+            "Compiler", host + "/Ports/" + triplet, host + "/FFmpeg licensing", host + "/PlatformBridge", host + "/Language"]);
+        assert.deepEqual(checks.checks.map(check => check.section ?? ""), ["", "", "", "", "", "", "", "", host, host, host, host, host]);
+        assert.equal(checks.checks.find(check => "Compiler" === check.component)?.name, "Compiler");
 
         const clang = checks.checks.find(check => "Clang" === check.component);
         assert.ok(clang && "error" !== clang.status, "a missing Clang is a warning at most: only roux schema needs it");

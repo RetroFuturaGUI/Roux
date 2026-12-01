@@ -75,7 +75,7 @@ const library: AstNode[] =
                 kind: "CXXRecordDecl", name: "Button", tagUsed: "class", completeDefinition: true, bases: [{ access: "public", type: { qualType: "IWidget" } }], inner:
                 [
                     isPublic,
-                    { kind: "CXXConstructorDecl", name: "Button", inner: [["name", "std::string_view"], ["projection", "Projection *"], ["parentWidget", "IWidget *"], ["parentWidgetTypeID", "const WidgetTypeID"], ["parentWindow", "GLFWwindow *"]].map(([name, type]) => ({ kind: "ParmVarDecl", name: name, type: { qualType: type } })) },
+                    { kind: "CXXConstructorDecl", name: "Button", inner: [["name", "std::string_view"], ["projection", "Projection *"], ["parentWidget", "IWidget *"], ["parentWidgetTypeID", "const WidgetTypeID"], ["parentWindow", "Surface *"]].map(([name, type]) => ({ kind: "ParmVarDecl", name: name, type: { qualType: type } })) },
                     method("GetBackground", "Background &()", []),
                     method("GetBackground", "const Background &() const", []),
                     method("Connect_OnClick", "void (const typename Signal<>::Slot &, const bool)", [["slot", "const typename Signal<>::Slot &"], ["async", "const bool"]]),
@@ -202,7 +202,7 @@ test("keeps slots, children setters and the structs constructors and children ta
                     kind: "CXXRecordDecl", name: "Lasagna", tagUsed: "class", completeDefinition: true, inner:
                     [
                         isPublic,
-                        { kind: "CXXConstructorDecl", name: "Lasagna", inner: [["name", "std::string_view"], ["projection", "Projection *"], ["parentWidget", "IWidget *"], ["parentWidgetTypeID", "const WidgetTypeID"], ["parentWindow", "GLFWwindow *"], ["axisDefinition", "const AxisDefinition &"]].map(([name, type]) => ({ kind: "ParmVarDecl", name: name, type: { qualType: type } })) }
+                        { kind: "CXXConstructorDecl", name: "Lasagna", inner: [["name", "std::string_view"], ["projection", "Projection *"], ["parentWidget", "IWidget *"], ["parentWidgetTypeID", "const WidgetTypeID"], ["parentWindow", "Surface *"], ["axisDefinition", "const AxisDefinition &"]].map(([name, type]) => ({ kind: "ParmVarDecl", name: name, type: { qualType: type } })) }
                     ]
                 }
             ]

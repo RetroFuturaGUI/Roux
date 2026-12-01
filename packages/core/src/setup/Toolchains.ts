@@ -2,7 +2,7 @@ import path from "node:path";
 import type { Installation, PlatformSettings } from "@retrofuturagui/roux-protocol";
 import { toolCheck } from "./CMake.js";
 import { variable, type MachineEnvironment } from "./Environment.js";
-import { addInstallFix, FixList, type Check } from "./Fixes.js";
+import { addInstallFix, commandLine, FixList, type Check } from "./Fixes.js";
 import { runProcess } from "./Process.js";
 import { withPathCandidates } from "./Tool.js";
 import { compareVersions } from "./Version.js";
@@ -12,7 +12,7 @@ const component = "Language toolchain";
 //The .NET SDK that brings each C# version as its default
 const dotnetForCSharp: Record<string, string> = { "7.3": "2", "8": "3", "9": "5", "10": "6", "11": "7", "12": "8", "13": "9" };
 
-//The oldest Rust that knows each edition.
+//The oldest Rust that knows each edition
 const rustForEdition: Record<string, string> = { "2015": "1.0", "2018": "1.31", "2021": "1.56", "2024": "1.85" };
 
 //Only what the project's own language needs on this computer's platform: C and C++ need nothing beyond the compiler
@@ -150,4 +150,54 @@ export function rustCheck(environment: MachineEnvironment, found: Installation[]
         check.result.detail = "edition " + edition + " needs Rust " + minimum + " or newer (rustup update)";
 
     return check;
+}
+//Rust's target for each desktop platform, which rustup adds to build for it from another computer
+const rustTargets: Record<string, string> = { "Windows": "x86_64-pc-windows-msvc", "Linux": "x86_64-unknown-linux-gnu", "macOS": "aarch64-apple-darwin" };
+
+//What a platform's language needs on this computer when the platform is another computer's (Windows from Linux, say). Rust
+//its target, C# an SDK (one builds for every platform), Python nothing (the other computer's Python runs the program)
+export async function checkOtherPlatformToolchain(environment: MachineEnvironment, platform: string, settings: PlatformSettings | undefined): Promise<Check>
+{
+    if (!settings)
+        return new FixList().check({ component: component, status: "skipped", detail: "the project sets no language for " + platform, installations: [], chosenIndex: -1 });
+
+    switch (settings.language)
+    {
+        case "C#":
+            return dotnetCheck(environment, await dotnetSdks(environment), settings.standard);
+        case "Python":
+            return new FixList().check({ component: component, status: "skipped", detail: "nothing to build here: " + platform + "'s Python " + settings.standard + " runs the program", installations: [], chosenIndex: -1 });
+        case "Rust":
+            return rustTargetCheck(environment, await cargos(environment), settings.standard, rustTargets[platform] ?? "");
+        default:
+            return new FixList().check({ component: component, status: "skipped", detail: "not needed for " + settings.language, installations: [], chosenIndex: -1 });
+    }
+}
+
+//Rust of the edition, with rustup's target for the other platform
+async function rustTargetCheck(environment: MachineEnvironment, found: Installation[], edition: string, target: string): Promise<Check>
+{
+    const check = rustCheck(environment, found, edition);
+
+    if ("error" === check.result.status || !target)
+        return check;
+
+    const executable = "win32" === environment.platform ? "rustup.exe" : "rustup";
+    const cargoHome = variable(environment, "CARGO_HOME") || path.join(environment.homeDirectory, ".cargo");
+    const rustup = withPathCandidates(environment, [executable], [{ path: path.join(cargoHome, "bin", executable), source: "rustup" }])[0];
+    const fixes = new FixList();
+
+    if (!rustup)
+    {
+        fixes.link("Install rustup", "https://rustup.rs");
+        return fixes.check({ ...check.result, status: "error", detail: "rustup isn't installed, which adds the target " + target });
+    }
+
+    const installed = (await runProcess(rustup.path, ["target", "list", "--installed"]) ?? "").split(/\r?\n/).map(line => line.trim());
+
+    if (installed.includes(target))
+        return fixes.check({ ...check.result, detail: "with the target " + target });
+
+    fixes.terminal("Add the target", commandLine(rustup.path, ["target", "add", target]));
+    return fixes.check({ ...check.result, status: "error", detail: "the target " + target + " is missing" });
 }

@@ -6,6 +6,7 @@ import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import type { PrefabModel } from "./PrefabGenerator.js";
 import { builtInArguments, cppKeywords, CppWriter, generatedMark, headerName, integerTypes, lowerFirst, MarkupGenerator, upperFirst, type SlotDeclaration, type Statement } from "./MarkupGenerator.js";
+import { excludeOnAttribute, excludeOnCondition, readExcludeOn } from "./PlatformExclusion.js";
 
 //Generate's scenes (Roux plan, 6.1 and 6.2.1): a <Scene> file and Schema.json become the scene's base class
 //(<Name>_p.hpp and _setup.cpp in source/generated/impl/Scenes/), and the user's class next to the .bechaml, made once and
@@ -236,6 +237,7 @@ export class SceneGenerator extends MarkupGenerator
     protected readonly _slots = new Map<string, SlotDeclaration>();
     protected readonly _widgets: WidgetNode[] = [];
     private readonly _takenByParent = new Map<WidgetNode, Set<Attribute>>(); //A child's attributes its parent's children setter took.
+    private readonly _exclusions = new Map<WidgetNode, readonly string[]>(); //The platforms a widget's ExcludeOn leaves it out of.
     private readonly _prefabSetups: { name: string; statements: Statement[] }[] = []; //A placed prefab's setup per widget its entries reach
     private readonly _meshSetups: { name: string; statements: Statement[] }[] = []; //A model's setup per mesh the markup sets
     private readonly _meshNames = new Map<string, readonly string[] | undefined>(); //A model file's mesh names, read once; undefined when they can't be read
@@ -360,6 +362,36 @@ export class SceneGenerator extends MarkupGenerator
         return rootLasagna;
     }
 
+    //ExcludeOn={ Android }. The platforms whose builds leave the widget out (PlatformExclusion.ts)
+    private readExclusion(widget: WidgetNode): void
+    {
+        const attribute = widget.element.attributes.find(candidate => excludeOnAttribute === candidate.name);
+
+        if (!attribute)
+            return;
+
+        const read = readExcludeOn(attribute.value);
+
+        if ("mistake" in read)
+        {
+            this.error(attribute, read.mistake);
+            return;
+        }
+
+        this._exclusions.set(widget, read.platforms);
+    }
+
+    //The lines inside the #if that keeps them out of the platforms the widget's ExcludeOn names, or as they are without one
+    private excluded(widget: WidgetNode, lines: Statement[]): Statement[]
+    {
+        const platforms = this._exclusions.get(widget);
+
+        if (!platforms || 0 === platforms.length)
+            return lines;
+
+        return [{ text: excludeOnCondition(platforms) }, ...lines, { text: "#endif" }];
+    }
+
     protected readWidget(element: Element, parent: WidgetNode | undefined, index: number): WidgetNode | undefined
     {
         if (element.name.startsWith("Prefab:"))
@@ -425,8 +457,11 @@ export class SceneGenerator extends MarkupGenerator
 
             const widget = this.readWidget(child, node, node.children.length);
 
-            if (widget)
-                node.children.push(widget);
+            if (!widget)
+                continue;
+
+            this.readExclusion(widget);
+            node.children.push(widget);
         }
 
         return node;
@@ -693,7 +728,7 @@ export class SceneGenerator extends MarkupGenerator
         const parent = widget.parent as WidgetNode;
         const container = parent.schemaClass.container;
         const line = this.lineOf(widget.element);
-        const consumed = new Set<Attribute>([...widget.element.attributes.filter(attribute => "Name" === attribute.name), ...(this._takenByParent.get(widget) ?? [])]);
+        const consumed = new Set<Attribute>([...widget.element.attributes.filter(attribute => "Name" === attribute.name || excludeOnAttribute === attribute.name), ...(this._takenByParent.get(widget) ?? [])]);
         const placement = this.placementArgument(widget, consumed);
 
         if (widget.prefab)
@@ -758,8 +793,14 @@ export class SceneGenerator extends MarkupGenerator
             if (undefined !== flex)
             {
                 const name = widget.local + "Children";
+                //With a widget left out of some platform every entry ends in a comma, which C++ allows after the last
+                const hasExclusions = widget.children.some(child => this._exclusions.has(child));
                 statements.push({ text: "" }, { text: "std::array " + name, line: this.lineOf(widget.element) }, { text: "{" });
-                flex.forEach((text, index) => statements.push({ text: "    " + text + (index + 1 < flex.length ? "," : ""), line: this.lineOf((widget.children[index] as WidgetNode).element) }));
+                flex.forEach((text, index) =>
+                {
+                    const child = widget.children[index] as WidgetNode;
+                    statements.push(...this.excluded(child, [{ text: "    " + text + (hasExclusions || index + 1 < flex.length ? "," : ""), line: this.lineOf(child.element) }]));
+                });
                 statements.push({ text: "};" }, { text: "" }, { text: widget.local + "->" + children.call + "(" + name + ");", line: this.lineOf(widget.element) });
                 this._headers.add("<array>");
             }
@@ -770,7 +811,7 @@ export class SceneGenerator extends MarkupGenerator
             statements.push({ text: "" });
 
             for (const child of widget.children)
-                statements.push({ text: this.setupCall(child, widget) });
+                statements.push(...this.excluded(child, [{ text: this.setupCall(child, widget) }]));
         }
 
         return statements;

@@ -1,31 +1,81 @@
 //The Setup tab when Roux serves the page: one row per check the core runs, in its order, with the installations to
-//choose from and the fixes it offers. Opened as a file, the page is the mockup and its rows stay as they are.
+//choose from and the fixes it offers. The rows come in sections: this computer's own tools first, then one for each of the
+//project's platforms, which the core names in each row. Opened as a file, the page is the mockup and stays as it is.
 const statusSymbols = { ok: "✔", warning: "⚠", error: "✖", skipped: "–", checking: "…" };
 const statusLabels = { ok: "ok", warning: "warning", error: "error", skipped: "not needed", checking: "checking" };
 
-//The row of a component, made the first time the core names it.
-function setupRow(component)
+const computerSection = "This computer";
+
+//The list of a section, made the first time the core names it, in the order the sections come
+function setupSection(place)
 {
-    const list = document.querySelector("#Setup .checks");
-    const existing = [...list.querySelectorAll("li.check[data-component]")].find(row => row.dataset.component == component);
+    const title = place.section || computerSection;
+    const container = document.getElementById("setup-sections");
+    const existing = [...container.querySelectorAll("section.setup-section")].find(section => section.dataset.section == title);
+
+    if (existing)
+    {
+        existing.querySelector("h4 .hint").textContent = place.sectionNote || "";
+        return existing.querySelector(".checks");
+    }
+
+    const section = document.createElement("section");
+    section.className = "setup-section";
+    section.dataset.section = title;
+
+    const heading = document.createElement("h4");
+    const note = document.createElement("span");
+    note.className = "hint";
+    note.textContent = place.sectionNote || "";
+    heading.append(title, note);
+
+    const list = document.createElement("ul");
+    list.className = "checks";
+    section.append(heading, list);
+    container.append(section);
+    return list;
+}
+
+//The row of a component, made the first time the core names it, in its section
+function setupRow(place)
+{
+    const existing = [...document.querySelectorAll("#setup-sections li.check[data-component]")].find(row => row.dataset.component == place.component);
 
     if (existing)
         return existing;
 
     const row = document.createElement("li");
     row.className = "check checking";
-    row.dataset.component = component;
+    row.dataset.component = place.component;
 
     const status = document.createElement("span");
     status.className = "status";
 
     const name = document.createElement("span");
     name.className = "name";
-    name.textContent = component;
+    name.textContent = place.name || place.component;
 
     row.append(status, name, textDetail(""));
-    list.append(row);
+    setupSection(place).append(row);
     return row;
+}
+
+//After a full run: the rows and sections of platforms the project no longer has go
+function removeRowsNotIn(results)
+{
+    const components = new Set(results.map(result => result.component));
+
+    for (const row of document.querySelectorAll("#setup-sections li.check[data-component]"))
+    {
+        if (!components.has(row.dataset.component))
+            row.remove();
+    }
+
+    for (const section of document.querySelectorAll("#setup-sections section.setup-section"))
+    {
+        if (!section.querySelector("li.check"))
+            section.remove();
+    }
 }
 
 //"3.31.2 · Program Files · on the PATH". One found only on the PATH is named by its folder instead.
@@ -65,23 +115,23 @@ function textDetail(text)
     return detail;
 }
 
-function showChecking(component)
+function showChecking(place)
 {
-    const row = setupRow(component);
+    const row = setupRow(place);
     setRowStatus(row, "checking");
     setRowContent(row, textDetail("checking…"), []);
 }
 
 function showCheck(result)
 {
-    const row = setupRow(result.component);
+    const row = setupRow(result);
     const detail = document.createElement("span");
     detail.className = "detail";
 
     if (1 < result.installations.length)
     {
         const select = document.createElement("select");
-        select.setAttribute("aria-label", result.component + " installation");
+        select.setAttribute("aria-label", [result.section, result.name || result.component].filter(Boolean).join(" ") + " installation");
 
         for (const installation of result.installations)
         {
@@ -220,9 +270,9 @@ async function runFix(component, fix, action, button)
 
 function showUnreachable(error)
 {
-    const rows = document.querySelectorAll("#Setup li.check[data-component]");
+    const rows = document.querySelectorAll("#setup-sections li.check[data-component]");
 
-    for (const row of rows.length ? rows : [setupRow("Core")])
+    for (const row of rows.length ? rows : [setupRow({ component: "Core" })])
     {
         setRowStatus(row, "error");
         setRowContent(row, textDetail("The core can't be reached: " + error.message), []);
@@ -240,6 +290,8 @@ async function runSetupChecks()
 
         for (const result of answer.checks)
             showCheck(result);
+
+        removeRowsNotIn(answer.checks);
     }
     catch (error)
     {
@@ -254,8 +306,8 @@ async function runSetupChecks()
 //Opened as a file, the page is the mockup: its rows stay as they are. Served, the core's rows replace them.
 if (HostBridge.isAvailable)
 {
-    document.querySelector("#Setup .checks").replaceChildren();
-    HostBridge.onEvent("setup.checkStarted", event => showChecking(event.component));
+    document.getElementById("setup-sections").replaceChildren();
+    HostBridge.onEvent("setup.checkStarted", showChecking);
     HostBridge.onEvent("setup.checkFinished", showCheck);
     document.getElementById("setup-search-again").addEventListener("click", runSetupChecks);
     HostBridge.ready.then(runSetupChecks);

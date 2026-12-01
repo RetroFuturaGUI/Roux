@@ -78,10 +78,18 @@ export interface Fix
     after?: string; //the id of the fix that has to run first: Install after its dry run.
 }
 
-//The result of one Setup check, one row of the Setup tab.
-export interface CheckResult
+//Where a Setup row goes. The section of this computer's own tools, or the section of one of the project's platforms
+export interface CheckPlace
 {
-    component: string;
+    component: string; //the row's id, unique in the tab: "CMake", "Compiler", "Android/Ports/x64-android"
+    section?: string; //the platform the row belongs to, such as "Android"; none for this computer's own tools
+    sectionNote?: string; //how the section's platform builds: "this computer", "built on Windows for now"
+    name?: string; //what the row is called in its section, such as "Ports · x64-android", the component when none
+}
+
+//The result of one Setup check, one row of the Setup tab.
+export interface CheckResult extends CheckPlace
+{
     status: CheckStatus;
     detail: string;
     installations: Installation[];
@@ -104,6 +112,7 @@ export interface PlatformSettings
     standard: string;
     compiler: string;
     compilerFlags: string[]; //Names out of the core's compilerFlags, such as "Wall"; only C and C++ use them.
+    startWindow?: string; //The platform's own <StartWindow>, in place of the project's, such as a one-screen window on Android
 }
 
 export type RemovedSlots = "Delete" | "CommentOut";
@@ -205,6 +214,16 @@ export interface LogLine
 }
 
 //What the Build tab builds: the platform and build type, saved in Project.user.bechaml.
+//A device an Android build can run on: a phone adb sees, a running emulator, or an emulator's AVD that Run starts
+export interface TargetDevice
+{
+    id: string;       //adb's serial, or "avd:<name>" for an emulator that doesn't run yet
+    label: string;    //"Pixel 7 (arm64-v8a)", "Emulator test (x86_64, starts on Run)"
+    abi: string;      //what the build is for: arm64-v8a, x86_64, ...
+    kind: "device" | "emulator" | "avd";
+    isReady: boolean; //false for a phone that hasn't allowed USB debugging yet
+}
+
 export interface BuildTarget
 {
     platforms: string[];
@@ -214,6 +233,8 @@ export interface BuildTarget
     buildFolder: string; //relative to the project, with /.
     summary: string;     //"C++ 23 · MSVC · Visual Studio Community 2022".
     unavailable: string; //why this computer can't build the target; empty when it can.
+    devices: TargetDevice[]; //for a platform that runs on a device (Android). Where Run can start the app. Empty otherwise
+    device: string;          //the chosen device's id, "" for none
 }
 
 export interface BuildState
@@ -262,7 +283,7 @@ export interface Methods
     "app.create": { params: Record<string, never>; result: ProjectSnapshot };
     "app.edit": { params: { edit: AppEdit }; result: EditAnswer };
     "build.load": { params: Record<string, never>; result: { state: BuildState; logs: Partial<Record<BuildStep, LogLine[]>> } };
-    "build.setTarget": { params: { platform: string; buildType: string }; result: BuildState };
+    "build.setTarget": { params: { platform: string; buildType: string; device?: string }; result: BuildState }; //lists the devices again
     "build.start": { params: { steps: BuildStep[] }; result: { isStarted: boolean; message: string } }; //runs on; events report it.
     "build.stop": { params: Record<string, never>; result: BuildState };
     "build.clean": { params: Record<string, never>; result: { state: BuildState; message: string } };
@@ -277,7 +298,7 @@ export interface Methods
 //Events from the core: name and parameters.
 export interface Events
 {
-    "setup.checkStarted": { component: string };
+    "setup.checkStarted": CheckPlace;
     "setup.checkFinished": CheckResult;
     "project.changed": ProjectSnapshot; //Project.bechaml or the App Settings file changed on disk, not through the tabs.
     "build.changed": BuildState; //a step started, ended or changed its summary.

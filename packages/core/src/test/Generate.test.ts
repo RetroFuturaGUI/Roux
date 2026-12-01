@@ -193,7 +193,7 @@ test("generates Project.cmake and CMakeLists.txt from Project.bechaml, then leav
 
         const cmakeLists = readFileSync(path.join(folder, "CMakeLists.txt"), "utf8");
         assert.ok(cmakeLists.includes("cmake_minimum_required(VERSION 3.16)\nproject(\"App\" VERSION 0.1.0)"));
-        assert.ok(cmakeLists.includes("\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"\n        \"$<TARGET_FILE_DIR:App>/Assets\""));
+        assert.ok(cmakeLists.includes("\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"\n        \"${ROUX_ASSETS_FOLDER}/Assets\""));
         assert.ok(!cmakeLists.includes("Missing"));
 
         assert.deepEqual((await generateProject(folder)).written, [], "nothing changed, so nothing is written");
@@ -263,12 +263,21 @@ test("copies the assets in a target of their own, on every build after the progr
     assert.ok(lines.includes("add_custom_target(\"AppAssets\" ALL"));
     assert.ok(lines.includes("add_dependencies(\"AppAssets\" \"App\")"));
     assert.ok(lines.includes("    set(ROUX_COPY_DIRECTORY copy_directory_if_different)"));
-    assert.deepEqual(lines.filter(line => line.includes("$<TARGET_FILE_DIR:App>")),
+    //Next to the program, or on Android into the folder the APK is packed from
+    assert.ok(lines.includes("    set(ROUX_ASSETS_FOLDER \"$<TARGET_FILE_DIR:App>\")"));
+    assert.ok(lines.includes("    set(ROUX_ASSETS_FOLDER \"${CMAKE_BINARY_DIR}/apk/assets\")"));
+    assert.deepEqual(lines.filter(line => line.includes("${ROUX_ASSETS_FOLDER}/")),
     [
-        "        \"$<TARGET_FILE_DIR:App>/ShaderSource\"",
-        "        \"$<TARGET_FILE_DIR:App>/Resources\"",
-        "        \"$<TARGET_FILE_DIR:App>/Assets\""
+        "        \"${ROUX_ASSETS_FOLDER}/ShaderSource\"",
+        "        \"${ROUX_ASSETS_FOLDER}/Resources\"",
+        "        \"${ROUX_ASSETS_FOLDER}/Assets\""
     ]);
+    assert.ok(lines.includes("    set(ROUX_APK_DEPENDS \"AppAssets\")"));
+    assert.ok(lines.some(line => line.startsWith("    rfg_add_apk(\"App\" ASSETS \"${ROUX_ASSETS_FOLDER}\" DEPENDS ${ROUX_APK_DEPENDS} LIBRARIES ${ROUX_APK_LIBRARIES}")));
+
+    //A binding's host goes into the APK with the app
+    assert.ok(lines.includes("    if(ROUX_DYNLIB AND LANG)"));
+    assert.ok(lines.some(line => line.startsWith("        rfg_android_host(\"App\" LANGUAGE \"${LANG}\"") && line.endsWith("NAME \"AppHost\")")));
 });
 
 test("tells whether Generate has to run: after a change of what it reads, or when what it wrote is gone", async () =>

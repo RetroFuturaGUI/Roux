@@ -490,7 +490,33 @@ function showServedState(state)
     }
 
     fillBuildPlatforms();
+    fillBuildDevices();
     showSteps();
+}
+
+//Android's devices, when the target is Android. The chosen one selected. A phone that hasn't allowed USB debugging is listed but can't be chosen
+function fillBuildDevices()
+{
+    const field = document.getElementById("build-device-field");
+    const devices = servedTarget ? servedTarget.devices || [] : [];
+    field.hidden = !servedTarget || "Android" != servedTarget.platform;
+
+    if (field.hidden)
+        return;
+
+    const select = document.getElementById("build-device");
+    select.replaceChildren(...devices.map(device =>
+    {
+        const option = new Option(device.label, device.id);
+        option.disabled = !device.isReady;
+        return option;
+    }));
+    select.value = servedTarget.device;
+    select.disabled = isRunning || 0 == devices.length;
+    document.getElementById("build-device-refresh").disabled = isRunning;
+    document.getElementById("build-device-hint").textContent = 0 == devices.length
+        ? "No phone or emulator found: connect a phone with USB debugging allowed, or create an emulator, then refresh."
+        : "";
 }
 
 //New lines go at the end of the log; it follows them only while it's scrolled to the bottom, so reading older ones works.
@@ -572,10 +598,13 @@ async function setServedTarget()
 {
     try
     {
+        const deviceField = document.getElementById("build-device-field");
+        const device = document.getElementById("build-device").value;
         const state = await HostBridge.request("build.setTarget",
             {
                 platform: document.getElementById("build-platform").value,
-                buildType: document.getElementById("build-type").value
+                buildType: document.getElementById("build-type").value,
+                ...(!deviceField.hidden && device ? { device: device } : {})
             });
 
         for (const step of buildSteps)
@@ -611,11 +640,12 @@ async function loadServedBuild()
 if (HostBridge.isAvailable)
 {
     document.getElementById("build-fail").closest("label").hidden = true;
-
     HostBridge.onEvent("build.changed", showServedState);
     HostBridge.onEvent("build.log", event => appendServedLines(event.step, event.lines));
     document.getElementById("build-platform").addEventListener("change", setServedTarget);
     document.getElementById("build-type").addEventListener("change", setServedTarget);
+    document.getElementById("build-device").addEventListener("change", setServedTarget);
+    document.getElementById("build-device-refresh").addEventListener("click", setServedTarget); //setTarget lists the devices again
 
     //The ticked platforms come from Project.bechaml, which the Project tab may have changed meanwhile.
     for (const tab of document.getElementsByClassName("tablinks"))

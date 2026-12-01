@@ -69,13 +69,15 @@ export function readProject(document: Document): { values: ProjectValues; proble
             continue;
 
         const language = findChild(block, { name: "Language" });
+        const startWindow = findChild(block, { name: "StartWindow" });
 
         platformSettings[block.name] =
         {
             language: language ? stringAttribute(language, "Name") ?? "" : "",
             standard: language ? stringAttribute(language, "Standard") ?? "" : "",
             compiler: reader.string(findChild(block, { name: "Compiler" }), "\"MSVC\""),
-            compilerFlags: reader.strings(findChild(block, { name: "CompilerFlags" }), "{ \"Wall\", \"Werror\" }")
+            compilerFlags: reader.strings(findChild(block, { name: "CompilerFlags" }), "{ \"Wall\", \"Werror\" }"),
+            ...(startWindow ? { startWindow: reader.string(startWindow, "\"source/code/Windows/MainWindow.bechaml\"") } : {})
         };
     }
 

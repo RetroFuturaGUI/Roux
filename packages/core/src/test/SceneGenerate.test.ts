@@ -885,6 +885,41 @@ async function windowProject(window: string): Promise<string>
     return folder;
 }
 
+test("leaves a window's scene out of the platforms its ExcludeOn names, groups spread into theirs", async () =>
+{
+    const window = appWindow.replace("<Scene Name=\"MenuScene\" Start/>", "<Scene Name=\"MenuScene\" Start ExcludeOn={ \"Android\", \"Nintendo\" }/>");
+    const folder = await windowProject(window);
+
+    try
+    {
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+
+        const setup = read(folder, "source/generated/impl/Windows/AppWindow_setup.cpp").split("\n").filter(line => !line.startsWith("#line")).join("\n");
+        const condition = "    #if !(defined(TARGET_PLATFORM_ANDROID) || defined(TARGET_PLATFORM_GAMECUBE) || defined(TARGET_PLATFORM_WII) || defined(TARGET_PLATFORM_WIIU) || defined(TARGET_PLATFORM_NINTENDO3DS) || defined(TARGET_PLATFORM_SWITCH))\n";
+        assert.ok(setup.includes(condition + "    showScene(\"MenuScene\");\n    #endif\n"), "not shown there");
+        assert.ok(setup.includes(condition + "    if(\"MenuScene\" == sceneName)\n        return GeneratedScene::Create<MenuScene>(_window.get(), sceneRequest());\n    #endif\n"), "nor built there");
+        assert.ok(setup.includes(condition + "    if(\"MenuScene\" == sceneName)\n        return true;\n    #endif\n"), "nor listed there");
+        assert.ok(setup.includes("    if(\"OtherScene\" == sceneName)\n        return true;\n"), "the other scene is everywhere");
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+
+    const mistaken = await windowProject(appWindow.replace("<Scene Name=\"OtherScene\"/>", "<Scene Name=\"OtherScene\" ExcludeOn={ \"Androd\" }/>"));
+
+    try
+    {
+        const result = await generateProject(mistaken);
+        assert.ok(result.problems.some(problem => problem.message.startsWith("Androd is neither a platform nor a group.")));
+    }
+    finally
+    {
+        rmSync(mistaken, { recursive: true, force: true });
+    }
+});
+
 test("generates a window that builds the scenes it lists and swaps them, and the start function that opens it", async () =>
 {
     const folder = await windowProject(appWindow);

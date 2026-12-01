@@ -2,7 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
-import type { BuildState, BuildStep, BuildTarget, Events, LogLine, ProjectValues, StepStatus } from "@retrofuturagui/roux-protocol";
+import type { BuildState, BuildStep, BuildTarget, Events, LogLine, ProjectValues, StepStatus, TargetDevice } from "@retrofuturagui/roux-protocol";
+import { defaultAbi, findAndroidSdk, isAppRunning, listDevices, minimumApiLevel, startEmulator, tripletOf } from "./AndroidDevices.js";
 import { generateNeed, generateProject } from "../generate/Generator.js";
 import { hostPlatform } from "../project/Catalog.js";
 import type { MachineEnvironment } from "../setup/Environment.js";
@@ -60,6 +61,8 @@ export class BuildSession
     private readonly _counts = new Map<BuildStep, StepCounts>();
     //Whether Generate runs even when nothing it reads changed: when it was asked for alone, as the Generate button does
     private _isGenerateForced = false;
+    //The Android devices as last listed. On loading the tab and on choosing a target, not on every state, since asking adb takes a moment
+    private _androidDevices: TargetDevice[] = [];
 
     constructor(environment: MachineEnvironment, setup: SetupChecks, context: () => Promise<BuildContext>, emit: Emit)
     {
@@ -77,7 +80,20 @@ export class BuildSession
 
     async load(): Promise<{ state: BuildState; logs: Partial<Record<BuildStep, LogLine[]>> }>
     {
+        await this.refreshDevices();
         return { state: await this.state(), logs: Object.fromEntries(this._logs) };
+    }
+
+    //Asks adb and the emulator again which devices there are, when the project builds for Android
+    private async refreshDevices(): Promise<void>
+    {
+        const { values } = await this._context();
+        const sdk = findAndroidSdk(this._environment);
+
+        if (this._isRunning || !sdk || !values?.platforms.includes("Android"))
+            return;
+
+        this._androidDevices = await listDevices(sdk, this._environment);
     }
 
     async state(): Promise<BuildState>
@@ -86,18 +102,23 @@ export class BuildSession
         return { target: target, steps: buildSteps.map(step => ({ ...this._steps.get(step) ?? idleStep(step) })), isRunning: this._isRunning };
     }
 
-    async setTarget(platform: string, buildType: string): Promise<BuildState>
+    async setTarget(platform: string, buildType: string, device?: string): Promise<BuildState>
     {
         const { folder } = await this._context();
-        const target = await this.target();
 
         if (this._isRunning)
             throw new Error("The target can't change while a step runs.");
 
+        await this.refreshDevices();
+        const target = await this.target();
+
         if (!folder || !target.platforms.includes(platform) || !buildTypes.includes(buildType))
             throw new Error(platform + " " + buildType + " isn't a target of this project.");
 
-        const message = await writeBuildTarget(folder, platform, buildType);
+        if (device && !this._androidDevices.some(candidate => candidate.id === device))
+            throw new Error(device + " isn't connected anymore: refresh the devices.");
+
+        const message = await writeBuildTarget(folder, platform, buildType, device);
 
         if (message)
             throw new Error(message);
@@ -178,17 +199,25 @@ export class BuildSession
         const { folder, values } = await this._context();
         const host = hostPlatform(this._environment.platform);
         const platforms = values && 0 < values.platforms.length ? values.platforms : [host];
-        const saved = folder ? await readBuildTarget(folder) : { platform: "", buildType: "" };
+        const saved = folder ? await readBuildTarget(folder) : { platform: "", buildType: "", device: "" };
         const platform = platforms.includes(saved.platform) ? saved.platform : platforms.includes(host) ? host : platforms[0] ?? host;
         const buildType = buildTypes.includes(saved.buildType) ? saved.buildType : "Debug";
         const settings = values?.platformSettings[platform];
         const language = settings ? [settings.language, settings.standard].join(" ") : "C++ (no Project.bechaml)";
-        const buildFolder = "build/" + platform.replace(/[^A-Za-z0-9]+/g, "") + "-" + buildType;
+        const isAndroid = "Android" === platform;
+
+        //Android builds for the chosen device's ABI, each ABI in a build folder of its own. The emulator's x86_64, a phone's arm64-v8a
+        const devices = isAndroid ? this._androidDevices : [];
+        const chosen = devices.find(device => device.id === saved.device && device.isReady) ?? devices.find(device => device.isReady);
+        const abi = chosen?.abi || defaultAbi;
+        const buildFolder = "build/" + platform.replace(/[^A-Za-z0-9]+/g, "") + (isAndroid ? "-" + abi.replace(/[^A-Za-z0-9_]+/g, "") : "") + "-" + buildType;
 
         let unavailable = "";
 
         if (!folder)
             unavailable = "Roux was started without a project folder.";
+        else if (isAndroid)
+            unavailable = this.androidUnavailable(abi);
         else if (platform !== host)
             unavailable = platform + " builds only on " + platform + " for now; building it from " + host + " comes later.";
 
@@ -198,9 +227,28 @@ export class BuildSession
             platform: platform,
             buildType: buildType,
             buildFolder: buildFolder,
-            summary: [platform, language, settings?.compiler, buildFolder].filter(Boolean).join(" · "),
-            unavailable: unavailable
+            summary: [platform, language, isAndroid ? "NDK Clang" : settings?.compiler, chosen?.label, buildFolder].filter(Boolean).join(" · "),
+            unavailable: unavailable,
+            devices: devices,
+            device: chosen?.id ?? ""
         };
+    }
+
+    //Why this computer can't build for Android, or "" when it can. Setup.md's section 7 installs what's missing
+    private androidUnavailable(abi: string): string
+    {
+        const sdk = findAndroidSdk(this._environment);
+
+        if (!sdk)
+            return "No Android SDK: ANDROID_HOME isn't set, and it isn't where it's usually installed (Setup.md, section 7).";
+
+        if (!sdk.ndk)
+            return "The Android SDK has no NDK: install one, and set ANDROID_NDK_HOME (Setup.md, section 7).";
+
+        if (!tripletOf(abi))
+            return "vcpkg has no triplet for the ABI " + abi + ".";
+
+        return "";
     }
 
     private async runSteps(steps: BuildStep[], target: BuildTarget): Promise<void>
@@ -251,7 +299,7 @@ export class BuildSession
         if ("run" === step)
             return this.runProgram(buildFolder, target, context.values);
 
-        const toolset = await this.toolset(step, context);
+        const toolset = await this.toolset(step, context, target);
 
         if (!toolset)
             return this.finish(step, "failed", "tools missing");
@@ -263,8 +311,11 @@ export class BuildSession
     }
 
     //The tools Setup chose, and on Windows the chosen Visual Studio's vcvars64 environment around them.
-    private async toolset(step: BuildStep, context: BuildContext): Promise<Toolset | undefined>
+    private async toolset(step: BuildStep, context: BuildContext, target: BuildTarget): Promise<Toolset | undefined>
     {
+        if ("Android" === target.platform)
+            return this.androidToolset(step, context);
+
         const { paths, problems } = await this._setup.chosenTools(context.setup, ["CMake", "Ninja", "Compiler", "VCPKG_ROOT"]);
 
         for (const problem of problems)
@@ -297,10 +348,35 @@ export class BuildSession
         return { cmake: cmake, ninja: ninja, compiler: compiler, vcpkgRoot: vcpkgRoot, environment: environment };
     }
 
+    //Android's. CMake, Ninja and vcpkg as Setup chose them, the NDK's Clang through its toolchain file instead of Setup's
+    //compiler, and no Visual Studio environment. vcpkg's Android triplets find the NDK through ANDROID_NDK_HOME
+    private async androidToolset(step: BuildStep, context: BuildContext): Promise<Toolset | undefined>
+    {
+        const { paths, problems } = await this._setup.chosenTools(context.setup, ["CMake", "Ninja", "VCPKG_ROOT"]);
+
+        for (const problem of problems)
+            this.log(step, { text: problem, severity: "error" });
+
+        const sdk = findAndroidSdk(this._environment);
+        const [cmake, ninja, vcpkgRoot] = [paths.CMake, paths.Ninja, paths.VCPKG_ROOT];
+
+        if (!cmake || !ninja || !vcpkgRoot || !sdk?.ndk)
+            return undefined;
+
+        let environment = withVariable(this._environment.variables, "VCPKG_ROOT", vcpkgRoot, this._environment.platform);
+        environment = withVariable(environment, "ANDROID_HOME", sdk.sdk, this._environment.platform);
+        environment = withVariable(environment, "ANDROID_NDK_HOME", sdk.ndk, this._environment.platform);
+        return { cmake: cmake, ninja: ninja, compiler: "NDK Clang", vcpkgRoot: vcpkgRoot, environment: environment };
+    }
+
     //A build folder keeps the compiler it was configured with; another one's environment around it mixes two standard
     //libraries, which ends in walls of errors in the standard headers. Both Configure and Build refuse that.
     private async isOtherCompiler(step: BuildStep, buildFolder: string, target: BuildTarget, toolset: Toolset): Promise<boolean>
     {
+        //Android's compiler is always the NDK's, which its toolchain file picks
+        if ("Android" === target.platform)
+            return false;
+
         const configured = await configuredCompiler(buildFolder);
 
         if (!configured || isSameCompiler(configured, toolset.compiler, this._environment))
@@ -326,11 +402,25 @@ export class BuildSession
             "-G", "Ninja",
             "-DCMAKE_MAKE_PROGRAM=" + slashes(toolset.ninja),
             "-DCMAKE_TOOLCHAIN_FILE=" + slashes(path.join(toolset.vcpkgRoot, "scripts", "buildsystems", "vcpkg.cmake")),
-            "-DVCPKG_TARGET_TRIPLET=" + triplet,
-            "-DTARGETPLATFORM=" + triplet,
             "-DROUX_PLATFORM=" + target.platform,
             "-DCMAKE_BUILD_TYPE=" + target.buildType
         ];
+
+        //Android: vcpkg's toolchain hands over to the NDK's, for the chosen device's ABI
+        if ("Android" === target.platform)
+        {
+            const sdk = findAndroidSdk(this._environment);
+            const abi = target.devices.find(device => device.id === target.device)?.abi || defaultAbi;
+            args.push(
+                "-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=" + slashes(path.join(sdk?.ndk ?? "", "build", "cmake", "android.toolchain.cmake")),
+                "-DVCPKG_TARGET_TRIPLET=" + (tripletOf(abi) ?? ""),
+                "-DANDROID_ABI=" + abi,
+                "-DANDROID_PLATFORM=android-" + minimumApiLevel);
+        }
+        else
+        {
+            args.push("-DVCPKG_TARGET_TRIPLET=" + triplet, "-DTARGETPLATFORM=" + triplet);
+        }
 
         //The Project tab's switches, once there's a Project.bechaml; RetroFuturaGUI's defaults without one.
         if (values)
@@ -419,6 +509,9 @@ export class BuildSession
 
     private async runProgram(buildFolder: string, target: BuildTarget, values: ProjectValues | undefined): Promise<boolean>
     {
+        if ("Android" === target.platform)
+            return this.runOnAndroid(buildFolder, target, values);
+
         const language = values?.platformSettings[target.platform]?.language;
 
         if (language && languageOptions[language])
@@ -438,6 +531,74 @@ export class BuildSession
         //Run from the program's folder, where the build copies its resources and where RetroFuturaGUI.ini is kept.
         const code = await this.execute("run", executable.file, [], path.dirname(executable.file), this._environment.variables, path.dirname(executable.file), true);
         return this.finishProcess("run", code, code => "exited with code " + code);
+    }
+
+    //Android's Run. Starts the chosen emulator when it doesn't run yet, installs the APK the build packed, starts the app, and
+    //shows its log until the app ends or Stop is pressed. The app keeps running on the device after Stop
+    private async runOnAndroid(buildFolder: string, target: BuildTarget, values: ProjectValues | undefined): Promise<boolean>
+    {
+        const sdk = findAndroidSdk(this._environment);
+        const device = target.devices.find(candidate => candidate.id === target.device);
+        const note = (text: string) => this.log("run", { text: text, severity: "note" });
+
+        if (!sdk || !values)
+            return this.finish("run", "failed", "no SDK");
+
+        if (!device)
+        {
+            this.log("run", { text: "No device to run on: connect a phone with USB debugging allowed, or create an emulator (Setup.md, section 7), then refresh the devices.", severity: "error" });
+            return this.finish("run", "failed", "no device");
+        }
+
+        const apk = path.join(buildFolder, values.name + ".apk");
+
+        if (!existsSync(apk))
+        {
+            this.log("run", { text: "No " + values.name + ".apk in " + target.buildFolder + ": build first.", severity: "error" });
+            return this.finish("run", "failed", "nothing built");
+        }
+
+        let serial = device.id;
+
+        if ("avd" === device.kind)
+        {
+            serial = await startEmulator(sdk, device.id.slice("avd:".length), note, () => this._isStopping);
+
+            if (!serial)
+                return this.finish("run", this._isStopping ? "stopped" : "failed", this._isStopping ? "stopped" : "the emulator didn't boot");
+        }
+
+        //Packed with the same placeholder as Generate's, when Project.bechaml has no <Identifier>
+        const identifier = values.identifier || "com.example." + (values.name.toLowerCase().replace(/[^a-z0-9]/g, "") || "app");
+        const adb = (args: string[]) => this.execute("run", sdk.adb, ["-s", serial, ...args], buildFolder, this._environment.variables, buildFolder);
+
+        if (0 !== await adb(["install", "-r", apk]))
+            return this.finishProcess("run", -1, () => "install failed");
+
+        await adb(["shell", "am", "force-stop", identifier]);
+        await adb(["logcat", "-c"]);
+
+        if (0 !== await adb(["shell", "am", "start", "-n", identifier + "/android.app.NativeActivity"]))
+            return this.finishProcess("run", -1, () => "didn't start");
+
+        //The app's log (what it prints included) until its process is gone
+        let hasEnded = false;
+        const watch = setInterval(() =>
+        {
+            void isAppRunning(sdk, serial, identifier).then(isRunning =>
+            {
+                if (isRunning || hasEnded)
+                    return;
+
+                hasEnded = true;
+                killTree(this._child, this._environment);
+            });
+        }, 2000);
+
+        await new Promise(resolve => setTimeout(resolve, 1500)); //the process appears a moment after am start
+        await adb(["logcat", "-v", "time", "-s", "RetroFuturaGUI:V", "AndroidRuntime:E", "DEBUG:F", "libc:F"]);
+        clearInterval(watch);
+        return this.finish("run", this._isStopping ? "stopped" : "ok", this._isStopping ? "stopped; the app goes on on " + serial : "the app ended");
     }
 
     //Runs one process of a step: prints its command first, then each line it prints. Resolves with its exit code, or
