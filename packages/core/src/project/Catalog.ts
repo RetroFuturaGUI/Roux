@@ -18,14 +18,16 @@ export const languageStandards: Record<string, readonly string[]> =
     "C": ["89", "99", "11", "17", "23"],
     "C#": ["7.3", "8", "9", "10", "11", "12", "13"],
     "Python": ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"],
-    "Rust": ["2015", "2018", "2021", "2024"]
+    "Rust": ["2015", "2018", "2021", "2024"],
+    //Goose has releases (v2026.4, ...) but no editions: whichever goose the computer has builds the project
+    "Goose": ["latest"]
 };
 
-const desktopLanguages = ["C++", "C", "C#", "Python", "Rust"];
+const desktopLanguages = ["C++", "C", "C#", "Python", "Rust", "Goose"];
 const consoleLanguages = ["C++", "C"];
-//Android runs a binding's host as well. Rust and C# built into a library, Python with CPython inside the APK
-//(RetroFuturaGUI/cmake/AndroidHost.cmake)
-const androidLanguages = ["C++", "C", "C#", "Python", "Rust"];
+//Android runs a binding's host as well. Rust and C# built into a library, Python with CPython inside the APK, Goose as
+//the C it compiles to, built with the NDK's clang (RetroFuturaGUI/cmake/AndroidHost.cmake)
+const androidLanguages = ["C++", "C", "C#", "Python", "Rust", "Goose"];
 
 export const platformLanguages: Record<string, readonly string[]> =
 {
@@ -74,7 +76,7 @@ export const compilerFlags: Record<string, { readonly msvc: readonly string[]; r
     "Werror": { msvc: ["/WX"], gnu: ["-Werror"] }
 };
 
-//The languages CMake compiles, so the only ones compiler flags are for. C#, Python and Rust leave them out
+//The languages CMake compiles, so the only ones compiler flags are for. C#, Python, Rust and Goose leave them out
 export const flagLanguages = ["C++", "C"];
 
 export const featureNames =["Video", "Audio", "TrackerModules", "Models"];

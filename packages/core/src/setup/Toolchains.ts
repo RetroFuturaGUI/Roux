@@ -1,3 +1,4 @@
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { Installation, PlatformSettings } from "@retrofuturagui/roux-protocol";
 import { toolCheck } from "./CMake.js";
@@ -29,6 +30,8 @@ export async function checkToolchain(environment: MachineEnvironment, settings: 
             return pythonCheck(environment, await pythons(environment), settings.standard);
         case "Rust":
             return rustCheck(environment, await cargos(environment), settings.standard);
+        case "Goose":
+            return gooseCheck(environment, await gooses(environment));
         default:
             return new FixList().check({ component: component, status: "skipped", detail: "not needed for " + settings.language, installations: [], chosenIndex: -1 });
     }
@@ -151,11 +154,77 @@ export function rustCheck(environment: MachineEnvironment, found: Installation[]
 
     return check;
 }
+//Where RetroFuturaGUI's cmake/GooseHost.cmake unpacks the Goose release it downloads when none is installed, beside AndroidHost.cmake's cache
+export function gooseCacheFolder(environment: MachineEnvironment): string
+{
+    if ("win32" === environment.platform)
+        return path.join(variable(environment, "LOCALAPPDATA") || path.join(environment.homeDirectory, "AppData", "Local"), "RetroFuturaGUI", "Goose");
+
+    return path.join(variable(environment, "XDG_CACHE_HOME") || path.join(environment.homeDirectory, ".cache"), "RetroFuturaGUI", "Goose");
+}
+
+//goose on PATH, where its release is unpacked to (or Homebrew puts it), and the releases the build downloaded. Its
+//version is a release's or, built from source, the commit's
+export async function gooses(environment: MachineEnvironment): Promise<Installation[]>
+{
+    const executable = "win32" === environment.platform ? "goose.exe" : "goose";
+    const cache = gooseCacheFolder(environment);
+    let downloaded: string[] = [];
+
+    try
+    {
+        downloaded = readdirSync(cache).filter(name => name.startsWith("goose-")).map(name => path.join(cache, name, executable)).filter(file => existsSync(file));
+    }
+    catch
+    {
+        //No release downloaded yet
+    }
+
+    const candidates = [...withPathCandidates(environment, [executable], []), ...downloaded.map(file => ({ path: file, source: "downloaded by the build" }))];
+    const found: Installation[] = [];
+
+    for (const candidate of candidates)
+    {
+        const version = parseGooseVersion(await runProcess(candidate.path, ["--version"]) ?? "");
+
+        if (version && !found.some(entry => entry.path === candidate.path))
+            found.push({ version: version, path: candidate.path, source: candidate.source, isOnPath: "PATH" === candidate.source });
+    }
+
+    return found;
+}
+
+//"goose v2026.4 (runtime ...)" or "goose 3fcfb2f (runtime ...)": the second word, without a release's v
+export function parseGooseVersion(output: string): string | undefined
+{
+    return /^goose v?(\S+)/m.exec(output.trim())?.[1];
+}
+
+//Goose has no editions, so any goose builds the project: it compiles the host to C, which CMake compiles for the
+//platform, Android's included. Without one the build downloads a release it pins, so a missing goose is no error. To
+//install one: releases are archives to unpack and put on PATH; Homebrew has them on macOS
+export function gooseCheck(environment: MachineEnvironment, found: Installation[], row = component): Check
+{
+    const check = toolCheck(row, found, "", undefined, fixes =>
+    {
+        if ("darwin" === environment.platform)
+            fixes.terminal("Install Goose", "brew install goose-lang");
+        else
+            fixes.link("Download", "https://github.com/aardappel/goose/releases");
+    });
+
+    if (0 === found.length)
+        check.result = { ...check.result, status: "warning", detail: "not installed: the build downloads Goose's release into " + gooseCacheFolder(environment) };
+
+    return check;
+}
+
 //Rust's target for each desktop platform, which rustup adds to build for it from another computer
 const rustTargets: Record<string, string> = { "Windows": "x86_64-pc-windows-msvc", "Linux": "x86_64-unknown-linux-gnu", "macOS": "aarch64-apple-darwin" };
 
 //What a platform's language needs on this computer when the platform is another computer's (Windows from Linux, say). Rust
-//its target, C# an SDK (one builds for every platform), Python nothing (the other computer's Python runs the program)
+//its target, C# an SDK (one builds for every platform), Python nothing (the other computer's Python runs the program),
+//Goose goose (its C is compiled by the platform's compiler)
 export async function checkOtherPlatformToolchain(environment: MachineEnvironment, platform: string, settings: PlatformSettings | undefined): Promise<Check>
 {
     if (!settings)
@@ -169,6 +238,8 @@ export async function checkOtherPlatformToolchain(environment: MachineEnvironmen
             return new FixList().check({ component: component, status: "skipped", detail: "nothing to build here: " + platform + "'s Python " + settings.standard + " runs the program", installations: [], chosenIndex: -1 });
         case "Rust":
             return rustTargetCheck(environment, await cargos(environment), settings.standard, rustTargets[platform] ?? "");
+        case "Goose":
+            return gooseCheck(environment, await gooses(environment));
         default:
             return new FixList().check({ component: component, status: "skipped", detail: "not needed for " + settings.language, installations: [], chosenIndex: -1 });
     }

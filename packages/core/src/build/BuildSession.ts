@@ -35,7 +35,7 @@ interface StepCounts
 type Emit = <E extends "build.changed" | "build.log">(event: E, params: Events[E]) => void;
 
 //The value the project's CMakeLists.txt takes in LANG to build the shared library a language's binding loads
-const languageOptions: Record<string, string> = { "C#": "CSharp", "Python": "Python", "Rust": "Rust" };
+const languageOptions: Record<string, string> = { "C#": "CSharp", "Python": "Python", "Rust": "Rust", "Goose": "Goose" };
 
 //Lines kept per step; a long build's oldest go first
 const maximumLineCount = 20000;
@@ -514,13 +514,15 @@ export class BuildSession
 
         const language = values?.platformSettings[target.platform]?.language;
 
-        if (language && languageOptions[language])
+        //Goose's host is a program the build makes beside the library (RetroFuturaGUI's cmake/GooseHost.cmake), run as the
+        //app's own is. The other bindings' hosts are their languages' projects, which Roux doesn't run yet
+        if (language && languageOptions[language] && "Goose" !== language)
         {
             this.log("run", { text: "Running a " + language + " app through its language comes later; the build made the library it loads.", severity: "error" });
             return this.finish("run", "failed", "not yet for " + language);
         }
 
-        const executable = await findExecutable(buildFolder);
+        const executable = await findExecutable(buildFolder, "Goose" === language && values ? values.name + "GooseHost" : undefined);
 
         if (!executable || !existsSync(executable.file))
         {

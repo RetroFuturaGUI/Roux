@@ -10,7 +10,7 @@ export const projectCMakePath = "source/generated/Project.cmake";
 export const libraryGeneratedFolder = "source/generated/RetroFuturaGUI";
 
 //The value the project's CMakeLists.txt takes in LANG for the steps after a binding's library is built.
-const bindingLanguages: Record<string, string> = { "C#": "CSharp", "Python": "Python", "Rust": "Rust" };
+const bindingLanguages: Record<string, string> = { "C#": "CSharp", "Python": "Python", "Rust": "Rust", "Goose": "Goose" };
 
 //What Generate found in the project's folders, relative to it with /.
 export interface ProjectFiles
@@ -116,7 +116,11 @@ export function projectCMakeText(values: ProjectValues, files: ProjectFiles): st
         "if(ROUX_DYNLIB)",
         "    add_compile_definitions(DYNLIB_MODE)",
         "",
-        "    # Which language's binding: ROUX_BINDING_PYTHON, _RUST or _CSHARP. On Android it picks the host that starts the app",
+        "    # RetroFuturaGUI's static libraries go into the shared one, so they're position-independent too (GCC and Clang",
+        "    # don't make them so on the desktop unless asked; Android's toolchain does)",
+        "    set(CMAKE_POSITION_INDEPENDENT_CODE ON)",
+        "",
+        "    # Which language's binding: ROUX_BINDING_PYTHON, _RUST, _CSHARP or _GOOSE. On Android it picks the host that starts the app",
         "    if(LANG)",
         "        string(TOUPPER \"${LANG}\" ROUX_BINDING)",
         "        add_compile_definitions(ROUX_BINDING_${ROUX_BINDING})",

@@ -149,7 +149,7 @@ function stepLines(id)
 
     const command = ("C++" == target.language || "C" == target.language)
         ? settings.run.replace("{folder}", folder).replace("{name}", document.getElementById("project-name").value)
-        : { "C#": "dotnet run --project source/code/CSharpProject", "Python": "python source/code/Python/MainWindow.py", "Rust": "cargo run --manifest-path source/code/RustProject/Cargo.toml" }[target.language];
+        : { "C#": "dotnet run --project source/code/CSharpProject", "Python": "python source/code/Python/MainWindow.py", "Rust": "cargo run --manifest-path source/code/RustProject/Cargo.toml", "Goose": folder + "/" + document.getElementById("project-name").value + "Host" }[target.language];
 
     return [
         "$ " + wsl + command,

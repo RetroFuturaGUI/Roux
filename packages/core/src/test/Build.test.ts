@@ -112,6 +112,10 @@ test("finds the program to run in CMake's file API reply", async () =>
         write("target-app.json", { type: "EXECUTABLE", artifacts: [{ path: "MyApp.exe" }, { path: "MyApp.pdb" }], paths: { source: "." } });
 
         assert.deepEqual(await findExecutable(build), { name: "MyApp", file: path.join(build, "MyApp.exe") });
+
+        //A binding's host is asked for by its target's name. One that wasn't built falls back to the project's program
+        assert.deepEqual(await findExecutable(build, "Helper"), { name: "Helper", file: path.join(build, "RetroFuturaGUI", "Helper.exe") });
+        assert.deepEqual(await findExecutable(build, "MyAppGooseHost"), { name: "MyApp", file: path.join(build, "MyApp.exe") });
     }
     finally
     {

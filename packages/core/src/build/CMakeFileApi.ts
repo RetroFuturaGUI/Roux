@@ -17,9 +17,10 @@ interface TargetReference
     jsonFile: string;
 }
 
-//The executable to run: the target named like the project, else the first executable defined in the project's own
-//CMakeLists.txt (not in a subfolder such as RetroFuturaGUI's). Undefined when there's none, or nothing was configured
-export async function findExecutable(buildFolder: string): Promise<{ name: string; file: string } | undefined>
+//The executable to run: the target named targetName when given (a binding's host, as DemoAppGooseHost), else the one
+//named like the project, else the first executable defined in the project's own CMakeLists.txt (not in a subfolder such
+//as RetroFuturaGUI's). Undefined when there's none, or nothing was configured
+export async function findExecutable(buildFolder: string, targetName?: string): Promise<{ name: string; file: string } | undefined>
 {
     const replyFolder = path.join(buildFolder, ".cmake", "api", "v1", "reply");
     const index = (await readdir(replyFolder).catch(() => [] as string[])).filter(name => /^index-.*\.json$/.test(name)).sort().pop();
@@ -51,7 +52,8 @@ export async function findExecutable(buildFolder: string): Promise<{ name: strin
                 executables.push({ name: reference.name, file: path.resolve(buildFolder, artifact.path), isTopLevel: "." === target.paths?.source });
         }
 
-        const chosen = executables.find(entry => entry.name === projectName) ?? executables.find(entry => entry.isTopLevel);
+        const chosen = (targetName ? executables.find(entry => entry.name === targetName) : undefined)
+            ?? executables.find(entry => entry.name === projectName) ?? executables.find(entry => entry.isTopLevel);
         return chosen ? { name: chosen.name, file: chosen.file } : undefined;
     }
     catch

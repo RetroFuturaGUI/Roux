@@ -60,7 +60,7 @@ const platforms =
 {
     "Windows":
     {
-        languages: ["C++", "C", "C#", "Python", "Rust"],
+        languages: ["C++", "C", "C#", "Python", "Rust", "Goose"],
         compilers:
         [
             { name: "MSVC 19.44 (Visual Studio 2022 Community)", family: "MSVC", installed: true },
@@ -71,7 +71,7 @@ const platforms =
     },
     "Linux":
     {
-        languages: ["C++", "C", "C#", "Python", "Rust"],
+        languages: ["C++", "C", "C#", "Python", "Rust", "Goose"],
         compilers:
         [
             { name: "GCC", family: "GCC", elsewhere: "found when building on Linux" },
@@ -80,12 +80,12 @@ const platforms =
     },
     "Android":
     {
-        languages: ["C++", "C", "C#", "Python", "Rust"],
+        languages: ["C++", "C", "C#", "Python", "Rust", "Goose"],
         compilers: [{ name: "Clang (Android NDK)", family: "Clang", installed: true }]
     }/*,
     "macOS":
     {
-        languages: ["C++", "C", "C#", "Python", "Rust"],
+        languages: ["C++", "C", "C#", "Python", "Rust", "Goose"],
         compilers: [{ name: "Apple Clang (Xcode)", family: "Clang", elsewhere: "found when building on macOS" }]
     },
     "GameCube":
@@ -170,7 +170,8 @@ const languageStandards =
     "C": ["89", "99", "11", "17", "23"],
     "C#": ["7.3", "8", "9", "10", "11", "12", "13"],
     "Python": ["3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"],
-    "Rust": ["2015", "2018", "2021", "2024"]
+    "Rust": ["2015", "2018", "2021", "2024"],
+    "Goose": ["latest"] //No editions. whichever goose is installed (Catalog.ts)
 };
 
 //The Python versions Setup found. null while Setup doesn't look for them yet, so none is grayed out (project.js).
@@ -223,7 +224,7 @@ function standardStatus(language, standard, compiler)
     if ("Python" == language)
         return { reason: !installedPython || installedPython.includes(standard) ? "" : "not installed", latestSwitch: "" };
 
-    if ("C#" == language || "Rust" == language)
+    if ("C#" == language || "Rust" == language || "Goose" == language)
         return { reason: "", latestSwitch: "" };
 
     if (isMissing(compiler))

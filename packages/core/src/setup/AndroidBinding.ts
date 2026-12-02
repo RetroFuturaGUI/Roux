@@ -6,7 +6,7 @@ import { FixList, type Check } from "./Fixes.js";
 import { runProcess } from "./Process.js";
 import { scriptCommand } from "./Scripts.js";
 import { withPathCandidates } from "./Tool.js";
-import { parseDotnetSdks } from "./Toolchains.js";
+import { gooseCheck, gooses, parseDotnetSdks } from "./Toolchains.js";
 import { compareVersions } from "./Version.js";
 
 const component = "Android binding";
@@ -14,7 +14,7 @@ const component = "Android binding";
 //What the check needs from a project that builds for Android with a binding
 export interface AndroidBindingContext
 {
-    language: string; //Android's language in Project.bechaml: Rust, Python, C#, or C++ (no binding)
+    language: string; //Android's language in Project.bechaml: Rust, Python, C#, Goose, or C++ (no binding)
     projectFolder: string;
 }
 
@@ -26,13 +26,17 @@ const scripts: Record<string, { name: string; hostProject?: string }> =
     "C#": { name: "InstallCSharp", hostProject: path.join("source", "code", "CSharpProject") }
 };
 
-//What a binding's Android app needs, beyond the Android rows: Rust's Android targets, CPython's Android packages, or a
-//.NET SDK whose NativeAOT builds for Android. Roux's install scripts install it, this row runs them with the versions
-//RetroFuturaGUI's cmake/AndroidVersions.txt pins, which the build checks against as well
+//What a binding's Android app needs, beyond the Android rows: Rust's Android targets, CPython's Android packages, a
+//.NET SDK whose NativeAOT builds for Android, or goose. Roux's install scripts install the first three, this row runs
+//them with the versions RetroFuturaGUI's cmake/AndroidVersions.txt pins, which the build checks against as well
 export async function checkAndroidBinding(environment: MachineEnvironment, context: AndroidBindingContext | undefined): Promise<Check>
 {
     if (!context)
         return skipped("the project doesn't build for Android");
+
+    //Goose's C is compiled by the NDK like the app's own, so only goose itself, on this computer
+    if ("Goose" === context.language)
+        return gooseCheck(environment, await gooses(environment), component);
 
     const script = scripts[context.language];
 

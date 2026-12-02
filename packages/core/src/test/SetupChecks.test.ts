@@ -13,7 +13,7 @@ import type { FixRunner } from "../setup/FixRunner.js";
 import { parseGitVersion, parseSubmoduleStatus, submoduleCheck } from "../setup/Git.js";
 import { MachineSettings, machineFilePath } from "../setup/Machine.js";
 import { parseNinjaVersion } from "../setup/Ninja.js";
-import { parseDotnetSdks, parsePyLauncher, pythonCheck } from "../setup/Toolchains.js";
+import { gooseCheck, parseDotnetSdks, parseGooseVersion, parsePyLauncher, pythonCheck } from "../setup/Toolchains.js";
 import { checkFfmpegLicensing, checkPorts, hostTriplet, parseVcpkgStatus, requiredPorts, vcpkgToolCheck } from "../setup/Vcpkg.js";
 
 const windows: MachineEnvironment = { platform: "win32", variables: {}, homeDirectory: "C:\\Users\\Someone" };
@@ -106,6 +106,22 @@ test("needs the Python version the project names", () =>
     const found = parsePyLauncher(" -V:3.12 *  C:\\Python312\\python.exe\r\n");
     assert.equal(pythonCheck(windows, found, "3.12").result.status, "ok");
     assert.equal(pythonCheck(windows, found, "3.14").result.status, "error");
+});
+
+test("takes any goose, a release's or one built from source", () =>
+{
+    assert.equal(parseGooseVersion("goose v2026.4 (runtime e5a0f153665a)\n"), "2026.4");
+    assert.equal(parseGooseVersion("goose 3fcfb2f (runtime e5a0f153665a)\n"), "3fcfb2f");
+    assert.equal(parseGooseVersion("usage: goose <command>"), undefined);
+
+    const found = [{ version: "2026.4", path: "C:\\Goose\\goose.exe", source: "PATH", isOnPath: true }];
+    assert.equal(gooseCheck(windows, found).result.status, "ok");
+
+    //None installed. The build downloads a release, so Setup only warns, and still offers to install one
+    const missing = gooseCheck(windows, []);
+    assert.equal(missing.result.status, "warning");
+    assert.ok(0 < missing.result.fixes.length);
+    assert.equal(gooseCheck({ ...windows, platform: "darwin" }, []).result.status, "warning");
 });
 
 test("saves choices in Machine.bechaml, keeping what else the file holds", async () =>
