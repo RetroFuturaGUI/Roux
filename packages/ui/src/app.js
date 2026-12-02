@@ -32,9 +32,9 @@ const platformGroups =
 const platformRenderers =
 {
     "Windows": ["OpenGL"/*, "DirectX", "Vulkan"*/],
-    "Linux": ["OpenGL"/*, "Vulkan"*/]/*,
+    "Linux": ["OpenGL"/*, "Vulkan"*/],
+    "Android": ["OpenGL ES"]/*,
     "macOS": ["OpenGL", "Vulkan"],
-    "Android": ["OpenGL ES"],
     "GameCube": ["GX"],
     "Wii": ["GX"],
     "WiiU": ["GX2"],
@@ -49,9 +49,9 @@ const platformRenderers =
 const platformCapabilities =
 {
     "Windows": ["MultiWindow", "FileSystem", "Mouse", "Keyboard", "Touch", "Gamepad"],
-    "Linux": ["MultiWindow", "FileSystem", "Mouse", "Keyboard", "Touch", "Gamepad"]/*,
+    "Linux": ["MultiWindow", "FileSystem", "Mouse", "Keyboard", "Touch", "Gamepad"],
+    "Android": ["FileSystem", "Keyboard", "Touch", "Gamepad"]/*,
     "macOS": ["MultiWindow", "FileSystem", "Mouse", "Keyboard", "Gamepad"],
-    "Android": ["FileSystem", "Keyboard", "Touch", "Gamepad"],
     "GameCube": ["FileSystem", "Keyboard", "Gamepad"],
     "Wii": ["FileSystem", "Keyboard", "Gamepad"],
     "WiiU": ["FileSystem", "Touch", "Gamepad"],

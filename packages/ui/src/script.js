@@ -77,16 +77,16 @@ const platforms =
             { name: "GCC", family: "GCC", elsewhere: "found when building on Linux" },
             { name: "Clang", family: "Clang", elsewhere: "found when building on Linux" }
         ]
+    },
+    "Android":
+    {
+        languages: ["C++", "C", "C#", "Python", "Rust"],
+        compilers: [{ name: "Clang (Android NDK)", family: "Clang", installed: true }]
     }/*,
     "macOS":
     {
         languages: ["C++", "C", "C#", "Python", "Rust"],
         compilers: [{ name: "Apple Clang (Xcode)", family: "Clang", elsewhere: "found when building on macOS" }]
-    },
-    "Android":
-    {
-        languages: ["C++", "C"],
-        compilers: [{ name: "Clang (Android NDK)", family: "Clang", installed: false }]
     },
     "GameCube":
     {
