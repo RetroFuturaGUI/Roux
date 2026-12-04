@@ -25,6 +25,10 @@ export async function schemaFile(folder: string): Promise<string>
 //The library's folders whose headers the schema reads; every class the generator may call is declared in them.
 const schemaFolders = ["Widgets", "Scenes", "Styling"];
 
+//The window models' own folders. Each holds what one platform's windows are made of (GLFW's native handles, Android's
+//app glue), included only by that model's sources, so the other platforms can't read them and no markup calls into them.
+const windowModelFolders = [path.join("Widgets", "Window", "MultiWindow"), path.join("Widgets", "Window", "SingleScreen")];
+
 export interface SchemaRequest
 {
     libraryFolder: string; //RetroFuturaGUI, holding source/. Only read
@@ -58,7 +62,7 @@ export async function makeSchema(request: SchemaRequest): Promise<SchemaResult>
     const headers: string[] = [];
 
     for (const folder of schemaFolders)
-        headers.push(...await filesUnder(path.join(sourceFolder, folder), ".hpp"));
+        headers.push(...(await filesUnder(path.join(sourceFolder, folder), ".hpp")).filter(header => !windowModelFolders.some(model => header.startsWith(path.join(sourceFolder, model) + path.sep))));
 
     const workFolder = await mkdtemp(path.join(os.tmpdir(), "roux-schema-"));
 
@@ -142,8 +146,23 @@ async function libraryFlags(compileCommandsFile: string, sourceFolder: string): 
     if (!entry)
         return undefined;
 
-    const words = entry.arguments ?? (entry.command ?? "").match(/(?:"[^"]*"|\S)+/g) ?? [];
-    const args = words.map(word => word.replace(/"/g, "")).filter(word => /^[-/](I|D|external:I|std[:=])|^-isystem/.test(word));
+    const words = (entry.arguments ?? (entry.command ?? "").match(/(?:"[^"]*"|\S)+/g) ?? []).map(word => word.replace(/"/g, ""));
+    const args: string[] = [];
+
+    for (let index = 0; index < words.length; ++index)
+    {
+        const word = words[index];
+
+        if (!/^[-/](I|D|external:I|std[:=])|^-isystem/.test(word))
+            continue;
+
+        args.push(word);
+
+        //GCC and Clang write -isystem's folder, and may write -I's and -D's, as the next word
+        if (/^(-isystem|-I|-D|\/I|\/D|\/external:I)$/.test(word) && index + 1 < words.length)
+            args.push(words[++index]);
+    }
+
     return { args: args, directory: entry.directory };
 }
 

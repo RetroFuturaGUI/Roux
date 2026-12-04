@@ -827,7 +827,7 @@ test("loads and unloads scenes only through LoadScene and UnloadScene, each give
         assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message),
         [
             "Every scene has the slot UnloadScene already: name this one differently.",
-            "Only LoadScene and UnloadScene take values in parentheses: OnClick=Slots.LoadScene(Scenes.MainScene).",
+            "Only LoadScene, UnloadScene, OpenWindow and CloseWindow take values in parentheses: OnClick=Slots.LoadScene(Scenes.MainScene), OnClick=Slots.OpenWindow(Windows.SideWindow).",
             "LoadScene takes the scene it means: Slots.LoadScene(Scenes.MainScene).",
             "A signal loads a scene with Slots.LoadScene(Scenes.OtherScene), and takes one out with Slots.UnloadScene(Scenes.MenuScene)."
         ]);
@@ -978,6 +978,54 @@ test("reports a window that misses a scene its scenes load, and a start window t
             "AppWindow.bechaml:4 No scene is named Elsewhere.",
             "AppWindow.bechaml:3 MenuScene loads OtherScene, which AppWindow doesn't list.",
             "Project.bechaml:" + (readFileSync(project, "utf8").split("\n").findIndex(line => line.includes("<StartWindow>")) + 1) + " <StartWindow> names source/code/Windows/Missing.bechaml, which isn't a window file that could be generated."
+        ]);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+const sideWindow = [
+    "<Window Name=\"SideWindow\" Title=\"Side\" Width=400 Height=300>",
+    "    <Scene Name=\"OtherScene\" Start/>",
+    "</Window>",
+    ""].join("\n");
+
+test("opens and closes another window file's window from a scene's signal, by its name, and builds it by that name", async () =>
+{
+    const click = "OnClick={ Slots.Save, Slots.LoadScene(Scenes.OtherScene), Slots.UnloadScene(Scenes.MenuScene) }";
+    const folder = await windowProject(appWindow.replace("    <Scene Name=\"OtherScene\"/>\n", ""));
+
+    try
+    {
+        writeFileSync(path.join(folder, "source", "code", "Windows", "SideWindow.bechaml"), sideWindow);
+        const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+        writeFileSync(markup, menuScene.replace(click, "OnClick={ Slots.OpenWindow(Windows.SideWindow), Slots.CloseWindow(Windows.SideWindow) }"));
+
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+
+        const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        assert.ok(setup.includes("OpenWindow(\"SideWindow\")"), "the scene asks for the window by its name");
+        assert.ok(setup.includes("CloseWindow(\"SideWindow\")"));
+
+        const scene = read(folder, "source/generated/impl/Scenes/GeneratedScene.hpp");
+        assert.ok(scene.includes("        void OpenWindow(std::string_view windowName) const;\n"));
+        assert.ok(scene.includes("        RetroFuturaGUI::Window* GetOpenWindow(std::string_view windowName) const;\n"));
+
+        const base = read(folder, "source/generated/impl/Windows/GeneratedWindow.cpp");
+        assert.ok(base.includes("#include \"AppWindow.hpp\"\n#include \"SideWindow.hpp\"\n"), "every window file's window can be built");
+        assert.ok(base.includes("    if(\"SideWindow\" == windowName)\n        return Create<SideWindow>();\n"));
+        assert.ok(base.includes("    applyWindowRequests(windows);\n"), "the requests are applied between frames");
+        assert.ok(read(folder, "source/generated/impl/Windows/GeneratedWindow.hpp").includes("            _openWindows.push_back(&generated);\n"), "a window built is found by its name");
+
+        writeFileSync(markup, menuScene.replace(click, "OnClick={ Slots.OpenWindow(Windows.Nowhere), Slots.OpenWindow(Scenes.OtherScene), Windows.SideWindow }"));
+        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message),
+        [
+            "No window is named Nowhere.",
+            "OpenWindow takes the window it means: Slots.OpenWindow(Windows.SideWindow).",
+            "A signal opens a window with Slots.OpenWindow(Windows.SideWindow), and closes it with Slots.CloseWindow(Windows.SideWindow)."
         ]);
     }
     finally

@@ -192,6 +192,9 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
 
     const loads = new Map<string, readonly string[]>();
 
+    //Every window file's window, for a scene's Slots.OpenWindow(Windows.X), known before any window is generated
+    const openableWindows = new Set(windows.map(window => sceneName(window.document)).filter((name): name is string => undefined !== name));
+
     for (const scene of scenes)
     {
         const user = await userClass(scene.file);
@@ -199,7 +202,7 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
         if (!user)
             continue;
 
-        const result = generateScene(scene, { folder: folder, namespace: namespace, schema: schema, sceneNames: new Set(names.keys()), assetFolders: assetFolders, prefabs: prefabs, flavorNames: new Set(flavorNames.keys()), aestheticNames: new Set(aestheticNames.keys()), ...user });
+        const result = generateScene(scene, { folder: folder, namespace: namespace, schema: schema, sceneNames: new Set(names.keys()), windowNames: openableWindows, assetFolders: assetFolders, prefabs: prefabs, flavorNames: new Set(flavorNames.keys()), aestheticNames: new Set(aestheticNames.keys()), ...user });
         problems.push(...result.problems);
         result.outputs.forEach((text, file) => outputs.set(file, text));
 
@@ -245,7 +248,7 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
         generatedSceneBase(folder, namespace).forEach((text, file) => outputs.set(file, text));
 
     if (0 < windows.length)
-        generatedWindowBase(folder, namespace).forEach((text, file) => outputs.set(file, text));
+        generatedWindowBase(folder, namespace, [...windowNames.keys()]).forEach((text, file) => outputs.set(file, text));
 
     if (startWindow)
     {

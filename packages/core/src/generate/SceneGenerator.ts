@@ -27,6 +27,7 @@ export interface SceneProject
     readonly namespace: string;
     readonly schema: Schema;
     readonly sceneNames: ReadonlySet<string>; //Every scene's, for Scenes.X.
+    readonly windowNames?: ReadonlySet<string>; //Every window's, for Windows.X, left out, none are checked
     readonly assetFolders: readonly string[]; //The project's, relative to it, as Project.bechaml lists them
     readonly userHeader: string | undefined; //The user's <Name>.hpp as it is now; undefined when it doesn't exist yet.
     readonly userSource: string | undefined;
@@ -97,6 +98,19 @@ export function generatedSceneBase(folder: string, namespace: string): Map<strin
         "        /// @brief What a scene calls to have its window add or take out the named scene once the frame is over",
         "        using SceneRequest = std::function<void(const SceneChange change, std::string_view sceneName)>;",
         "",
+        "        /// @brief Whether a scene asks for a window to open or to close.",
+        "        enum class WindowChange : u32",
+        "        {",
+        "            Open,",
+        "            Close",
+        "        };",
+        "",
+        "        /// @brief What opens and closes the app's windows once the frame is over, and finds an open one by name: the",
+        "        ///        windows' frame loop (GeneratedWindow), which sets them as the first window is created",
+        "        using WindowRequest = std::function<void(const WindowChange change, std::string_view windowName)>;",
+        "        using WindowFinder = std::function<RetroFuturaGUI::Window*(std::string_view windowName)>;",
+        "        static void SetWindowHost(WindowRequest windowRequest, WindowFinder windowFinder);",
+        "",
         "        GeneratedScene(const GeneratedScene&) = delete;",
         "        GeneratedScene(GeneratedScene&&) = delete;",
         "        auto operator =(const GeneratedScene&) = delete;",
@@ -124,6 +138,19 @@ export function generatedSceneBase(folder: string, namespace: string): Map<strin
         "        ///        nothing for a scene the window doesn't show.",
         "        void UnloadScene(std::string_view sceneName) const;",
         "",
+        "        /// @brief Opens the named window once the frame is over, beside the windows open already. Does nothing for a window",
+        "        ///        that is open or asked for already.",
+        "        void OpenWindow(std::string_view windowName) const;",
+        "",
+        "        /// @brief Closes the named window once the frame is over. Does nothing for the start window, which ends the app",
+        "        ///        when it closes, or a window that isn't open.",
+        "        void CloseWindow(std::string_view windowName) const;",
+        "",
+        "    public:",
+        "        /// @brief The named window while it is open: from the frame after OpenWindow asked for it until it closes. nullptr",
+        "        ///        otherwise, so look it up again each time rather than keeping it.",
+        "        RetroFuturaGUI::Window* GetOpenWindow(std::string_view windowName) const;",
+        "",
         "    protected:",
         "        explicit GeneratedScene(RetroFuturaGUI::Window* parentWindow);",
         "",
@@ -138,6 +165,8 @@ export function generatedSceneBase(folder: string, namespace: string): Map<strin
         "        virtual void build() = 0;",
         "",
         "        SceneRequest _sceneRequest {};",
+        "        static inline WindowRequest _windowRequest {};",
+        "        static inline WindowFinder _windowFinder {};",
         "    };",
         "}",
         ""
@@ -183,6 +212,36 @@ export function generatedSceneBase(folder: string, namespace: string): Map<strin
         "    _sceneRequest(SceneChange::Unload, sceneName);",
         "}",
         "",
+        "void " + namespace + "::GeneratedScene::SetWindowHost(WindowRequest windowRequest, WindowFinder windowFinder)",
+        "{",
+        "    _windowRequest = std::move(windowRequest);",
+        "    _windowFinder = std::move(windowFinder);",
+        "}",
+        "",
+        "void " + namespace + "::GeneratedScene::OpenWindow(std::string_view windowName) const",
+        "{",
+        "    if(!_windowRequest)",
+        "        return;",
+        "",
+        "    _windowRequest(WindowChange::Open, windowName);",
+        "}",
+        "",
+        "void " + namespace + "::GeneratedScene::CloseWindow(std::string_view windowName) const",
+        "{",
+        "    if(!_windowRequest)",
+        "        return;",
+        "",
+        "    _windowRequest(WindowChange::Close, windowName);",
+        "}",
+        "",
+        "RetroFuturaGUI::Window* " + namespace + "::GeneratedScene::GetOpenWindow(std::string_view windowName) const",
+        "{",
+        "    if(!_windowFinder)",
+        "        return nullptr;",
+        "",
+        "    return _windowFinder(windowName);",
+        "}",
+        "",
         "void " + namespace + "::GeneratedScene::callWindowSlot(void (RetroFuturaGUI::Window::*slot)()) const",
         "{",
         "    if(!_parentWindow)",
@@ -225,10 +284,13 @@ export interface MeshNode
 }
 
 //What a widget's name may not be, since it also names a member, a local variable and a setup function.
-const reservedNames = new Set(["Scene", "ParentWindow", "LoadScene", "UnloadScene", "Assets", "Build", "GetScene", "Create", "SceneRequest"]);
+const reservedNames = new Set(["Scene", "ParentWindow", "LoadScene", "UnloadScene", "OpenWindow", "CloseWindow", "GetOpenWindow", "Assets", "Build", "GetScene", "Create", "SceneRequest", "WindowRequest", "WindowFinder"]);
 
 //The slots every scene has from GeneratedScene, each taking the name of a scene: Slots.LoadScene(Scenes.MainScene).
 const sceneSlots = new Set(["LoadScene", "UnloadScene"]);
+
+//The slots every scene has from GeneratedScene, each taking the name of a window: Slots.OpenWindow(Windows.SideWindow).
+const windowSlots = new Set(["OpenWindow", "CloseWindow"]);
 
 export class SceneGenerator extends MarkupGenerator
 {
@@ -1054,9 +1116,12 @@ export class SceneGenerator extends MarkupGenerator
         if ("Slots" === kind && name && sceneSlots.has(name))
             return this.sceneSlotConnection(value, name);
 
+        if ("Slots" === kind && name && windowSlots.has(name))
+            return this.windowSlotConnection(value, name);
+
         if ("Reference" === value.kind && value.arguments)
         {
-            this.error(value, "Only LoadScene and UnloadScene take values in parentheses: OnClick=Slots.LoadScene(Scenes.MainScene).");
+            this.error(value, "Only LoadScene, UnloadScene, OpenWindow and CloseWindow take values in parentheses: OnClick=Slots.LoadScene(Scenes.MainScene), OnClick=Slots.OpenWindow(Windows.SideWindow).");
             return undefined;
         }
 
@@ -1086,6 +1151,12 @@ export class SceneGenerator extends MarkupGenerator
         if ("Scenes" === kind && name)
         {
             this.error(value, "A signal loads a scene with Slots.LoadScene(Scenes." + name + "), and takes one out with Slots.UnloadScene(Scenes." + this._name + ").");
+            return undefined;
+        }
+
+        if ("Windows" === kind && name)
+        {
+            this.error(value, "A signal opens a window with Slots.OpenWindow(Windows." + name + "), and closes it with Slots.CloseWindow(Windows." + name + ").");
             return undefined;
         }
 
@@ -1168,7 +1239,7 @@ export class SceneGenerator extends MarkupGenerator
             return { lambda: ignoring + " { if(!" + mesh.member + ") return; " + mesh.member + "->" + slot.call + "(" + callArguments.join(", ") + "); }", isAsync: false };
         }
 
-        this.unknownTarget(value, "Slots.<Name>, Slots.LoadScene(Scenes.<Name>), Window.<Name>, @<Widget>.<Function> or @<Model>.<Mesh>.<Function>");
+        this.unknownTarget(value, "Slots.<Name>, Slots.LoadScene(Scenes.<Name>), Slots.OpenWindow(Windows.<Name>), Window.<Name>, @<Widget>.<Function> or @<Model>.<Mesh>.<Function>");
         return undefined;
     }
 
@@ -1192,6 +1263,28 @@ export class SceneGenerator extends MarkupGenerator
 
         if ("LoadScene" === slotName)
             this._loads.add(name);
+
+        return { lambda: "[this](auto&&...) { " + slotName + "(" + JSON.stringify(name) + "); }", isAsync: false };
+    }
+
+    //Slots.OpenWindow(Windows.SideWindow) and Slots.CloseWindow(Windows.SideWindow): the scene's own slots, from GeneratedScene
+    private windowSlotConnection(value: Value, slotName: string): { lambda: string; isAsync: boolean } | undefined
+    {
+        const [window, ...extra] = "Reference" === value.kind ? value.arguments ?? [] : [];
+        const [kind, name, ...rest] = "Reference" === window?.kind && !window.arguments ? window.segments : [];
+
+        if ("Windows" !== kind || !name || 0 < rest.length || 0 < extra.length)
+        {
+            this.error(value, slotName + " takes the window it means: Slots." + slotName + "(Windows.SideWindow).");
+            return undefined;
+        }
+
+        //Left unchecked when the generator wasn't told the windows, as for a prefab
+        if (this._project.windowNames && !this._project.windowNames.has(name))
+        {
+            this.error(window ?? value, "No window is named " + name + ".");
+            return undefined;
+        }
 
         return { lambda: "[this](auto&&...) { " + slotName + "(" + JSON.stringify(name) + "); }", isAsync: false };
     }
