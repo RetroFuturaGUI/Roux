@@ -63,6 +63,7 @@ class PrefabGenerator extends SceneGenerator
     private readonly _prefabProject: PrefabProject;
     private readonly _signals = new Map<WidgetNode, Attribute[]>(); //Connected once every widget is there, as they may reach one built later
     private _buildSlot: string | undefined; //OnBuild=Slots.X: called once the prefab is built and its signals connected
+    private _updateSlot: string | undefined; //OnUpdate=Slots.X: called once a frame, before the prefab's widgets update
 
     //Whether the prefab has code of its own: <Slot>s, which <Name>Code holds
     private hasCode(): boolean
@@ -157,9 +158,9 @@ class PrefabGenerator extends SceneGenerator
 
         for (const attribute of root.attributes.filter(candidate => "Name" !== candidate.name))
         {
-            if ("OnBuild" !== attribute.name)
+            if ("OnBuild" !== attribute.name && "OnUpdate" !== attribute.name)
             {
-                this.error(attribute, "<Prefab> takes only its Name and OnBuild=Slots.<Name>; its values go on its widgets.");
+                this.error(attribute, "<Prefab> takes only its Name, OnBuild=Slots.<Name> and OnUpdate=Slots.<Name>; its values go on its widgets.");
                 continue;
             }
 
@@ -167,9 +168,11 @@ class PrefabGenerator extends SceneGenerator
             const slot = "Slots" === kind && slotName ? this._slots.get(slotName) : undefined;
 
             if (!slot || 0 < slot.paramCount)
-                this.error(attribute.value ?? attribute, "OnBuild names a slot of the prefab without parameters, declared by a <Slot>: OnBuild=Slots.Initialize.");
-            else
+                this.error(attribute.value ?? attribute, attribute.name + " names a slot of the prefab without parameters, declared by a <Slot>: " + attribute.name + "=Slots." + ("OnBuild" === attribute.name ? "Initialize" : "FollowPlayback") + ".");
+            else if ("OnBuild" === attribute.name)
                 this._buildSlot = slot.name;
+            else
+                this._updateSlot = slot.name;
         }
 
         const rootElement = root.elements.find(child => "Slot" !== child.name);
@@ -366,6 +369,10 @@ class PrefabGenerator extends SceneGenerator
             for (const widget of this._signals.keys())
                 statements.push({ text: "connect" + widget.name + "(built" + codeArgument + ");" });
         }
+
+        //Once a frame from then on, through the Prefab, which outlives nothing of its code
+        if (this._updateSlot)
+            statements.push({ text: "" }, { text: "prefab->Connect_OnUpdate([code]() { code->" + this._updateSlot + "(); }, false);" });
 
         if (this._buildSlot)
             statements.push({ text: "" }, { text: "code->" + this._buildSlot + "();" });

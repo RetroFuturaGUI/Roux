@@ -46,6 +46,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
             Scene: schemaClass("Scene", "Scenes/Scene.hpp", "scene", { parts: { Background: { getter: "GetBackground", type: "Background" } }, signals: { OnUpdate: { connect: "Connect_OnUpdate", slot: "typename Signal<>::Slot" } } }),
             Lasagna: schemaClass("Lasagna", "Widgets/Containers/Lasagna.hpp", "widget", { constructorArgs: [{ name: "axisDefinition", type: "AxisDefinition" }], container: { add: "AddWidget", placement: "CellPlacement" } }),
             MenuBar: schemaClass("MenuBar", "Widgets/Containers/MenuBar.hpp", "widget", { container: { add: "AddWidget", placement: "uSize", children: { call: "SetFlexDefinition", type: "MenuBar::FlexDefinition" } } }),
+            Tab: schemaClass("Tab", "Widgets/Containers/Tab.hpp", "widget", { container: { add: "AddPage", placement: "string_view" } }),
             Button: schemaClass("Button", "Widgets/Button.hpp", "widget",
             {
                 parts: { Text: { getter: "GetText", type: "WidgetText" }, Background: { getter: "GetBackground", type: "Background" } },
@@ -443,6 +444,12 @@ test("generates RetroFuturaGUI's prefabs into the project, and reports a code cl
             "source/generated/RetroFuturaGUI/Prefabs/Stepper_prefab.hpp"
         ]);
         assert.ok(!read(folder, "source/generated/Project.cmake").includes("Stepper_prefab"), "the library compiles its prefabs, not the project");
+
+        //OnUpdate calls a slot of the code once a frame, through the Prefab
+        writeFileSync(path.join(prefabFolder, "Stepper.bechaml"), readFileSync(path.join(prefabFolder, "Stepper.bechaml"), "utf8").replace("<Prefab Name=\"Stepper\">", "<Prefab Name=\"Stepper\" OnUpdate=Slots.Moved>"));
+        const updating = await generateProject(folder);
+        assert.deepEqual(updating.problems, []);
+        assert.ok(read(folder, "source/generated/RetroFuturaGUI/Prefabs/Stepper_prefab.cpp").includes("prefab->Connect_OnUpdate([code]() { code->Moved(); }, false);"));
 
         //A slot the code class lacks is the library's to add: Roux reports it and writes nothing
         writeFileSync(path.join(prefabFolder, "Stepper.bechaml"), readFileSync(path.join(prefabFolder, "Stepper.bechaml"), "utf8").replace("    <Slot>void Moved()</Slot>", "    <Slot>void Moved()</Slot>\n    <Slot>void Pressed()</Slot>").replace("OnClick=Slots.Moved", "OnClick=Slots.Pressed"));
@@ -1302,6 +1309,40 @@ test("writes a scene's own background, which goes on <Scene> beside its root Las
         assert.ok(setup.includes("_scene->GetBackground().SetColors(std::array { glm::vec4(0.247059f, 0.356863f, 1.0f, 1.0f) }, RetroFuturaGUI::ColorState::Enabled);"));
         assert.ok(setup.includes("_scene->GetBackground().SetCornerRadii(glm::vec4(0.0f, 0.0f, 12.0f, 12.0f));"));
         assert.ok(setup.indexOf("_scene->GetBackground()") < setup.indexOf("= _scene->GetRootContainer<RetroFuturaGUI::Lasagna>();"), "set on the scene before its widgets");
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("adds a Tab's pages, each a container placed by its title", async () =>
+{
+    const folder = await sceneProject();
+
+    try
+    {
+        const markup = path.join(folder, "source", "code", "Scenes", "OtherScene.bechaml");
+        writeFileSync(markup, [
+            "<Scene Name=\"OtherScene\">",
+            "    <Lasagna Name=\"RootLasagna\" Rows=1 Columns=1>",
+            "        <Tab Name=\"Pages\" Row=0 Column=0>",
+            "            <Lasagna Name=\"First\" Title=\"First page\" Rows=1 Columns=2/>",
+            "            <Lasagna Name=\"Second\" Rows=1 Columns=1/>",
+            "        </Tab>",
+            "    </Lasagna>",
+            "</Scene>",
+            ""].join("\n"));
+
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+        const setup = read(folder, "source/generated/impl/Scenes/OtherScene_setup.cpp");
+        assert.ok(setup.includes("_first = pages.AddPage<RetroFuturaGUI::Lasagna>(\"First\", \"First page\", RetroFuturaGUI::AxisDefinition { ._RowDefinition = { 1.0f }, ._ColumnDefinition = { 0.5f, 0.5f } });"));
+        assert.ok(setup.includes("_second = pages.AddPage<RetroFuturaGUI::Lasagna>(\"Second\", \"Second\""), "a page without a Title shows its name");
+
+        writeFileSync(markup, readFileSync(markup, "utf8").replace("<Lasagna Name=\"Second\" Rows=1 Columns=1/>", "<Button Name=\"Second\"/>"));
+        const wrong = await generateProject(folder);
+        assert.deepEqual(wrong.problems.map(problem => problem.message), ["A Tab's pages are containers, such as <Lasagna>, not a Button."]);
     }
     finally
     {

@@ -1011,6 +1011,28 @@ export class SceneGenerator extends MarkupGenerator
         if (integerTypes.has(placement))
             return String(widget.index);
 
+        //A Tab's page, a container, by the title its field shows. Its Name when left out
+        if ("string_view" === placement)
+        {
+            if (!widget.schemaClass.container)
+                this.error(widget.element, "A " + parent.type + "'s pages are containers, such as <Lasagna>, not a " + widget.type + ".");
+
+            const title = widget.element.attributes.find(candidate => "Title" === candidate.name);
+
+            if (!title)
+                return JSON.stringify(widget.name);
+
+            consumed.add(title);
+
+            if ("String" !== title.value?.kind)
+            {
+                this.error(title.value ?? title, "Title takes the text the page's field shows: Title=\"Settings\".");
+                return JSON.stringify(widget.name);
+            }
+
+            return JSON.stringify(title.value.value);
+        }
+
         //A RadioButtonGroup's cell, by its Row and Column, each 0 when left out
         if ("glm::i64vec2" === placement)
         {

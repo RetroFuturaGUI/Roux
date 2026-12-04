@@ -514,7 +514,8 @@ function toSchemaClass(raw: RawClass, role: SchemaRole, methods: RawMethod[], cl
             continue;
         }
 
-        if ("AddWidget" === method.name && method.template && method.params[1])
+        //AddWidget<T>(name, placement, args…), or a Tab's AddPage<T>(name, title, args…), which places a page by its title
+        if (("AddWidget" === method.name || "AddPage" === method.name) && method.template && method.params[1])
         {
             container = { add: method.name, placement: baseName(method.params[1].type) };
             continue;
