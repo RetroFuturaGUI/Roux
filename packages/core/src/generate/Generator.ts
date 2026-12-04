@@ -5,7 +5,7 @@ import type { ProjectEdit, ProjectValues } from "@retrofuturagui/roux-protocol";
 import { findChild } from "../bechaml/Editor.js";
 import { LineMap } from "../bechaml/LineMap.js";
 import { parseBechaml } from "../bechaml/Parser.js";
-import type { Document } from "../bechaml/Syntax.js";
+import type { Document, Element } from "../bechaml/Syntax.js";
 import { projectEditMistake, projectFileName, readProject } from "../project/ProjectFile.js";
 import { newCMakeListsText, updateRegions } from "./CMakeRegions.js";
 import { schemaVersion, type Schema } from "../schema/Schema.js";
@@ -442,42 +442,121 @@ async function prefabCode(codeFolder: string, input: SceneInput, problems: Gener
 }
 
 //Every prefab a scene may place, by name: RetroFuturaGUI's, whose code goes to source/generated/RetroFuturaGUI/Prefabs/,
-//and the project's, whose code goes to source/generated/Prefabs/ with the scenes'
+//and the project's, whose code goes to source/generated/Prefabs/ with the scenes'. A prefab placing another is generated
+//after it, so it knows that one's widgets. RetroFuturaGUI's may place only RetroFuturaGUI's, the project's either
 async function prefabModels(folder: string, namespace: string, schema: Schema, assetFolders: readonly string[], projectPrefabs: readonly SceneInput[], problems: GenerateProblem[], outputs: Map<string, string>): Promise<Map<string, PrefabModel>>
 {
     const models = new Map<string, PrefabModel>();
     const files = new Map<string, string>();
-    const add = (model: PrefabModel, file: string) =>
+    const generate = (input: SceneInput, project: PrefabProject) =>
     {
-        if (models.has(model.name))
-            problems.push({ file: file, line: 1, column: 1, severity: "error", message: "Another prefab is named " + model.name + " already: " + path.relative(folder, files.get(model.name) ?? "") + "." });
-
-        models.set(model.name, model);
-        files.set(model.name, file);
-    };
-
-    for (const input of await readInputs(await libraryPrefabFiles(path.join(folder, libraryFolderName)), problems))
-    {
-        const result = generatePrefab(input, await libraryPrefabProject(folder, schema, input, problems));
+        const result = generatePrefab(input, project, models);
         problems.push(...result.problems);
         result.outputs.forEach((text, file) => outputs.set(file, text));
 
-        if (result.model)
-            add(result.model, input.file);
-    }
+        if (!result.model)
+            return false;
+
+        if (models.has(result.model.name))
+            problems.push({ file: input.file, line: 1, column: 1, severity: "error", message: "Another prefab is named " + result.model.name + " already: " + path.relative(folder, files.get(result.model.name) ?? "") + "." });
+
+        models.set(result.model.name, result.model);
+        files.set(result.model.name, input.file);
+        return true;
+    };
+
+    const library = await readInputs(await libraryPrefabFiles(path.join(folder, libraryFolderName)), problems);
+    const libraryProjects = new Map<SceneInput, PrefabProject>();
+
+    for (const input of library)
+        libraryProjects.set(input, await libraryPrefabProject(folder, schema, input, problems));
+
+    inDependencyOrder(library, input => generate(input, libraryProjects.get(input) as PrefabProject), problems);
+
+    const projectProjects = new Map<SceneInput, PrefabProject>();
 
     for (const input of projectPrefabs)
     {
         const code = await prefabCode(path.dirname(input.file), input, problems);
-        const result = generatePrefab(input, { folder: folder, namespace: namespace + "::Prefabs", schema: schema, assetFolders: assetFolders, outputFolder: path.join(folder, ...generatedPrefabsFolder.split("/")), ...code });
-        problems.push(...result.problems);
-        result.outputs.forEach((text, file) => outputs.set(file, text));
-
-        if (result.model)
-            add(result.model, input.file);
+        projectProjects.set(input, { folder: folder, namespace: namespace + "::Prefabs", schema: schema, assetFolders: assetFolders, outputFolder: path.join(folder, ...generatedPrefabsFolder.split("/")), ...code });
     }
 
+    inDependencyOrder(projectPrefabs, input => generate(input, projectProjects.get(input) as PrefabProject), problems);
     return models;
+}
+
+//Generates each prefab once those it places are. A prefab whose own generation failed leaves the ones placing it out, as its
+//errors are reported already. Prefabs placing each other in a loop are reported where each places the next
+function inDependencyOrder(inputs: readonly SceneInput[], generate: (input: SceneInput) => boolean, problems: GenerateProblem[]): void
+{
+    const placed = new Map<SceneInput, Element[]>(inputs.map(input => [input, placedPrefabs(input.document.root)]));
+    const byName = new Map<string, SceneInput>();
+
+    for (const input of inputs)
+    {
+        const name = prefabName(input.document.root);
+
+        if (name && !byName.has(name))
+            byName.set(name, input);
+    }
+
+    const done = new Set<SceneInput>();
+    const failed = new Set<SceneInput>();
+    let pending = [...inputs];
+    let progress = true;
+
+    while (progress && 0 < pending.length)
+    {
+        progress = false;
+
+        for (const input of pending)
+        {
+            //Waiting for a prefab of this group still to come, itself included. One generated, or one of another group or of none, is ready
+            const needs = (placed.get(input) ?? []).map(element => byName.get(element.name.slice("Prefab:".length))).filter((need): need is SceneInput => undefined !== need);
+
+            if (needs.some(need => !done.has(need) && !failed.has(need)))
+                continue;
+
+            progress = true;
+
+            if (needs.some(need => failed.has(need)) || !generate(input))
+                failed.add(input);
+            else
+                done.add(input);
+        }
+
+        pending = pending.filter(input => !done.has(input) && !failed.has(input));
+    }
+
+    //What's left places itself, or a prefab that places it again
+    for (const input of pending)
+    {
+        const lineMap = new LineMap(input.text);
+        const name = prefabName(input.document.root) ?? path.basename(input.file, ".bechaml");
+
+        for (const element of placed.get(input) ?? [])
+        {
+            const placedName = element.name.slice("Prefab:".length);
+            const need = byName.get(placedName);
+
+            if (!need || !pending.includes(need))
+                continue;
+
+            const position = lineMap.position(element.start);
+            problems.push({ file: input.file, line: position.line, column: position.column, severity: "error", message: need === input
+                ? name + " places itself; a prefab can't hold itself."
+                : name + " places " + placedName + ", which places " + name + " again, directly or through another prefab; a prefab can't hold itself." });
+        }
+    }
+}
+
+//Every <Prefab:Name> of a prefab file, at any depth
+function placedPrefabs(element: Element | undefined): Element[]
+{
+    if (!element)
+        return [];
+
+    return element.elements.flatMap(child => [...(child.name.startsWith("Prefab:") ? [child] : []), ...placedPrefabs(child)]);
 }
 
 //Generate's first part (Roux plan, 6.1 and 6.2): Project.bechaml becomes source/generated/Project.cmake and Roux's

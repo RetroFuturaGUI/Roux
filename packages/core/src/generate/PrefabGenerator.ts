@@ -5,7 +5,7 @@ import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import { builtInArguments, CppWriter, generatedMark, lowerFirst, valueTypes, type Statement } from "./MarkupGenerator.js";
 import { libraryGeneratedFolder } from "./ProjectCMake.js";
-import { SceneGenerator, type SceneInput, type WidgetNode } from "./SceneGenerator.js";
+import { entriesReaching, reachedWidgets, SceneGenerator, type SceneInput, type SignalTarget, type WidgetNode } from "./SceneGenerator.js";
 
 //Generate's prefabs. A <Prefab> file and Schema.json become a struct, <Name>_prefab.hpp and .cpp, whose
 //Build adds the prefab to a container with the file's values and keeps a reference to each of its widgets. Scenes reuse it
@@ -32,6 +32,7 @@ export interface PrefabChild
     readonly schemaClass: SchemaClass;
     readonly member: string; //_ButtonUp, in the struct
     readonly valueType: string | undefined; //The C++ type its Type="…" picks, which an instance's entry keeps unless it gives its own
+    readonly prefab?: PrefabModel; //For a prefab placed in this one: what it is, with the value types this one's entries pick. Its member is that prefab's struct
 }
 
 export interface PrefabProject
@@ -53,15 +54,17 @@ export interface PrefabResult
     readonly problems: GenerateProblem[];
 }
 
-export function generatePrefab(input: SceneInput, project: PrefabProject): PrefabResult
+//Prefabs: the prefabs this one may place, generated before it
+export function generatePrefab(input: SceneInput, project: PrefabProject, prefabs: ReadonlyMap<string, PrefabModel> = new Map()): PrefabResult
 {
-    return new PrefabGenerator(input, project).generatePrefab();
+    return new PrefabGenerator(input, project, prefabs).generatePrefab();
 }
 
 class PrefabGenerator extends SceneGenerator
 {
     private readonly _prefabProject: PrefabProject;
-    private readonly _signals = new Map<WidgetNode, Attribute[]>(); //Connected once every widget is there, as they may reach one built later
+    //By the name of their connect function. Connected once every widget is there, as they may reach one built later
+    private readonly _signals = new Map<string, { target: SignalTarget; attributes: Attribute[] }>();
     private _buildSlot: string | undefined; //OnBuild=Slots.X: called once the prefab is built and its signals connected
     private _updateSlot: string | undefined; //OnUpdate=Slots.X: called once a frame, before the prefab's widgets update
 
@@ -122,9 +125,9 @@ class PrefabGenerator extends SceneGenerator
         ].join("\n");
     }
 
-    constructor(input: SceneInput, project: PrefabProject)
+    constructor(input: SceneInput, project: PrefabProject, prefabs: ReadonlyMap<string, PrefabModel>)
     {
-        super(input, { folder: project.folder, namespace: project.namespace, schema: project.schema, sceneNames: new Set(), assetFolders: project.assetFolders, userHeader: undefined, userSource: undefined, prefabs: new Map() });
+        super(input, { folder: project.folder, namespace: project.namespace, schema: project.schema, sceneNames: new Set(), assetFolders: project.assetFolders, userHeader: undefined, userSource: undefined, prefabs: prefabs });
         this._prefabProject = project;
     }
 
@@ -194,14 +197,14 @@ class PrefabGenerator extends SceneGenerator
         //The setups first, as they find the signals build() connects at its end
         const setups = this._widgets.filter(widget => widget.parent).map(widget => ({ widget: widget, statements: this.setupStatements(widget) }));
         const build = this.prefabBuildStatements(rootNode);
-        const connections = [...this._signals].map(([widget, attributes]) => ({ widget: widget, statements: this.connectStatements(widget, attributes) }));
+        const connections = [...this._signals.values()].map(({ target, attributes }) => ({ target: target, statements: this.connectStatements(target, attributes) }));
 
         if (this.hasErrors())
             return result();
 
         const headerFile = path.join(this._prefabProject.outputFolder, name + "_prefab.hpp");
         const sourceFile = path.join(this._prefabProject.outputFolder, name + "_prefab.cpp");
-        outputs.set(headerFile, this.prefabHeaderText(setups.map(setup => setup.widget), connections.map(connection => connection.widget)));
+        outputs.set(headerFile, this.prefabHeaderText(setups.map(setup => setup.widget), connections.map(connection => connection.target)));
         outputs.set(sourceFile, this.prefabSourceText(sourceFile, build, setups, connections));
 
         //Its code. The generated base, and the class of the prefab's author, made once and then only given the slots it lacks
@@ -220,10 +223,31 @@ class PrefabGenerator extends SceneGenerator
             //Checked when its setup was written, so it only needs reading here
             const type = widget.element.attributes.find(attribute => "Type" === attribute.name)?.value;
             const valueType = "String" === type?.kind ? valueTypes[type.value] : undefined;
-            children.set(widget.name, { name: widget.name, type: widget.type, schemaClass: widget.schemaClass, member: "_" + widget.name, valueType: valueType });
+            children.set(widget.name, { name: widget.name, type: widget.type, schemaClass: widget.schemaClass, member: "_" + widget.name, valueType: valueType, ...(widget.prefab ? { prefab: this.placedModel(widget, widget.prefab) } : {}) });
         }
 
         return result({ name: name, cpp: this._prefabProject.namespace + "::" + name, header: name + "_prefab.hpp", children: children, files: new Map(this._files) });
+    }
+
+    //A prefab placed in this one as this one leaves it. A widget whose Type="…" an entry changes keeps that type, so a scene's
+    //entries for it set values of that type
+    private placedModel(widget: WidgetNode, prefab: PrefabModel): PrefabModel
+    {
+        const types = new Map<string, string>();
+
+        for (const reached of reachedWidgets(prefab))
+        {
+            for (const entry of entriesReaching(widget.prefabEntries ?? [], reached))
+            {
+                const type = entry.element.attributes.find(attribute => "Type" === attribute.name)?.value;
+                const valueType = "String" === type?.kind ? valueTypes[type.value] : undefined;
+
+                if (valueType)
+                    types.set(reached.names.join("."), valueType);
+            }
+        }
+
+        return 0 < types.size ? withValueTypes(prefab, types, []) : prefab;
     }
 
     //Hooks
@@ -249,15 +273,38 @@ class PrefabGenerator extends SceneGenerator
         return "setup" + child.name + "(built, *" + parent.local + ");";
     }
 
+    protected override prefabSetupCall(name: string): string
+    {
+        return name + "(built);";
+    }
+
+    //A placed prefab's signals wait for connect<Name> as the prefab's own do, added to the placed prefab's own wiring
+    protected override placedAttributes(target: SignalTarget, attributes: Attribute[]): Attribute[]
+    {
+        const signals = attributes.filter(attribute => /^On[A-Z]/.test(attribute.name));
+        this.deferSignals(target, signals);
+        return attributes.filter(attribute => !signals.includes(attribute));
+    }
+
+    private deferSignals(target: SignalTarget, signals: readonly Attribute[]): void
+    {
+        if (0 === signals.length)
+            return;
+
+        const deferred = this._signals.get(target.name);
+
+        if (deferred)
+            deferred.attributes.push(...signals);
+        else
+            this._signals.set(target.name, { target: target, attributes: [...signals] });
+    }
+
     //Signals wait for connect<Name>. A widget built earlier may call one built later
     protected override ownAttributes(widget: WidgetNode, consumed: ReadonlySet<Attribute>): Attribute[]
     {
         const own = super.ownAttributes(widget, consumed);
         const signals = own.filter(attribute => /^On[A-Z]/.test(attribute.name));
-
-        if (0 < signals.length)
-            this._signals.set(widget, signals);
-
+        this.deferSignals({ name: widget.name, schemaClass: widget.schemaClass, type: widget.type, local: widget.local, member: widget.member }, signals);
         return own.filter(attribute => !signals.includes(attribute));
     }
 
@@ -366,8 +413,8 @@ class PrefabGenerator extends SceneGenerator
         {
             statements.push({ text: "" });
 
-            for (const widget of this._signals.keys())
-                statements.push({ text: "connect" + widget.name + "(built" + codeArgument + ");" });
+            for (const name of this._signals.keys())
+                statements.push({ text: "connect" + name + "(built" + codeArgument + ");" });
         }
 
         //Once a frame from then on, through the Prefab, which outlives nothing of its code
@@ -380,21 +427,21 @@ class PrefabGenerator extends SceneGenerator
         return statements;
     }
 
-    private connectStatements(widget: WidgetNode, signals: readonly Attribute[]): Statement[]
+    private connectStatements(target: SignalTarget, signals: readonly Attribute[]): Statement[]
     {
         return [
-            { text: widget.schemaClass.cpp + "* " + widget.local + " { " + widget.member + ".Get() };" },
+            { text: target.schemaClass.cpp + "* " + target.local + " { " + target.member + ".Get() };" },
             { text: "" },
-            { text: "if(!" + widget.local + ")" },
+            { text: "if(!" + target.local + ")" },
             { text: "    return;" },
             { text: "" },
-            ...this.attributeStatements(widget.schemaClass, widget.type, signals, widget.local + "->")
+            ...this.attributeStatements(target.schemaClass, target.type, signals, target.local + "->")
         ];
     }
 
     //Files
 
-    private prefabHeaderText(setups: readonly WidgetNode[], connected: readonly WidgetNode[]): string
+    private prefabHeaderText(setups: readonly WidgetNode[], connected: readonly SignalTarget[]): string
     {
         const namespace = this._prefabProject.namespace;
         const headers = [...new Set(["Prefab.hpp", "WidgetReference.hpp", ...this._headers])].filter(header => !header.startsWith("<")).sort();
@@ -415,8 +462,9 @@ class PrefabGenerator extends SceneGenerator
             "        RetroFuturaGUI::WidgetReference<RetroFuturaGUI::Prefab> _Prefab { nullptr };"
         ];
 
+        //A prefab placed in this one is its struct, which holds a reference to each of its widgets (_Player._OpenButton)
         for (const widget of this._widgets)
-            lines.push("        RetroFuturaGUI::WidgetReference<" + widget.schemaClass.cpp + "> " + widget.member.slice("built.".length) + " { nullptr };");
+            lines.push("        " + (widget.prefab ? widget.prefab.cpp : "RetroFuturaGUI::WidgetReference<" + widget.schemaClass.cpp + ">") + " " + widget.member.slice("built.".length) + (widget.prefab ? " {};" : " { nullptr };"));
 
         lines.push(
             "",
@@ -440,21 +488,24 @@ class PrefabGenerator extends SceneGenerator
 
             for (const widget of setups)
                 lines.push("        static void setup" + widget.name + "(" + this._name + "& built, " + (widget.parent as WidgetNode).schemaClass.cpp + "& " + (widget.parent as WidgetNode).local + ");");
+
+            for (const setup of this._prefabSetups)
+                lines.push("        static void " + setup.name + "(" + this._name + "& built);");
         }
 
         if (0 < connected.length)
         {
             lines.push("", "    //Signals of each widget, connected once every widget is there.");
 
-            for (const widget of connected)
-                lines.push("        static void connect" + widget.name + "(" + this._name + "& built" + this.codeParameter() + ");");
+            for (const target of connected)
+                lines.push("        static void connect" + target.name + "(" + this._name + "& built" + this.codeParameter() + ");");
         }
 
         lines.push("    };", "}", "");
         return lines.join("\n");
     }
 
-    private prefabSourceText(file: string, build: Statement[], setups: { widget: WidgetNode; statements: Statement[] }[], connections: { widget: WidgetNode; statements: Statement[] }[]): string
+    private prefabSourceText(file: string, build: Statement[], setups: { widget: WidgetNode; statements: Statement[] }[], connections: { target: SignalTarget; statements: Statement[] }[]): string
     {
         const writer = new CppWriter(file, this._scene.file);
         const name = this._prefabProject.namespace + "::" + this._name;
@@ -484,10 +535,19 @@ class PrefabGenerator extends SceneGenerator
             writer.write("}");
         }
 
-        for (const { widget, statements } of connections)
+        for (const setup of this._prefabSetups)
         {
             writer.write("");
-            writer.write("void " + name + "::connect" + widget.name + "(" + this._name + "& built" + this.codeParameter() + ")");
+            writer.write("void " + name + "::" + setup.name + "(" + this._name + "& built)");
+            writer.write("{");
+            writer.writeAll(setup.statements, "    ");
+            writer.write("}");
+        }
+
+        for (const { target, statements } of connections)
+        {
+            writer.write("");
+            writer.write("void " + name + "::connect" + target.name + "(" + this._name + "& built" + this.codeParameter() + ")");
             writer.write("{");
             writer.writeAll(statements, "    ");
             writer.write("}");
@@ -495,6 +555,25 @@ class PrefabGenerator extends SceneGenerator
 
         return writer.text();
     }
+}
+
+//The prefab with the value types given by the path of names of its widgets (Volume.Level), inside the prefabs it places too
+function withValueTypes(prefab: PrefabModel, types: ReadonlyMap<string, string>, names: readonly string[]): PrefabModel
+{
+    const children = new Map<string, PrefabChild>();
+
+    for (const [name, child] of prefab.children)
+    {
+        const path = [...names, name];
+        const valueType = types.get(path.join("."));
+
+        if (child.prefab)
+            children.set(name, { ...child, prefab: withValueTypes(child.prefab, types, path) });
+        else
+            children.set(name, undefined !== valueType ? { ...child, valueType: valueType } : child);
+    }
+
+    return { ...prefab, children: children };
 }
 
 //The prefab's name as its file gives it, so every prefab is known before the scenes placing them are generated

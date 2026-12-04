@@ -4,7 +4,7 @@ import { splitSegments } from "../bechaml/Parser.js";
 import type { Attribute, Document, Element, Value } from "../bechaml/Syntax.js";
 import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
-import type { PrefabModel } from "./PrefabGenerator.js";
+import type { PrefabChild, PrefabModel } from "./PrefabGenerator.js";
 import { builtInArguments, cppKeywords, CppWriter, generatedMark, headerName, integerTypes, lowerFirst, MarkupGenerator, upperFirst, type SlotDeclaration, type Statement } from "./MarkupGenerator.js";
 import { excludeOnAttribute, excludeOnCondition, readExcludeOn } from "./PlatformExclusion.js";
 
@@ -269,8 +269,61 @@ export interface WidgetNode
     readonly children: WidgetNode[];
     readonly parts: Element[]; //its parts, and its elements writing a struct to a setter of its own
     readonly prefab?: PrefabModel; //For a placed prefab: what it is, and the entries for its widgets below
-    readonly prefabEntries?: Element[]; //<@ButtonUp …> and <Button …>, in their order
+    readonly prefabEntries?: PrefabEntry[]; //<@ButtonUp …> and <Button …>, in their order, those inside <@Name> of a placed prefab too
     readonly meshes?: MeshNode[]; //For a Model: the meshes of its file the markup sets, <@Reel_Left …>
+}
+
+//An entry of a placed prefab: <@Up …> or <Button …>, and the path of the prefab placed in it the entry is written inside.
+//[] on the instance itself, ["Volume"] inside its <@Volume>, which names a prefab the placed one places
+export interface PrefabEntry
+{
+    readonly element: Element;
+    readonly scope: readonly string[];
+}
+
+//A widget of a placed prefab an entry may reach, at any depth: the prefab's own, and those of the prefabs it places, each
+//of which is reached too, as the Prefab it adds. Its names from the instance down (["Volume", "Up"]), and its reference
+//below the instance's struct (._Volume._Up, ._Volume._Prefab)
+export interface ReachedWidget
+{
+    readonly names: readonly string[];
+    readonly child: PrefabChild;
+    readonly member: string;
+}
+
+//Every widget of the prefab an entry may reach, in the prefab's order, a placed prefab's own after its Prefab
+export function reachedWidgets(prefab: PrefabModel, names: readonly string[] = [], member = ""): ReachedWidget[]
+{
+    return [...prefab.children.values()].flatMap(child =>
+    {
+        const childNames = [...names, child.name];
+
+        if (!child.prefab)
+            return [{ names: childNames, child: child, member: member + "." + child.member }];
+
+        return [{ names: childNames, child: child, member: member + "." + child.member + "._Prefab" }, ...reachedWidgets(child.prefab, childNames, member + "." + child.member)];
+    });
+}
+
+//The entries reaching the widget in cascade order. By type before by name, and either the shallower first, so the most
+//specific wins. <Button> reaches every Button inside the prefab it's written in, <@Up> the one Up there
+export function entriesReaching(entries: readonly PrefabEntry[], reached: ReachedWidget): PrefabEntry[]
+{
+    const scope = reached.names.slice(0, -1);
+    const inScope = (entry: PrefabEntry) => entry.scope.length <= scope.length && entry.scope.every((name, index) => name === scope[index]);
+    const named = (entry: PrefabEntry) => "@" + reached.names[reached.names.length - 1] === entry.element.name && entry.scope.length === scope.length;
+    const reaching = entries.filter(entry => inScope(entry) && (named(entry) || reached.child.type === entry.element.name));
+    return reaching.sort((left, right) => Number(named(left)) - Number(named(right)) || left.scope.length - right.scope.length);
+}
+
+//A widget whose signals a placed prefab's entries connect. The Prefab itself, or one of its widgets (_volume._Up)
+export interface SignalTarget
+{
+    readonly name: string; //VolumeUp: names its connect function
+    readonly schemaClass: SchemaClass;
+    readonly type: string; //For messages: "Button Up"
+    readonly local: string;
+    readonly member: string; //_volume._Up, or built._Volume._Up in a prefab
 }
 
 //One of a model's meshes the markup sets, <@Reel_Left>: reached through the getter that takes its name (Model's GetMesh)
@@ -300,7 +353,7 @@ export class SceneGenerator extends MarkupGenerator
     protected readonly _widgets: WidgetNode[] = [];
     private readonly _takenByParent = new Map<WidgetNode, Set<Attribute>>(); //A child's attributes its parent's children setter took.
     private readonly _exclusions = new Map<WidgetNode, readonly string[]>(); //The platforms a widget's ExcludeOn leaves it out of.
-    private readonly _prefabSetups: { name: string; statements: Statement[] }[] = []; //A placed prefab's setup per widget its entries reach
+    protected readonly _prefabSetups: { name: string; statements: Statement[] }[] = []; //A placed prefab's setup per widget its entries reach
     private readonly _meshSetups: { name: string; statements: Statement[] }[] = []; //A model's setup per mesh the markup sets
     private readonly _meshNames = new Map<string, readonly string[] | undefined>(); //A model file's mesh names, read once; undefined when they can't be read
     protected _name = "";
@@ -635,13 +688,6 @@ export class SceneGenerator extends MarkupGenerator
     private readPrefabInstance(element: Element, parent: WidgetNode | undefined, index: number): WidgetNode | undefined
     {
         const prefabName = element.name.slice("Prefab:".length);
-
-        if ("prefab" === this.kind())
-        {
-            this.error(element, "A prefab inside a prefab isn't generated yet.");
-            return undefined;
-        }
-
         const prefab = this._project.prefabs.get(prefabName);
         const prefabClass = this._schema.classes["Prefab"];
 
@@ -666,37 +712,54 @@ export class SceneGenerator extends MarkupGenerator
         if (element.value)
             this.error(element.value, "A placed prefab holds entries for its widgets, not a value.");
 
-        const entries: Element[] = [];
-
-        for (const child of element.elements)
-        {
-            if (child.name.startsWith("@"))
-            {
-                if (!prefab.children.has(child.name.slice(1)))
-                    this.error(child, prefabName + " has no widget named " + child.name.slice(1) + ": " + [...prefab.children.keys()].join(", ") + ".");
-                else
-                    entries.push(child);
-
-                continue;
-            }
-
-            if ("widget" !== this._schema.classes[child.name]?.role)
-            {
-                this.error(child, "<" + child.name + "> isn't a widget of " + prefabName + " by name (<@Name>) or by type (<Button>).");
-                continue;
-            }
-
-            if (![...prefab.children.values()].some(prefabChild => child.name === prefabChild.type))
-                this.report(child, "warning", prefabName + " holds no " + child.name + ", so this sets nothing.");
-
-            entries.push(child);
-        }
-
+        const entries: PrefabEntry[] = [];
+        this.readPrefabEntries(prefab, element.elements, [], entries);
         const node: WidgetNode = { element: element, type: element.name, schemaClass: prefabClass, name: name, member: this.memberOf(name), local: lowerFirst(name), parent: parent, index: index, children: [], parts: [], prefab: prefab, prefabEntries: entries };
         this._widgets.push(node);
         this._headers.add(prefab.header);
         prefab.files.forEach((kind, file) => this._files.set(file, kind));
         return node;
+    }
+
+    //A placed prefab's entries. <@Name> for one of its widgets, <Button> for every one of a type at any depth. Inside <@Name> of
+    //a prefab it places, the entries for that prefab's widgets, the same way
+    private readPrefabEntries(prefab: PrefabModel, elements: readonly Element[], scope: readonly string[], entries: PrefabEntry[]): void
+    {
+        for (const child of elements)
+        {
+            if (child.name.startsWith("@"))
+            {
+                const named = prefab.children.get(child.name.slice(1));
+
+                if (!named)
+                {
+                    this.error(child, prefab.name + " has no widget named " + child.name.slice(1) + ": " + [...prefab.children.keys()].join(", ") + ".");
+                    continue;
+                }
+
+                entries.push({ element: child, scope: scope });
+
+                if (!named.prefab)
+                    continue;
+
+                if (child.value)
+                    this.error(child.value, "A placed prefab holds entries for its widgets, not a value.");
+
+                this.readPrefabEntries(named.prefab, child.elements, [...scope, named.name], entries);
+                continue;
+            }
+
+            if ("widget" !== this._schema.classes[child.name]?.role)
+            {
+                this.error(child, "<" + child.name + "> isn't a widget of " + prefab.name + " by name (<@Name>) or by type (<Button>).");
+                continue;
+            }
+
+            if (!reachedWidgets(prefab).some(reached => child.name === reached.child.type))
+                this.report(child, "warning", prefab.name + " holds no " + child.name + ", so this sets nothing.");
+
+            entries.push({ element: child, scope: scope });
+        }
     }
 
     //Hooks a prefab's generator changes
@@ -711,6 +774,19 @@ export class SceneGenerator extends MarkupGenerator
     protected rootName(): string
     {
         return "RootLasagna";
+    }
+
+    //How a placed prefab's setup calls the setup of a widget its entries reach (setupVolumeUp)
+    protected prefabSetupCall(name: string): string
+    {
+        return name + "();";
+    }
+
+    //The attributes a placed prefab's setup sets itself, on the Prefab or on a widget its entries reach. All of them. A
+    //scene's widgets are all built before its signals could fire
+    protected placedAttributes(_target: SignalTarget, attributes: Attribute[]): Attribute[]
+    {
+        return attributes;
     }
 
     //A widget's C++ member, as the generated code reaches it
@@ -940,27 +1016,39 @@ export class SceneGenerator extends MarkupGenerator
             { text: "    return;" }
         ];
 
-        const body = this.attributeStatements(widget.schemaClass, widget.type, widget.element.attributes.filter(attribute => !consumed.has(attribute)), widget.local + "->");
+        const prefabTarget: SignalTarget = { name: widget.name, schemaClass: widget.schemaClass, type: widget.type, local: widget.local, member: widget.member + "._Prefab" };
+        const body = this.attributeStatements(widget.schemaClass, widget.type, this.placedAttributes(prefabTarget, widget.element.attributes.filter(attribute => !consumed.has(attribute))), widget.local + "->");
 
         if (0 < body.length)
             statements.push({ text: "" }, ...body);
 
-        //In the prefab's order, each widget its type entries and its name entry reach. The type's values first, so its
+        //In the prefab's order, each widget its entries reach, inside the prefabs it places too. The type's values first, so its
         //own win (the cascade).
         const calls: Statement[] = [];
 
-        for (const child of prefab.children.values())
+        for (const reached of reachedWidgets(prefab))
         {
-            const entries = (widget.prefabEntries ?? []).filter(entry => child.type === entry.name || "@" + child.name === entry.name);
+            const child = reached.child;
+            //A placed prefab's <@Name> holding only entries for its widgets sets nothing on its Prefab
+            const entries = entriesReaching(widget.prefabEntries ?? [], reached).filter(entry => !child.prefab || 0 < entry.element.attributes.length);
 
             if (0 === entries.length)
                 continue;
 
-            entries.sort((left, right) => Number(left.name.startsWith("@")) - Number(right.name.startsWith("@")));
-            const local = widget.local + child.name;
+            const suffix = reached.names.join("");
+            const local = widget.local + suffix;
+            const member = widget.member + reached.member;
+            const setupName = "setup" + widget.name + suffix;
+
+            if (this._prefabSetups.some(setup => setupName === setup.name))
+            {
+                this.error(entries[0]?.element ?? widget.element, "Two widgets of " + widget.name + " would both get the setup " + setupName + "; rename one of them.");
+                continue;
+            }
+
             const childStatements: Statement[] =
             [
-                { text: child.schemaClass.cpp + "* " + local + " { " + widget.member + "." + child.member + ".Get() };" },
+                { text: child.schemaClass.cpp + "* " + local + " { " + member + ".Get() };" },
                 { text: "" },
                 { text: "if(!" + local + ")" },
                 { text: "    return;" }
@@ -968,12 +1056,16 @@ export class SceneGenerator extends MarkupGenerator
 
             for (const entry of entries)
             {
+                const element = entry.element;
+                const isNamed = element.name.startsWith("@");
                 const entryConsumed = new Set<Attribute>();
-                const valueType = this.valueTypeOf(child.schemaClass, entry, entryConsumed, child.valueType);
-                const elementName = entry.name.startsWith("@") ? child.type + " " + child.name : child.type;
-                const entryStatements = this.attributeStatements(child.schemaClass, elementName, entry.attributes.filter(attribute => !entryConsumed.has(attribute)), local + "->", valueType);
+                const valueType = this.valueTypeOf(child.schemaClass, element, entryConsumed, child.valueType);
+                const elementName = isNamed ? child.type + " " + reached.names.join(".") : child.type;
+                const target: SignalTarget = { name: widget.name + suffix, schemaClass: child.schemaClass, type: elementName, local: local, member: member };
+                const entryStatements = this.attributeStatements(child.schemaClass, elementName, this.placedAttributes(target, element.attributes.filter(attribute => !entryConsumed.has(attribute))), local + "->", valueType);
 
-                for (const part of entry.elements)
+                //A placed prefab's <@Name> holds entries for its widgets, read as such, not parts
+                for (const part of child.prefab ? [] : element.elements)
                 {
                     if (!child.schemaClass.parts[part.name])
                     {
@@ -988,9 +1080,8 @@ export class SceneGenerator extends MarkupGenerator
                     childStatements.push({ text: "" }, ...entryStatements);
             }
 
-            const setupName = "setup" + widget.name + child.name;
             this._prefabSetups.push({ name: setupName, statements: childStatements });
-            calls.push({ text: setupName + "();" });
+            calls.push({ text: this.prefabSetupCall(setupName) });
         }
 
         if (0 < calls.length)

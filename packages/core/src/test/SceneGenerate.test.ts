@@ -418,6 +418,147 @@ test("generates a prefab once and places it in a scene, its entries in cascade o
     }
 });
 
+//Placed before Stepper's file is read, so Stepper is generated first because Mixer places it. Up's signals reach Mute, built after it, and a slot of Mixer's code
+const mixerPrefab = [
+    "<Prefab Name=\"Mixer\">",
+    "    <Slot>void Changed()</Slot>",
+    "    <Lasagna Rows=1 Columns=2>",
+    "        <Prefab:Stepper Name=\"Volume\" Row=0 Column=0>",
+    "            <@Level Type=\"I32\" MinValue=0/>",
+    "            <@Up OnClick={ @Mute.Press, Slots.Changed }/>",
+    "            <Button>",
+    "                <Text String=\"Louder\"/>",
+    "            </Button>",
+    "        </Prefab:Stepper>",
+    "        <Button Name=\"Mute\" Row=0 Column=1/>",
+    "    </Lasagna>",
+    "</Prefab>",
+    ""].join("\n");
+
+test("generates a prefab placed in another first, as the other's struct member, its entries' setups and signals connected once every widget is there", async () =>
+{
+    const folder = await sceneProject();
+
+    try
+    {
+        const prefabs = path.join(folder, "source", "code", "Prefabs");
+        mkdirSync(prefabs, { recursive: true });
+        writeFileSync(path.join(prefabs, "Stepper.bechaml"), stepperPrefab);
+        writeFileSync(path.join(prefabs, "Mixer.bechaml"), mixerPrefab);
+        writeFileSync(path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml"), menuScene.replace("        </MenuBar>\n", "        </MenuBar>\n        <Prefab:Mixer Name=\"Sound\" Row=0 Column=1/>\n"));
+
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+        //The placed prefab's struct is a member, its entries' setups and its signals functions of their own
+        const header = read(folder, "source/generated/Prefabs/Mixer_prefab.hpp");
+        assert.match(header, /#include "Stepper_prefab\.hpp"/);
+        assert.match(header, /App::Prefabs::Stepper _Volume \{\};/);
+        assert.match(header, /static void setupVolumeUp\(Mixer& built\);\n        static void setupVolumeLevel\(Mixer& built\);/);
+        assert.match(header, /static void connectVolumeUp\(Mixer& built, MixerCode_p\* code\);/);
+
+        //Build, then the entries: the type's first, then the name's, in the placed prefab's order
+        const source = read(folder, "source/generated/Prefabs/Mixer_prefab.cpp").split("\n").filter(line => !line.startsWith("#line")).join("\n");
+        assert.match(source, /built\._Volume = App::Prefabs::Stepper::Build\(root, "Volume", RetroFuturaGUI::CellPlacement \{ \._Row = 0, \._Column = 0/);
+        assert.match(source, /setupVolumeUp\(built\);\n    setupVolumeLevel\(built\);/);
+        assert.match(source, /RetroFuturaGUI::Button\* volumeUp \{ built\._Volume\._Up\.Get\(\) \};[\s\S]*volumeUp->GetText\(\)\.SetString\("Louder", false\);/);
+        assert.match(source, /volumeLevel->SetMinValue<i32>\(0\);/);
+
+        //Up's signals reach Mute, built after it, and the code, so they're connected with Mixer's own, once both are there
+        assert.match(source, /prefab->AdoptCode\(std::move\(ownCode\)\);\n\n    connectVolumeUp\(built, code\);/);
+        assert.match(source, /volumeUp->Connect_OnClick\(\[muteTarget = built\._Mute\]\(\) \{ if\(!muteTarget\) return; muteTarget->Press\(\); \}, false\);\n    volumeUp->Connect_OnClick\(\[code\]\(\) \{ code->Changed\(\); \}, false\);/);
+        assert.ok(!/void App::Prefabs::Mixer::setupVolumeUp[^}]*Connect_OnClick/.test(source), "no signal is connected in a setup");
+
+        //A scene places the prefab that places another
+        assert.match(read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp"), /_sound = App::Prefabs::Mixer::Build\(rootLasagna, "Sound"/);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+//Reaches into Mixer's Volume by name, and every Button at any depth by type
+const mixerInstance = [
+    "        <Prefab:Mixer Name=\"Sound\" Row=0 Column=1>",
+    "            <Button>",
+    "                <Text String=\"All\"/>",
+    "            </Button>",
+    "            <@Volume>",
+    "                <@Level Value=7/>",
+    "                <@Up OnClick=Slots.Tick/>",
+    "            </@Volume>",
+    "        </Prefab:Mixer>",
+    ""].join("\n");
+
+test("reaches a placed prefab's own placed prefab from a scene, by name inside <@Name> and by type at any depth, with the type the outer prefab gave", async () =>
+{
+    const folder = await sceneProject();
+
+    try
+    {
+        const prefabs = path.join(folder, "source", "code", "Prefabs");
+        mkdirSync(prefabs, { recursive: true });
+        writeFileSync(path.join(prefabs, "Stepper.bechaml"), stepperPrefab);
+        writeFileSync(path.join(prefabs, "Mixer.bechaml"), mixerPrefab);
+        const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+        writeFileSync(markup, menuScene.replace("        </MenuBar>\n", "        </MenuBar>\n" + mixerInstance));
+
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+        //A setup per widget reached, in Mixer's order, Volume's own where Volume is; none for Volume's Prefab, given nothing
+        const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp").split("\n").filter(line => !line.startsWith("#line")).join("\n");
+        assert.match(setup, /if\(!sound\)\n        return;\n\n    setupSoundVolumeUp\(\);\n    setupSoundVolumeLevel\(\);\n    setupSoundMute\(\);\n\}/);
+        assert.ok(!setup.includes("setupSoundVolume()"), "no setup for a <@Volume> holding only entries");
+        assert.match(read(folder, "source/generated/impl/Scenes/MenuScene_p.hpp"), /void setupSoundVolumeUp\(\);\n        void setupSoundVolumeLevel\(\);\n        void setupSoundMute\(\);/);
+
+        //The type entry reaches Volume's Up as well as Mixer's own Mute, before the name entry
+        assert.match(setup, /RetroFuturaGUI::Button\* soundVolumeUp \{ _sound\._Volume\._Up\.Get\(\) \};[\s\S]*soundVolumeUp->GetText\(\)\.SetString\("All", false\);\n\n    soundVolumeUp->Connect_OnClick\(\[this\]\(\) \{ Tick\(\); \}, false\);/);
+        assert.match(setup, /soundMute->GetText\(\)\.SetString\("All", false\);/);
+
+        //Mixer made Volume's Level an I32, so the scene's value is one too
+        assert.match(setup, /soundVolumeLevel->SetValue<i32>\(7, false\);/);
+
+        //A widget Volume lacks is reported with Volume's own
+        writeFileSync(markup, menuScene.replace("        </MenuBar>\n", "        </MenuBar>\n" + mixerInstance.replace("<@Level Value=7/>", "<@Nope/>")));
+        const messages = (await generateProject(folder)).problems.map(problem => path.basename(problem.file) + ":" + problem.line + ":" + problem.column + " " + problem.message);
+        assert.deepEqual(messages, ["MenuScene.bechaml:18:17 Stepper has no widget named Nope: Root, Up, Level."]);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("reports prefabs placing each other, or themselves, where they do", async () =>
+{
+    const folder = await sceneProject();
+
+    try
+    {
+        const prefabs = path.join(folder, "source", "code", "Prefabs");
+        const prefab = (name: string, placed: string) => "<Prefab Name=\"" + name + "\">\n    <Lasagna Rows=1 Columns=1>\n        " + placed + "\n    </Lasagna>\n</Prefab>\n";
+        mkdirSync(prefabs, { recursive: true });
+        writeFileSync(path.join(prefabs, "Stepper.bechaml"), stepperPrefab);
+        writeFileSync(path.join(prefabs, "Ping.bechaml"), prefab("Ping", "<Prefab:Pong Name=\"Back\" Row=0 Column=0/>"));
+        writeFileSync(path.join(prefabs, "Pong.bechaml"), prefab("Pong", "<Prefab:Ping Name=\"Forth\" Row=0 Column=0/>"));
+        writeFileSync(path.join(prefabs, "Mirror.bechaml"), prefab("Mirror", "<Prefab:Mirror Name=\"Again\" Row=0 Column=0/>"));
+        writeFileSync(path.join(prefabs, "Holder.bechaml"), prefab("Holder", "<Prefab:Stepper Name=\"Held\" Row=0 Column=0/>"));
+
+        const result = await generateProject(folder);
+        const messages = result.problems.map(problem => path.basename(problem.file) + ":" + problem.line + ":" + problem.column + " " + problem.message).sort();
+        assert.deepEqual(messages,
+        [
+            "Mirror.bechaml:3:9 Mirror places itself; a prefab can't hold itself.",
+            "Ping.bechaml:3:9 Ping places Pong, which places Ping again, directly or through another prefab; a prefab can't hold itself.",
+            "Pong.bechaml:3:9 Pong places Ping, which places Pong again, directly or through another prefab; a prefab can't hold itself."
+        ]);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
 test("generates RetroFuturaGUI's prefabs into the project, and reports a code class of the library that lacks a slot instead of writing it", async () =>
 {
     const folder = await sceneProject();
