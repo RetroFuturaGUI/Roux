@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Installation } from "@retrofuturagui/roux-protocol";
+import { findAndroidSdk } from "../build/AndroidDevices.js";
 import { variable, type MachineEnvironment } from "./Environment.js";
 import { commandLine, FixList, type Check } from "./Fixes.js";
 import { runProcess } from "./Process.js";
@@ -22,7 +23,7 @@ export function requiredPorts(hasTrackerModules: boolean, platform = ""): string
     return hasTrackerModules ? [...ports, "libopenmpt"] : ports;
 }
 
-//vcpkg's triplet for this computer: x64-windows, arm64-linux and so on
+//vcpkg's triplet for this computer. x64-windows, arm64-linux and so on
 export function hostTriplet(environment: MachineEnvironment, architecture: string = process.arch): string
 {
     const system = "win32" === environment.platform ? "windows" : "darwin" === environment.platform ? "osx" : "linux";
@@ -45,8 +46,8 @@ export function parseVcpkgVersion(output: string): string
     return /version (\d{4}-\d{2}-\d{2})/.exec(output)?.[1] ?? "";
 }
 
-//The vcpkgs on this computer: the one VCPKG_ROOT names, and the usual places. Which one builds is chosen like any
-//installation; RetroFuturaGUI's CMakeLists.txt reads VCPKG_ROOT, so a choice that isn't VCPKG_ROOT offers to set it
+//The vcpkgs on this computer, The one VCPKG_ROOT names, and the usual places. Which one builds is chosen like any
+//installation, RetroFuturaGUI's CMakeLists.txt reads VCPKG_ROOT, so a choice that isn't VCPKG_ROOT offers to set it
 export async function findVcpkg(environment: MachineEnvironment, chosenPath?: string): Promise<Check>
 {
     const fixes = new FixList();
@@ -185,11 +186,25 @@ export function checkPorts(environment: MachineEnvironment, root: string | undef
     if (0 === missing.length)
         return fixes.check({ component: component, status: "ok", detail: required.length + " ports for " + triplet + ": " + required.join(", "), installations: [], chosenIndex: -1 });
 
+    //vcpkg's Android triplets compile with the NDK, which they find through ANDROID_NDK_HOME. Roux hands over the one it
+    //finds itself, as the build does. An IDE started before InstallAndroid has no ANDROID_NDK_HOME yet
+    let variables: Record<string, string> | undefined;
+
+    if (triplet.endsWith("-android"))
+    {
+        const sdk = findAndroidSdk(environment);
+
+        if (!sdk?.ndk)
+            return fixes.check({ component: component, status: "error", detail: missing.join(", ") + " missing for " + triplet + ". Building them needs the Android NDK: the SDK row installs it", installations: [], chosenIndex: -1 });
+
+        variables = { ANDROID_HOME: sdk.sdk, ANDROID_NDK_HOME: sdk.ndk };
+    }
+
     //Classic mode, run in the vcpkg folder so no project's vcpkg.json is taken for a manifest.
     const executable = vcpkgExecutable(environment, root);
     const args = ["install", ...missing, "--triplet", triplet];
-    const dryRun = fixes.capture("Dry run", executable, [...args, "--dry-run"], root);
-    fixes.terminal("Install", commandLine(executable, args), root, dryRun);
+    const dryRun = fixes.capture("Dry run", executable, [...args, "--dry-run"], root, variables);
+    fixes.terminal("Install", commandLine(executable, args), root, dryRun, variables);
     return fixes.check({ component: component, status: "error", detail: missing.join(", ") + " missing for " + triplet + ". The dry run lists what else would be built or rebuilt, which a shared vcpkg can drag along", installations: [], chosenIndex: -1 });
 }
 

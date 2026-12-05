@@ -92,6 +92,34 @@ test("offers a dry run of the missing ports first, and their install after it", 
     assert.deepEqual(missing.runs.get("dry-run"), { kind: "capture", file: "C:\\vcpkg\\vcpkg.exe", args: ["install", "libopenmpt", "--triplet", "x64-windows", "--dry-run"], cwd: "C:\\vcpkg" });
 });
 
+test("hands vcpkg the NDK Roux finds for Android's ports, and asks for one first when there is none", () =>
+{
+    const home = mkdtempSync(path.join(os.tmpdir(), "roux-ports-"));
+
+    try
+    {
+        //No ANDROID_NDK_HOME, as in an IDE started before the SDK was installed
+        const environment: MachineEnvironment = { platform: "linux", variables: {}, homeDirectory: home };
+        const withoutNdk = checkPorts(environment, "/vcpkg", new Map(), "x64-android", ["glm"]);
+        assert.match(withoutNdk.result.detail, /needs the Android NDK/);
+        assert.deepEqual(withoutNdk.result.fixes, []);
+
+        const sdk = path.join(home, "Android", "Sdk");
+        mkdirSync(path.join(sdk, "ndk", "30.0.16248370"), { recursive: true });
+        const check = checkPorts(environment, "/vcpkg", new Map(), "x64-android", ["glm"]);
+        const variables = { ANDROID_HOME: sdk, ANDROID_NDK_HOME: path.join(sdk, "ndk", "30.0.16248370") };
+
+        for (const id of ["dry-run", "install"])
+            assert.deepEqual((check.runs.get(id) as { variables?: Record<string, string> }).variables, variables);
+
+        assert.equal(Object.hasOwn(checkPorts(environment, "/vcpkg", new Map(), "x64-linux", ["glm"]).runs.get("install") ?? {}, "variables"), false, "the desktop's ports run as they are");
+    }
+    finally
+    {
+        rmSync(home, { recursive: true, force: true });
+    }
+});
+
 test("tells an executable older than its ports tree", () =>
 {
     assert.equal(vcpkgToolCheck(windows, "C:\\vcpkg", "2026-10-29", "2026-10-29", new FixList()).result.status, "ok");

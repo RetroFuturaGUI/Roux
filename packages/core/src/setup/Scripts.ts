@@ -2,9 +2,9 @@ import { fileURLToPath } from "node:url";
 import type { MachineEnvironment } from "./Environment.js";
 import { commandLine } from "./Fixes.js";
 
-//Roux's install scripts, in the core package's scripts folder: InstallRust, InstallPython, InstallCSharp and InstallClangd,
-//each as .sh (Linux) and .cmd (Windows). The folder is next to out/, both where Roux runs from its own folder and in the
-//copy of the core the VS Code extension carries
+//Roux's install scripts, in the core package's scripts folder. InstallAndroid, InstallRust, InstallPython, InstallCSharp
+//and InstallClangd, each as .sh (Linux) and .cmd (Windows). The folder is next to out/, both where Roux runs from its own
+//folder and in the copy of the core the VS Code extension carries
 
 //The script for this computer
 export function scriptFile(environment: MachineEnvironment, name: string): string

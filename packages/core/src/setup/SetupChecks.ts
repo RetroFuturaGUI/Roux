@@ -1,7 +1,7 @@
 import type { CheckPlace, CheckResult, Events, PlatformSettings } from "@retrofuturagui/roux-protocol";
 import { InvalidParamsError } from "../JsonRpcServer.js";
 import { hostPlatform } from "../project/Catalog.js";
-import { checkAndroidBinding } from "./AndroidBinding.js";
+import { androidVersionsFile, checkAndroidBinding } from "./AndroidBinding.js";
 import { checkAndroidSdk } from "./AndroidSdk.js";
 import { findCMake } from "./CMake.js";
 import { findCompiler } from "./Compiler.js";
@@ -153,7 +153,7 @@ export class SetupChecks
 
             if ("Android" === name)
             {
-                rows.push(row("SDK", async () => checkAndroidSdk(env)));
+                rows.push(row("SDK", async () => checkAndroidSdk(env, context.projectFolder ? androidVersionsFile(context.projectFolder) : "")));
 
                 for (const triplet of androidTriplets)
                     rows.push(row("Ports · " + triplet, async get => checkPorts(env, await root(get), await status(get), triplet, requiredPorts(context.hasTrackerModules, "Android")), name + "/Ports/" + triplet));
@@ -281,9 +281,9 @@ export class SetupChecks
         switch (run.kind)
         {
             case "terminal":
-                return this._runner.terminal(run.commandLine, run.cwd, "Roux: " + title);
+                return this._runner.terminal(run.commandLine, run.cwd, "Roux: " + title, run.variables);
             case "capture":
-                return this._runner.capture(run.file, run.args, run.cwd);
+                return this._runner.capture(run.file, run.args, run.cwd, run.variables);
             case "environment":
                 return this._runner.setEnvironment(run.name, run.value);
             case "link":

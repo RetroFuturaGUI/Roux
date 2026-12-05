@@ -3,10 +3,11 @@ import path from "node:path";
 import type { CheckResult, Fix } from "@retrofuturagui/roux-protocol";
 import { variable, type MachineEnvironment } from "./Environment.js";
 
-//What a fix runs. The UI only ever sees the Fix, never this
+//What a fix runs. The UI only ever sees the Fix, never this. Variables are set for the command on top of Roux's own,
+//for what Roux finds itself but an IDE started before its install doesn't have yet
 export type FixRun =
-    | { kind: "terminal"; commandLine: string; cwd?: string }
-    | { kind: "capture"; file: string; args: string[]; cwd?: string }
+    | { kind: "terminal"; commandLine: string; cwd?: string; variables?: Record<string, string> }
+    | { kind: "capture"; file: string; args: string[]; cwd?: string; variables?: Record<string, string> }
     | { kind: "environment"; name: string; value: string }
     | { kind: "link"; url: string };
 
@@ -23,14 +24,14 @@ export class FixList
     readonly fixes: Fix[] = [];
     readonly runs = new Map<string, FixRun>();
 
-    terminal(label: string, commandLine: string, cwd?: string, after?: string): string
+    terminal(label: string, commandLine: string, cwd?: string, after?: string, variables?: Record<string, string>): string
     {
-        return this.add({ label: label, command: commandLine, kind: "terminal", after: after }, { kind: "terminal", commandLine: commandLine, cwd: cwd });
+        return this.add({ label: label, command: commandLine, kind: "terminal", after: after }, { kind: "terminal", commandLine: commandLine, cwd: cwd, ...(variables ? { variables: variables } : {}) });
     }
 
-    capture(label: string, file: string, args: string[], cwd?: string): string
+    capture(label: string, file: string, args: string[], cwd?: string, variables?: Record<string, string>): string
     {
-        return this.add({ label: label, command: commandLine(file, args), kind: "capture" }, { kind: "capture", file: file, args: args, cwd: cwd });
+        return this.add({ label: label, command: commandLine(file, args), kind: "capture" }, { kind: "capture", file: file, args: args, cwd: cwd, ...(variables ? { variables: variables } : {}) });
     }
 
     environment(label: string, name: string, value: string, shownCommand: string, after?: string): string
