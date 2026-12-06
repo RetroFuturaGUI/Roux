@@ -18,6 +18,9 @@ object BechamlTokenTypes
     @JvmField val COMMA = IElementType("BECHAML_COMMA", BechamlLanguage)
     @JvmField val EQUALS = IElementType("BECHAML_EQUALS", BechamlLanguage)
     @JvmField val TEXT = IElementType("BECHAML_TEXT", BechamlLanguage)
+    @JvmField val KEYWORD = IElementType("BECHAML_KEYWORD", BechamlLanguage)
+    @JvmField val CONDITION_NAME = IElementType("BECHAML_CONDITION_NAME", BechamlLanguage)
+    @JvmField val PARENTHESIS = IElementType("BECHAML_PARENTHESIS", BechamlLanguage)
     @JvmField val WHITESPACE = TokenType.WHITE_SPACE
     @JvmField val BAD_CHARACTER = TokenType.BAD_CHARACTER
 }

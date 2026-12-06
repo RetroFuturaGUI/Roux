@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { splitSegments } from "../bechaml/Parser.js";
-import type { Attribute, Document, Element, Value } from "../bechaml/Syntax.js";
+import type { Attribute, Document, Element, Guard, Value } from "../bechaml/Syntax.js";
 import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import type { PrefabChild, PrefabModel } from "./PrefabGenerator.js";
 import { builtInArguments, cppKeywords, CppWriter, generatedMark, headerName, integerTypes, lowerFirst, MarkupGenerator, upperFirst, type SlotDeclaration, type Statement } from "./MarkupGenerator.js";
-import { excludeOnAttribute, excludeOnCondition, readExcludeOn } from "./PlatformExclusion.js";
+import type { ConditionPlatforms, PlatformTarget } from "./ConditionCode.js";
 
 //Generate's scenes (Roux plan, 6.1 and 6.2.1): a <Scene> file and Schema.json become the scene's base class
 //(<Name>_p.hpp and _setup.cpp in source/generated/impl/Scenes/), and the user's class next to the .bechaml, made once and
@@ -34,6 +34,7 @@ export interface SceneProject
     readonly prefabs: ReadonlyMap<string, PrefabModel>; //Every prefab a scene may place, RetroFuturaGUI's and the project's, by name
     readonly aestheticNames?: ReadonlySet<string>; //Every Aesthetic the project's files define, for Aesthetic=; left out, none are checked
     readonly flavorNames?: ReadonlySet<string>; //Every flavor the project's Flavors files define, for Flavors.X; left out, none are checked
+    readonly conditionPlatforms?: ConditionPlatforms; //What its conditions are worked out against; left out, every platform
 }
 
 export interface SceneResult
@@ -279,6 +280,7 @@ export interface PrefabEntry
 {
     readonly element: Element;
     readonly scope: readonly string[];
+    readonly guards: readonly (Guard | undefined)[]; //Its own, and those of the <@Name> entries it's inside
 }
 
 //A widget of a placed prefab an entry may reach, at any depth: the prefab's own, and those of the prefabs it places, each
@@ -352,7 +354,8 @@ export class SceneGenerator extends MarkupGenerator
     protected readonly _slots = new Map<string, SlotDeclaration>();
     protected readonly _widgets: WidgetNode[] = [];
     private readonly _takenByParent = new Map<WidgetNode, Set<Attribute>>(); //A child's attributes its parent's children setter took.
-    private readonly _exclusions = new Map<WidgetNode, readonly string[]>(); //The platforms a widget's ExcludeOn leaves it out of.
+    private readonly _overrides = new Map<string, Element[]>(); //<@Name …> in the scene's conditions, by the widget they set
+    private readonly _builtNames = new Map<WidgetNode, Set<string>>(); //What a widget's entries set that goes into building it, by name
     protected readonly _prefabSetups: { name: string; statements: Statement[] }[] = []; //A placed prefab's setup per widget its entries reach
     private readonly _meshSetups: { name: string; statements: Statement[] }[] = []; //A model's setup per mesh the markup sets
     private readonly _meshNames = new Map<string, readonly string[] | undefined>(); //A model file's mesh names, read once; undefined when they can't be read
@@ -368,6 +371,9 @@ export class SceneGenerator extends MarkupGenerator
         this._project = project;
         this._flavorNames = project.flavorNames;
         this._aestheticNames = project.aestheticNames;
+
+        if (project.conditionPlatforms)
+            this._platforms = project.conditionPlatforms;
     }
 
     generate(): SceneResult
@@ -431,6 +437,20 @@ export class SceneGenerator extends MarkupGenerator
 
         for (const child of root.elements)
         {
+            //<@Name …> in a branch: the values a widget takes where the branch holds (.bechaml/Plan.md 2.10)
+            if (child.name.startsWith("@"))
+            {
+                const name = child.name.slice(1);
+                this._overrides.set(name, [...(this._overrides.get(name) ?? []), child]);
+                continue;
+            }
+
+            if (child.guard && ("Slot" === child.name || "Lasagna" === child.name))
+            {
+                this.error(child, "Slot" === child.name ? "A slot is declared on every platform: put <Slot> outside the condition." : "The root Lasagna is there on every platform: put the condition around what differs, or set its values with <@RootLasagna …> in a branch.");
+                continue;
+            }
+
             if ("Slot" === child.name)
             {
                 const slot = this.readSlot(child, this._slots);
@@ -445,7 +465,7 @@ export class SceneGenerator extends MarkupGenerator
 
             if ("Layout" === child.name)
             {
-                this.error(child, "<Layout> isn't generated yet.");
+                this.error(child, "<Layout> is replaced by conditions: set the widgets with <@Name …> in a branch, such as <if TargetPlatform is \"Android\">.");
                 continue;
             }
 
@@ -474,37 +494,105 @@ export class SceneGenerator extends MarkupGenerator
         if (!rootLasagna && !this._problems.length)
             this.error(root, "The scene has no root <Lasagna>.");
 
+        this.checkOverrides();
         return rootLasagna;
     }
 
-    //ExcludeOn={ Android }. The platforms whose builds leave the widget out (PlatformExclusion.ts)
-    private readExclusion(widget: WidgetNode): void
+    //Each <@Name …> written on the scene sets a widget it has, in a condition's branch, by values and parts, not its name
+    private checkOverrides(): void
     {
-        const attribute = widget.element.attributes.find(candidate => excludeOnAttribute === candidate.name);
-
-        if (!attribute)
-            return;
-
-        const read = readExcludeOn(attribute.value);
-
-        if ("mistake" in read)
+        for (const [name, overrides] of this._overrides)
         {
-            this.error(attribute, read.mistake);
-            return;
+            const widget = this._widgets.find(candidate => name === candidate.name);
+
+            for (const override of overrides)
+            {
+                if (!widget)
+                    this.error(override, "The scene has no widget named " + name + ".");
+                else if (widget.prefab)
+                    this.error(override, name + " is a placed prefab: write the condition inside its <Prefab:" + widget.prefab.name + ">.");
+                else if (!override.guard)
+                    this.error(override, "<@" + name + "> on the scene sets the widget in a condition's branch, such as <if TargetPlatform is \"Android\">; without one, write the values on the widget itself.");
+                else if (override.value)
+                    this.error(override.value, "<@" + name + "> holds values as attributes and parts as elements, not a value.");
+
+                for (const attribute of override.attributes.filter(candidate => "Name" === candidate.name))
+                    this.error(attribute, "A widget's name is the same on every platform.");
+            }
         }
 
-        this._exclusions.set(widget, read.platforms);
+        for (const name of [...this._overrides.keys()].filter(key => !this._widgets.some(widget => key === widget.name && !widget.prefab)))
+            this._overrides.delete(name);
     }
 
-    //The lines inside the #if that keeps them out of the platforms the widget's ExcludeOn names, or as they are without one
+    //The widget as a platform has it: its attributes, those its <@Name> entries holding there set written over them
+    private effectiveWidget(widget: WidgetNode, target: PlatformTarget): WidgetNode
+    {
+        const overrides = (this._overrides.get(widget.name) ?? []).filter(override => this.holdsOn([override.guard], target));
+
+        if (0 === overrides.length)
+            return widget;
+
+        let attributes = [...widget.element.attributes];
+
+        for (const override of overrides)
+            attributes = [...attributes.filter(attribute => !override.attributes.some(set => set.name === attribute.name)), ...override.attributes.filter(attribute => "Name" !== attribute.name)];
+
+        return { ...widget, element: { ...widget.element, attributes: attributes } };
+    }
+
+    //What make writes from the widget's attributes, made for each platform where <@Name> entries change them. used: what
+    //make took from the attributes, so the entries' values it took aren't set again as values
+    private overridden(widget: WidgetNode, make: (built: WidgetNode, used: Set<Attribute>) => Statement[]): Statement[]
+    {
+        const overrides = this._overrides.get(widget.name);
+
+        if (!overrides)
+            return make(widget, new Set());
+
+        if (overrides.some(override => this.dependsOnOrientation([override.guard], override)))
+            return [];
+
+        const built = this._builtNames.get(widget) ?? new Set<string>();
+        this._builtNames.set(widget, built);
+
+        return this.platformVariants(target =>
+        {
+            const used = new Set<Attribute>();
+            const statements = make(this.effectiveWidget(widget, target), used);
+            used.forEach(attribute => built.add(attribute.name));
+            return statements;
+        });
+    }
+
+    //What the widget's <@Name> entries set beyond what built it: their values and parts, each in its branch's #if, after
+    //the widget's own so they win
+    private overrideStatements(widget: WidgetNode, target: string, valueType: string | undefined): Statement[]
+    {
+        const statements: Statement[] = [];
+        const built = this._builtNames.get(widget) ?? new Set<string>();
+
+        for (const override of this._overrides.get(widget.name) ?? [])
+        {
+            const own = this.attributeStatements(widget.schemaClass, widget.type, override.attributes.filter(attribute => "Name" !== attribute.name && !built.has(attribute.name)), target, valueType);
+
+            for (const part of override.elements.filter(child => widget.schemaClass.parts[child.name]))
+                own.push(...this.guarded(part, this.partStatements(widget.schemaClass, part, target)));
+
+            for (const child of override.elements.filter(candidate => !widget.schemaClass.parts[candidate.name] && !this.structSetterOf(widget.schemaClass, candidate.name)))
+                this.error(child, child.name + " isn't a part of " + widget.type + "; a widget goes into the scene's Lasagna, in a branch of its own.");
+
+            own.push(...this.structSetterStatements(widget.schemaClass, override.elements.filter(child => !widget.schemaClass.parts[child.name]), target));
+            statements.push(...this.guarded(override, own));
+        }
+
+        return statements;
+    }
+
+    //The lines inside the #if of the platforms where the widget is there, or as they are for a widget in no condition
     private excluded(widget: WidgetNode, lines: Statement[]): Statement[]
     {
-        const platforms = this._exclusions.get(widget);
-
-        if (!platforms || 0 === platforms.length)
-            return lines;
-
-        return [{ text: excludeOnCondition(platforms) }, ...lines, { text: "#endif" }];
+        return this.guarded(widget.element, lines);
     }
 
     protected readWidget(element: Element, parent: WidgetNode | undefined, index: number): WidgetNode | undefined
@@ -514,7 +602,7 @@ export class SceneGenerator extends MarkupGenerator
 
         if (element.name.startsWith("@"))
         {
-            this.error(element, "<" + element.name + "> sets a named widget of a placed prefab, so it goes inside <Prefab:…>; in a <Layout> it isn't generated yet.");
+            this.error(element, "<" + element.name + "> sets a named widget: in a placed prefab inside its <Prefab:…>, or on the scene in a condition's branch, beside its root Lasagna.");
             return undefined;
         }
 
@@ -533,6 +621,9 @@ export class SceneGenerator extends MarkupGenerator
 
         if (element.value)
             this.error(element.value, "A widget holds parts and widgets, not a value.");
+
+        for (const attribute of element.attributes.filter(candidate => "ExcludeOn" === candidate.name))
+            this.error(attribute, "ExcludeOn is replaced by conditions: put the widget in <if TargetPlatform not \"Android\"> … <endif>.");
 
         const node: WidgetNode = { element: element, type: element.name, schemaClass: schemaClass, name: name, member: this.memberOf(name), local: lowerFirst(name), parent: parent, index: index, children: [], parts: [], meshes: [] };
         this._widgets.push(node);
@@ -575,7 +666,6 @@ export class SceneGenerator extends MarkupGenerator
             if (!widget)
                 continue;
 
-            this.readExclusion(widget);
             node.children.push(widget);
         }
 
@@ -652,7 +742,14 @@ export class SceneGenerator extends MarkupGenerator
         return this._meshNames.get(file);
     }
 
-    //The widget's name, checked to name a C++ member and a setup function and to be the only one of the scene's
+    //The guards a widget is behind: its own, and those of the widgets it's inside
+    protected guardsOf(element: Element, parent: WidgetNode | undefined): (Guard | undefined)[]
+    {
+        return parent ? [element.guard, ...this.guardsOf(parent.element, parent.parent)] : [element.guard];
+    }
+
+    //The widget's name, checked to name a C++ member and a setup function and to be the only one of the scene's, except
+    //for a scene's widget of the same type and parent type in a branch that never holds where the other one's does
     protected readWidgetName(element: Element, parent: WidgetNode | undefined): string | undefined
     {
         const nameAttribute = element.attributes.find(attribute => "Name" === attribute.name);
@@ -674,10 +771,22 @@ export class SceneGenerator extends MarkupGenerator
             return undefined;
         }
 
-        if (this._widgets.some(widget => widget.name === name))
+        for (const other of this._widgets.filter(widget => widget.name === name))
         {
-            this.error(nameAttribute ?? element, "Another widget of the " + this.kind() + " is named " + name + " already.");
-            return undefined;
+            const guards = this.guardsOf(element, parent);
+            const isShared = "scene" === this.kind() && !other.prefab && !element.name.startsWith("Prefab:") && other.parent && parent;
+
+            if (!isShared || !guards.some(guard => guard) || this.holdTogether(guards, this.guardsOf(other.element, other.parent)))
+            {
+                this.error(nameAttribute ?? element, "Another widget of the " + this.kind() + " is named " + name + " already" + (isShared && guards.some(guard => guard) ? ", on a platform where both are there." : "."));
+                return undefined;
+            }
+
+            if (other.type !== element.name || other.parent?.schemaClass.cpp !== parent?.schemaClass.cpp)
+            {
+                this.error(nameAttribute ?? element, "Another platform's " + name + " is a " + other.type + " in a " + other.parent?.type + "; one name has one member and one setup, so this one has to be a " + other.type + " in a " + other.parent?.type + " too.");
+                return undefined;
+            }
         }
 
         return name;
@@ -713,7 +822,7 @@ export class SceneGenerator extends MarkupGenerator
             this.error(element.value, "A placed prefab holds entries for its widgets, not a value.");
 
         const entries: PrefabEntry[] = [];
-        this.readPrefabEntries(prefab, element.elements, [], entries);
+        this.readPrefabEntries(prefab, element.elements, [], [], entries);
         const node: WidgetNode = { element: element, type: element.name, schemaClass: prefabClass, name: name, member: this.memberOf(name), local: lowerFirst(name), parent: parent, index: index, children: [], parts: [], prefab: prefab, prefabEntries: entries };
         this._widgets.push(node);
         this._headers.add(prefab.header);
@@ -723,7 +832,7 @@ export class SceneGenerator extends MarkupGenerator
 
     //A placed prefab's entries. <@Name> for one of its widgets, <Button> for every one of a type at any depth. Inside <@Name> of
     //a prefab it places, the entries for that prefab's widgets, the same way
-    private readPrefabEntries(prefab: PrefabModel, elements: readonly Element[], scope: readonly string[], entries: PrefabEntry[]): void
+    private readPrefabEntries(prefab: PrefabModel, elements: readonly Element[], scope: readonly string[], guards: readonly (Guard | undefined)[], entries: PrefabEntry[]): void
     {
         for (const child of elements)
         {
@@ -737,7 +846,7 @@ export class SceneGenerator extends MarkupGenerator
                     continue;
                 }
 
-                entries.push({ element: child, scope: scope });
+                entries.push({ element: child, scope: scope, guards: [...guards, child.guard] });
 
                 if (!named.prefab)
                     continue;
@@ -745,7 +854,7 @@ export class SceneGenerator extends MarkupGenerator
                 if (child.value)
                     this.error(child.value, "A placed prefab holds entries for its widgets, not a value.");
 
-                this.readPrefabEntries(named.prefab, child.elements, [...scope, named.name], entries);
+                this.readPrefabEntries(named.prefab, child.elements, [...scope, named.name], [...guards, child.guard], entries);
                 continue;
             }
 
@@ -758,7 +867,7 @@ export class SceneGenerator extends MarkupGenerator
             if (!reachedWidgets(prefab).some(reached => child.name === reached.child.type))
                 this.report(child, "warning", prefab.name + " holds no " + child.name + ", so this sets nothing.");
 
-            entries.push({ element: child, scope: scope });
+            entries.push({ element: child, scope: scope, guards: [...guards, child.guard] });
         }
     }
 
@@ -830,7 +939,13 @@ export class SceneGenerator extends MarkupGenerator
         const axis = this.constructorArguments(rootLasagna, consumed);
 
         if (undefined !== axis)
-            statements.push({ text: "_scene->SetLasagnaAxis(" + axis + ", _parentWindow->GetProjection());", line: lasagnaLine });
+        {
+            statements.push(...this.overridden(rootLasagna, (built, used) =>
+            {
+                const builtAxis = built === rootLasagna ? axis : this.constructorArguments(built, used);
+                return undefined === builtAxis ? [] : [{ text: "_scene->SetLasagnaAxis(" + builtAxis + ", _parentWindow->GetProjection());", line: lasagnaLine }];
+            }));
+        }
 
         const sceneClass = this._schema.classes["Scene"];
 
@@ -845,7 +960,7 @@ export class SceneGenerator extends MarkupGenerator
             statements.push(...this.attributeStatements(sceneClass, "Scene", attributes.filter(attribute => attribute !== aesthetic), "_scene->"));
 
             for (const part of this._sceneParts)
-                statements.push(...this.partStatements(sceneClass, part, "_scene->"));
+                statements.push(...this.guarded(part, this.partStatements(sceneClass, part, "_scene->")));
         }
 
         statements.push(
@@ -866,7 +981,7 @@ export class SceneGenerator extends MarkupGenerator
         const parent = widget.parent as WidgetNode;
         const container = parent.schemaClass.container;
         const line = this.lineOf(widget.element);
-        const consumed = new Set<Attribute>([...widget.element.attributes.filter(attribute => "Name" === attribute.name || excludeOnAttribute === attribute.name), ...(this._takenByParent.get(widget) ?? [])]);
+        const consumed = new Set<Attribute>([...widget.element.attributes.filter(attribute => "Name" === attribute.name || "ExcludeOn" === attribute.name), ...(this._takenByParent.get(widget) ?? [])]);
         const placement = this.placementArgument(widget, consumed);
 
         if (widget.prefab)
@@ -878,11 +993,21 @@ export class SceneGenerator extends MarkupGenerator
         if (!container || undefined === placement || undefined === constructor)
             return [];
 
-        const callArguments = [JSON.stringify(widget.name), placement, ...(constructor ? [constructor] : [])];
         const add = container.widget ? container.add : container.add + "<" + widget.schemaClass.cpp + ">";
+        const addLine = (built: WidgetNode, used: Set<Attribute>): Statement[] =>
+        {
+            const builtPlacement = built === widget ? placement : this.placementArgument(built, used);
+            const builtConstructor = built === widget ? constructor : container.widget ? "" : this.constructorArguments(built, used);
+
+            if (undefined === builtPlacement || undefined === builtConstructor)
+                return [];
+
+            const callArguments = [JSON.stringify(widget.name), builtPlacement, ...(builtConstructor ? [builtConstructor] : [])];
+            return [{ text: widget.member + " = " + parent.local + "." + add + "(" + callArguments.join(", ") + ");", line: line }];
+        };
         const statements: Statement[] =
         [
-            { text: widget.member + " = " + parent.local + "." + add + "(" + callArguments.join(", ") + ");", line: line },
+            ...this.overridden(widget, addLine),
             { text: widget.schemaClass.cpp + "* " + widget.local + " { " + widget.member + ".Get() };" },
             { text: "" },
             { text: "if(!" + widget.local + ")" },
@@ -902,10 +1027,11 @@ export class SceneGenerator extends MarkupGenerator
         const own = this.ownAttributes(widget, consumed);
         const body = this.attributeStatements(widget.schemaClass, widget.type, own, target, valueType);
 
-        for (const part of widget.parts)
-            body.push(...this.partStatements(widget.schemaClass, part, target));
+        for (const part of widget.parts.filter(candidate => widget.schemaClass.parts[candidate.name]))
+            body.push(...this.guarded(part, this.partStatements(widget.schemaClass, part, target)));
 
         body.push(...this.structSetterStatements(widget.schemaClass, widget.parts.filter(part => !widget.schemaClass.parts[part.name]), target));
+        body.push(...this.overrideStatements(widget, target, valueType));
 
         if (0 < body.length)
             statements.push({ text: "" }, ...body);
@@ -918,7 +1044,7 @@ export class SceneGenerator extends MarkupGenerator
             for (const mesh of widget.meshes ?? [])
             {
                 this._meshSetups.push({ name: mesh.setup, statements: this.meshSetupStatements(widget, mesh) });
-                statements.push({ text: mesh.setup + "();", line: this.lineOf(mesh.element) });
+                statements.push(...this.guarded(mesh.element, [{ text: mesh.setup + "();", line: this.lineOf(mesh.element) }]));
             }
         }
 
@@ -932,7 +1058,7 @@ export class SceneGenerator extends MarkupGenerator
             {
                 const name = widget.local + "Children";
                 //With a widget left out of some platform every entry ends in a comma, which C++ allows after the last
-                const hasExclusions = widget.children.some(child => this._exclusions.has(child));
+                const hasExclusions = widget.children.some(child => child.element.guard);
                 statements.push({ text: "" }, { text: "std::array " + name, line: this.lineOf(widget.element) }, { text: "{" });
                 flex.forEach((text, index) =>
                 {
@@ -987,7 +1113,7 @@ export class SceneGenerator extends MarkupGenerator
         for (const child of mesh.element.elements)
         {
             if (meshClass.parts[child.name])
-                body.push(...this.partStatements(meshClass, child, target));
+                body.push(...this.guarded(child, this.partStatements(meshClass, child, target)));
             else if (this.structSetterOf(meshClass, child.name))
                 structs.push(child);
             else
@@ -1073,11 +1199,13 @@ export class SceneGenerator extends MarkupGenerator
                         continue;
                     }
 
-                    entryStatements.push(...this.partStatements(child.schemaClass, part, local + "->"));
+                    entryStatements.push(...this.guarded(part, this.partStatements(child.schemaClass, part, local + "->")));
                 }
 
-                if (0 < entryStatements.length)
-                    childStatements.push({ text: "" }, ...entryStatements);
+                const guardedStatements = this.guardedBy(entry.guards, element, entryStatements);
+
+                if (0 < guardedStatements.length)
+                    childStatements.push({ text: "" }, ...guardedStatements);
             }
 
             this._prefabSetups.push({ name: setupName, statements: childStatements });
@@ -1429,8 +1557,9 @@ export class SceneGenerator extends MarkupGenerator
             "    //Widgets, empty once the scene is gone."
         ];
 
-        //A placed prefab's member is its struct, which holds a reference to each of its widgets (_volume._ButtonUp)
-        for (const widget of this._widgets)
+        //A placed prefab's member is its struct, which holds a reference to each of its widgets (_volume._ButtonUp). A name
+        //used on several platforms is one member
+        for (const widget of this._widgets.filter((candidate, index) => index === this._widgets.findIndex(first => first.name === candidate.name)))
             lines.push(widget.prefab ? "        " + widget.prefab.cpp + " " + widget.member + " {};" : "        RetroFuturaGUI::WidgetReference<" + widget.schemaClass.cpp + "> " + widget.member + " { nullptr };");
 
         //Each mesh's reference is named after its class: a ModelMesh's is a ModelMeshReference
@@ -1454,7 +1583,7 @@ export class SceneGenerator extends MarkupGenerator
 
         lines.push("", "    private:", "        void build() override;");
 
-        const setups = this._widgets.filter(widget => widget.parent);
+        const setups = this._widgets.filter((widget, index) => widget.parent && index === this._widgets.findIndex(first => first.name === widget.name));
 
         if (0 < setups.length)
         {
@@ -1510,11 +1639,20 @@ export class SceneGenerator extends MarkupGenerator
         for (const { widget, statements } of setups)
         {
             const parent = widget.parent as WidgetNode;
+            //A name used on several platforms has a setup for each, each there only where its widget is
+            const condition = this._widgets.filter(other => other.name === widget.name).length > 1 ? this.guardsCondition(this.guardsOf(widget.element, parent)) : undefined;
             writer.write("");
+
+            if (condition)
+                writer.write(condition);
+
             writer.write("void " + name + "::setup" + widget.name + "(" + parent.schemaClass.cpp + "& " + parent.local + ")");
             writer.write("{");
             writer.writeAll(statements, "    ");
             writer.write("}");
+
+            if (condition)
+                writer.write("#endif");
         }
 
         for (const setup of [...this._prefabSetups, ...this._meshSetups])

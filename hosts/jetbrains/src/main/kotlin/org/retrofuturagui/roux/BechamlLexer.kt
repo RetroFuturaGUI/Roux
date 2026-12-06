@@ -14,6 +14,7 @@ class BechamlLexer : LexerBase()
     private var expectTagName = false
     private var expectingValue = false
     private var listDepth = 0
+    private var inCondition = false //Inside <if …> or <elseif …>, whose words are operators and names, not attributes
 
     override fun start(buffer: CharSequence, startOffset: Int, endOffset: Int, initialState: Int)
     {
@@ -25,6 +26,7 @@ class BechamlLexer : LexerBase()
         inTag = (initialState and IN_TAG) != 0
         expectTagName = (initialState and EXPECT_TAG_NAME) != 0
         expectingValue = (initialState and EXPECT_VALUE) != 0
+        inCondition = (initialState and IN_CONDITION) != 0
         listDepth = initialState ushr LIST_DEPTH_SHIFT
         advance()
     }
@@ -33,6 +35,7 @@ class BechamlLexer : LexerBase()
         (if (inTag) IN_TAG else 0) or
             (if (expectTagName) EXPECT_TAG_NAME else 0) or
             (if (expectingValue) EXPECT_VALUE else 0) or
+            (if (inCondition) IN_CONDITION else 0) or
             (listDepth shl LIST_DEPTH_SHIFT)
 
     override fun getTokenType(): IElementType? = tokenType
@@ -67,8 +70,9 @@ class BechamlLexer : LexerBase()
             '}' == character -> scanListClose()
             ',' == character -> scanComma()
             '#' == character -> scanColor()
+            inCondition && ('(' == character || ')' == character) -> scanParenthesis()
             isNumberStart(tokenStart) ->
-                if (expectingValue || 0 < listDepth) scanNumber() else scanText()
+                if (expectingValue || 0 < listDepth || inCondition) scanNumber() else scanText()
             isNameStart(character) -> scanName()
             else -> scanText()
         }
@@ -91,6 +95,7 @@ class BechamlLexer : LexerBase()
         inTag = true
         expectTagName = true
         expectingValue = false
+        inCondition = false
         listDepth = 0
         return BechamlTokenTypes.TAG_DELIMITER
     }
@@ -103,6 +108,7 @@ class BechamlLexer : LexerBase()
             inTag = false
             expectTagName = false
             expectingValue = false
+            inCondition = false
         }
         return BechamlTokenTypes.TAG_DELIMITER
     }
@@ -161,6 +167,12 @@ class BechamlLexer : LexerBase()
         return BechamlTokenTypes.LIST_DELIMITER
     }
 
+    private fun scanParenthesis(): IElementType
+    {
+        tokenEnd = tokenStart + 1
+        return BechamlTokenTypes.PARENTHESIS
+    }
+
     private fun scanComma(): IElementType
     {
         tokenEnd = tokenStart + 1
@@ -211,7 +223,25 @@ class BechamlLexer : LexerBase()
         if (expectTagName)
         {
             expectTagName = false
+
+            if (name in conditionTags)
+            {
+                inCondition = '/' != buffer[tokenStart - 1]
+                return BechamlTokenTypes.KEYWORD
+            }
+
             return BechamlTokenTypes.TAG_NAME
+        }
+
+        if (inCondition)
+        {
+            return when (name)
+            {
+                in conditionOperators -> BechamlTokenTypes.KEYWORD
+                in conditionNames -> BechamlTokenTypes.CONDITION_NAME
+                "True", "False" -> BechamlTokenTypes.BOOLEAN
+                else -> BechamlTokenTypes.TEXT
+            }
         }
 
         if (expectingValue || 0 < listDepth)
@@ -313,6 +343,12 @@ class BechamlLexer : LexerBase()
         private const val IN_TAG = 1
         private const val EXPECT_TAG_NAME = 1 shl 1
         private const val EXPECT_VALUE = 1 shl 2
-        private const val LIST_DEPTH_SHIFT = 3
+        private const val IN_CONDITION = 1 shl 3
+        private const val LIST_DEPTH_SHIFT = 4
+
+        //Conditions (.bechaml/Plan.md 2.10): their tags, operators, and the names and functions they read
+        private val conditionTags = setOf("if", "elseif", "else", "endif")
+        private val conditionOperators = setOf("is", "not", "greater", "smaller", "atleast", "atmost", "between", "outside", "and", "or", "xor", "nor", "nand")
+        private val conditionNames = setOf("TargetPlatform", "HostPlatform", "ProgrammingLanguage", "ProgrammingLanguageStandard", "Orientation", "ToLower", "ToUpper")
     }
 }

@@ -17,7 +17,9 @@ class BechamlColorSettingsPage : ColorSettingsPage
         "<!-- Bechaml markup and values -->\n" +
             "<Scene Name=\"MainScene\" OnLoad=Slots.SetUp>\n" +
             "    <Button Shown Colors:Hover={ #AABBCC, 0.5 } OnClick={ Slots.Accept, Slots.Cancel }>\n" +
-            "        <Text String=\"Hello\" FontSize=24/>\n" +
+            "        <if TargetPlatform is \"Android\" or ToLower(HostPlatform) not \"linux\">\n" +
+            "            <Text String=\"Hello\" FontSize=24/>\n" +
+            "        <endif>\n" +
             "    </Button>\n" +
             "</Scene>"
 
@@ -32,7 +34,9 @@ class BechamlColorSettingsPage : ColorSettingsPage
         AttributesDescriptor("Color", BechamlTextAttributes.COLOR),
         AttributesDescriptor("Boolean", BechamlTextAttributes.BOOLEAN),
         AttributesDescriptor("Reference", BechamlTextAttributes.REFERENCE),
-        AttributesDescriptor("Delimiter", BechamlTextAttributes.DELIMITER)
+        AttributesDescriptor("Delimiter", BechamlTextAttributes.DELIMITER),
+        AttributesDescriptor("Condition keyword", BechamlTextAttributes.KEYWORD),
+        AttributesDescriptor("Condition name", BechamlTextAttributes.CONDITION_NAME)
     )
 
     override fun getColorDescriptors(): Array<ColorDescriptor> = ColorDescriptor.EMPTY_ARRAY

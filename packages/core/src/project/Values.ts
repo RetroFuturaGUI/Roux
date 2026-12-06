@@ -70,6 +70,22 @@ export class ValueReader
     {
         if (root && name !== root.name)
             this.problems.push({ start: root.start, end: root.start, message: fileName + "'s root element is <" + name + ">, not <" + root.name + ">." });
+
+        if (root)
+            this.reportConditions(root, fileName);
+    }
+
+    //Conditions (.bechaml/Plan.md 2.10) in a file of Roux's tabs aren't read yet. Each element in a branch is reported,
+    //so it's never taken as if it held everywhere
+    private reportConditions(element: Element, fileName: string): void
+    {
+        for (const child of element.elements)
+        {
+            if (child.guard)
+                this.problems.push({ start: (child.nameToken ?? child).start, end: (child.nameToken ?? child).end, message: "Conditions in " + fileName + " aren't read yet: use its platform blocks, such as <Android>." });
+            else
+                this.reportConditions(child, fileName);
+        }
     }
 }
 

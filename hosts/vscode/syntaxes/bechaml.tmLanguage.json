@@ -4,11 +4,51 @@
     "patterns":
     [
         { "include": "#comment" },
+        { "include": "#condition-tag" },
         { "include": "#close-tag" },
         { "include": "#open-tag" }
     ],
     "repository":
     {
+        "condition-tag":
+        {
+            "name": "meta.tag.condition",
+            "begin": "(<)(if|elseif|else|endif)(?![A-Za-z0-9_.:@\"])",
+            "beginCaptures":
+            {
+                "1": { "name": "punctuation.definition.tag.begin" },
+                "2": { "name": "keyword.control.conditional" }
+            },
+            "end": "/?>",
+            "endCaptures":
+            {
+                "0": { "name": "punctuation.definition.tag.end" }
+            },
+            "patterns":
+            [
+                {
+                    "match": "\\b(?:is|not|greater|smaller|atleast|atmost|between|outside|and|or|xor|nor|nand)\\b",
+                    "name": "keyword.operator.word"
+                },
+                {
+                    "match": "\\b(?:TargetPlatform|HostPlatform|ProgrammingLanguage|ProgrammingLanguageStandard|Orientation)\\b",
+                    "name": "variable.language"
+                },
+                {
+                    "match": "\\b(?:ToLower|ToUpper)\\b",
+                    "name": "support.function"
+                },
+                {
+                    "match": "[()]",
+                    "name": "punctuation.section.parens"
+                },
+                { "include": "#value" },
+                {
+                    "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
+                    "name": "constant.other.platform"
+                }
+            ]
+        },
         "comment":
         {
             "name": "comment.block",

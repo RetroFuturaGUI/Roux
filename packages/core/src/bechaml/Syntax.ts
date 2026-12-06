@@ -16,6 +16,7 @@ export type TokenKind =
     | "OpenParen"       //"(" after a slot a signal calls: Slots.LoadScene(Scenes.MainScene)
     | "CloseParen"
     | "Name"            //Button, Colors:Hover, Dictionary.Colors.Accent
+    | "Keyword"         //if, elseif, else and endif in their tags, and a condition's operators: is, and, ...
     | "String"
     | "Number"
     | "Color"
@@ -40,7 +41,7 @@ export interface Diagnostic extends Span
     readonly message: string;
 }
 
-export type SyntaxNode = Document | Element | Attribute | Value;
+export type SyntaxNode = Document | Element | Attribute | Value | Conditional | Branch | Condition | Operand;
 export type SyntaxChild = SyntaxNode | Token;
 
 interface NodeBase extends Span
@@ -63,7 +64,10 @@ export interface Element extends NodeBase
     readonly name: string;
     readonly nameToken: Token | undefined;
     readonly attributes: readonly Attribute[];
+    //Every element inside it, those in its conditions' branches too, in the file's order. Those carry their guard
     readonly elements: readonly Element[];
+    //The branch it's written in, when it's inside a condition of its parent element; undefined when it's always there
+    readonly guard: Guard | undefined;
     //The element's text as a value: <Version>"0.1.0"</Version>. Undefined for an empty element
     readonly value: Value | undefined;
     //The raw text of an element that holds one, such as <Slot>void Print()</Slot>
@@ -147,6 +151,87 @@ export interface ReferenceValue extends NodeBase
 export interface InvalidValue extends NodeBase
 {
     readonly kind: "Invalid";
+}
+
+//Conditions (.bechaml/Plan.md 2.10). <if …>, any <elseif …>, an <else> and <endif>, around elements
+export interface Conditional extends NodeBase
+{
+    readonly kind: "Conditional";
+    readonly branches: readonly Branch[];
+}
+
+export interface Branch extends NodeBase
+{
+    readonly kind: "Branch";
+    readonly keyword: "if" | "elseif" | "else";
+    //Undefined for <else>, and where the condition couldn't be read
+    readonly condition: Condition | undefined;
+    //The elements written straight in the branch; those of a condition inside it are in that condition's branches
+    readonly elements: readonly Element[];
+}
+
+//Where an element is in a condition: its branch, the branches before it, which don't hold where it is, and the branch the
+//whole condition is written in, if it's inside another condition of the same element
+export interface Guard
+{
+    readonly branch: Branch;
+    readonly earlier: readonly Branch[];
+    readonly outer: Guard | undefined;
+}
+
+export type ConditionName = "TargetPlatform" | "HostPlatform" | "ProgrammingLanguage" | "ProgrammingLanguageStandard" | "Orientation";
+export type ComparisonOperator = "is" | "not" | "greater" | "smaller" | "atleast" | "atmost" | "between" | "outside";
+export type LogicOperator = "and" | "or" | "xor" | "nor" | "nand";
+export type CaseFunction = "ToLower" | "ToUpper";
+
+export type Condition = Comparison | Logic | Operand;
+
+//TargetPlatform is "Windows"
+export interface Comparison extends NodeBase
+{
+    readonly kind: "Comparison";
+    readonly operator: ComparisonOperator;
+    readonly left: Operand;
+    readonly right: Operand;
+}
+
+//A and B
+export interface Logic extends NodeBase
+{
+    readonly kind: "Logic";
+    readonly operator: LogicOperator;
+    readonly left: Condition;
+    readonly right: Condition;
+}
+
+export type Operand = NameOperand | LiteralOperand | CallOperand | GroupOperand;
+
+export interface NameOperand extends NodeBase
+{
+    readonly kind: "ConditionName";
+    readonly name: ConditionName;
+}
+
+//"Windows", 17, True, { 1.3, 1.8 }, or a platform written bare: Android
+export interface LiteralOperand extends NodeBase
+{
+    readonly kind: "Literal";
+    readonly value: string | number | boolean | readonly number[];
+}
+
+//ToLower(TargetPlatform)
+export interface CallOperand extends NodeBase
+{
+    readonly kind: "Call";
+    readonly function: CaseFunction;
+    readonly argument: Operand;
+}
+
+//(A nor B)
+export interface GroupOperand extends NodeBase
+{
+    readonly kind: "Group";
+    readonly inner: Condition;
 }
 
 export function isToken(child: SyntaxChild): child is Token

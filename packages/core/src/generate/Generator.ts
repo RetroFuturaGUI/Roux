@@ -12,6 +12,7 @@ import { schemaVersion, type Schema } from "../schema/Schema.js";
 import { headersHash, schemaFile, schemaFileName, schemaPath } from "../schema/SchemaFile.js";
 import { cmakeRegions, headerExtensions, libraryGeneratedFolder, projectCMakePath, projectCMakeText, skippedFolders, sourceExtensions, type ProjectFiles } from "./ProjectCMake.js";
 import { generatedMark } from "./MarkupGenerator.js";
+import { projectConditionPlatforms, type ConditionPlatforms } from "./ConditionCode.js";
 import { generatePrefab, generatedPrefabsFolder, libraryPrefabsFolder, prefabName, type PrefabModel, type PrefabProject } from "./PrefabGenerator.js";
 import { generateScene, generatedSceneBase, sceneName, type SceneInput } from "./SceneGenerator.js";
 import { generatedWindowBase, generateWindow, startFiles } from "./WindowGenerator.js";
@@ -100,7 +101,7 @@ async function markupFiles(folder: string): Promise<string[]>
 //The scenes' and windows' files and the start function (Roux plan, 6.2.1): every .bechaml in source/code/ whose root is
 //<Scene> or <Window>, generated with Schema.json, and Start.cpp when Project.bechaml names a start window. Files with
 //another root are other kinds, read by later steps. startWindow is reported at <StartWindow>.
-async function markupOutputs(folder: string, namespace: string, startWindow: string, platformStartWindows: ReadonlyMap<string, string>, assetFolders: readonly string[], startWindowMistake: (message: string) => void, problems: GenerateProblem[]): Promise<Map<string, string>>
+async function markupOutputs(folder: string, namespace: string, startWindow: string, platformStartWindows: ReadonlyMap<string, string>, assetFolders: readonly string[], conditionPlatforms: ConditionPlatforms, startWindowMistake: (message: string) => void, problems: GenerateProblem[]): Promise<Map<string, string>>
 {
     const outputs = new Map<string, string>();
     const scenes: { file: string; text: string; document: Document }[] = [];
@@ -156,14 +157,14 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
     //The flavors and Aesthetics first, so every scene, prefab and window can check the ones it names. RetroFuturaGUI's, whose
     //code goes to source/generated/RetroFuturaGUI/Styles/, then the project's. A name is one file's only
     const styleNames: StyleNames = { flavors: new Map(), aesthetics: new Map() };
-    const library = await libraryStyles(path.join(folder, libraryFolderName), folder, schema, styleNames, problems);
+    const library = await libraryStyles(path.join(folder, libraryFolderName), folder, schema, conditionPlatforms, styleNames, problems);
     library.outputs.forEach((text, file) => outputs.set(file, text));
 
-    const registerFunctions = generateStyleFiles(styleFiles, folder, schema, assetFolders, flavorNames => projectStyleTarget(folder, namespace, flavorNames), styleNames, problems, outputs);
+    const registerFunctions = generateStyleFiles(styleFiles, folder, schema, assetFolders, conditionPlatforms, flavorNames => projectStyleTarget(folder, namespace, flavorNames), styleNames, problems, outputs);
     const flavorNames = styleNames.flavors;
     const aestheticNames = styleNames.aesthetics;
 
-    const prefabs = await prefabModels(folder, namespace, schema, assetFolders, projectPrefabs, problems, outputs);
+    const prefabs = await prefabModels(folder, namespace, schema, assetFolders, conditionPlatforms, projectPrefabs, problems, outputs);
     const names = new Map<string, string>();
 
     for (const scene of scenes)
@@ -202,7 +203,7 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
         if (!user)
             continue;
 
-        const result = generateScene(scene, { folder: folder, namespace: namespace, schema: schema, sceneNames: new Set(names.keys()), windowNames: openableWindows, assetFolders: assetFolders, prefabs: prefabs, flavorNames: new Set(flavorNames.keys()), aestheticNames: new Set(aestheticNames.keys()), ...user });
+        const result = generateScene(scene, { folder: folder, namespace: namespace, schema: schema, sceneNames: new Set(names.keys()), windowNames: openableWindows, assetFolders: assetFolders, prefabs: prefabs, flavorNames: new Set(flavorNames.keys()), aestheticNames: new Set(aestheticNames.keys()), conditionPlatforms: conditionPlatforms, ...user });
         problems.push(...result.problems);
         result.outputs.forEach((text, file) => outputs.set(file, text));
 
@@ -221,7 +222,7 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
         if (!user)
             continue;
 
-        const result = generateWindow(window, { folder: folder, namespace: namespace, schema: schema, scenes: loads, assetFolders: assetFolders, flavorNames: new Set(flavorNames.keys()), aestheticNames: new Set(aestheticNames.keys()), ...user });
+        const result = generateWindow(window, { folder: folder, namespace: namespace, schema: schema, scenes: loads, assetFolders: assetFolders, flavorNames: new Set(flavorNames.keys()), aestheticNames: new Set(aestheticNames.keys()), conditionPlatforms: conditionPlatforms, ...user });
         problems.push(...result.problems);
         result.outputs.forEach((text, file) => outputs.set(file, text));
 
@@ -344,14 +345,14 @@ interface StyleNames
 //Generates style files for one target and adds their names to the known ones, a name given twice being an error. The
 //Flavors files go first, so an Aesthetic's entries are checked against every flavor they may borrow. Returns the
 //functions RegisterStyles calls
-function generateStyleFiles(inputs: readonly StyleInput[], folder: string, schema: Schema, assetFolders: readonly string[], target: (flavorNames: ReadonlySet<string>) => StyleTarget, names: StyleNames, problems: GenerateProblem[], outputs: Map<string, string>): string[]
+function generateStyleFiles(inputs: readonly StyleInput[], folder: string, schema: Schema, assetFolders: readonly string[], conditionPlatforms: ConditionPlatforms, target: (flavorNames: ReadonlySet<string>) => StyleTarget, names: StyleNames, problems: GenerateProblem[], outputs: Map<string, string>): string[]
 {
     const registerFunctions: string[] = [];
     const isAesthetic = (input: StyleInput) => "Aesthetic" === input.document.root?.name;
 
     for (const input of [...inputs.filter(candidate => !isAesthetic(candidate)), ...inputs.filter(isAesthetic)])
     {
-        const result = generateStyles(input, folder, schema, assetFolders, target(new Set(names.flavors.keys())));
+        const result = generateStyles(input, folder, schema, assetFolders, target(new Set(names.flavors.keys())), conditionPlatforms);
         const known = "Aesthetic" === result.kind ? names.aesthetics : names.flavors;
         problems.push(...result.problems);
         result.outputs.forEach((text, file) => outputs.set(file, text));
@@ -375,7 +376,7 @@ function generateStyleFiles(inputs: readonly StyleInput[], folder: string, schem
 
 //RetroFuturaGUI's own flavors and Aesthetics, generated into the project's source/generated/RetroFuturaGUI/Styles/, with
 //RegisterStyles in RetroFuturaGuiStyles.cpp. Their names go into names. Nothing when the library has no style files
-async function libraryStyles(libraryFolder: string, folder: string, schema: Schema, names: StyleNames, problems: GenerateProblem[]): Promise<{ outputs: Map<string, string>; hasStyles: boolean }>
+async function libraryStyles(libraryFolder: string, folder: string, schema: Schema, conditionPlatforms: ConditionPlatforms, names: StyleNames, problems: GenerateProblem[]): Promise<{ outputs: Map<string, string>; hasStyles: boolean }>
 {
     const outputs = new Map<string, string>();
     const inputs = await readInputs(await libraryStyleFiles(libraryFolder), problems);
@@ -383,7 +384,7 @@ async function libraryStyles(libraryFolder: string, folder: string, schema: Sche
     if (0 === inputs.length)
         return { outputs: outputs, hasStyles: false };
 
-    const registerFunctions = generateStyleFiles(inputs, folder, schema, [], flavorNames => libraryStyleTarget(folder, flavorNames), names, problems, outputs);
+    const registerFunctions = generateStyleFiles(inputs, folder, schema, [], conditionPlatforms, flavorNames => libraryStyleTarget(folder, flavorNames), names, problems, outputs);
     stylesFiles(libraryStyleTarget(folder), registerFunctions).forEach((text, file) => outputs.set(file, text));
 
     //The library's flavors start with the name of the Aesthetic they're made for (7.1), so a project's names rarely clash
@@ -444,13 +445,13 @@ async function prefabCode(codeFolder: string, input: SceneInput, problems: Gener
 //Every prefab a scene may place, by name: RetroFuturaGUI's, whose code goes to source/generated/RetroFuturaGUI/Prefabs/,
 //and the project's, whose code goes to source/generated/Prefabs/ with the scenes'. A prefab placing another is generated
 //after it, so it knows that one's widgets. RetroFuturaGUI's may place only RetroFuturaGUI's, the project's either
-async function prefabModels(folder: string, namespace: string, schema: Schema, assetFolders: readonly string[], projectPrefabs: readonly SceneInput[], problems: GenerateProblem[], outputs: Map<string, string>): Promise<Map<string, PrefabModel>>
+async function prefabModels(folder: string, namespace: string, schema: Schema, assetFolders: readonly string[], conditionPlatforms: ConditionPlatforms, projectPrefabs: readonly SceneInput[], problems: GenerateProblem[], outputs: Map<string, string>): Promise<Map<string, PrefabModel>>
 {
     const models = new Map<string, PrefabModel>();
     const files = new Map<string, string>();
     const generate = (input: SceneInput, project: PrefabProject) =>
     {
-        const result = generatePrefab(input, project, models);
+        const result = generatePrefab(input, { ...project, conditionPlatforms: conditionPlatforms }, models);
         problems.push(...result.problems);
         result.outputs.forEach((text, file) => outputs.set(file, text));
 
@@ -606,7 +607,7 @@ export async function generateProject(folder: string): Promise<GenerateResult>
 
     //A platform's own <StartWindow> stands in for the project's on that platform
     const platformStartWindows = new Map(values.platforms.flatMap(platform => values.platformSettings[platform]?.startWindow ? [[platform, values.platformSettings[platform]?.startWindow ?? ""] as [string, string]] : []));
-    const outputs = await markupOutputs(folder, values.name, values.startWindow, platformStartWindows, values.assets, message => at(elementOffset(document, "StartWindow"), "error", message), problems);
+    const outputs = await markupOutputs(folder, values.name, values.startWindow, platformStartWindows, values.assets, projectConditionPlatforms(values), message => at(elementOffset(document, "StartWindow"), "error", message), problems);
     const stale = await staleFiles(folder, outputs);
     const files = await projectFiles(folder, values, [...outputs.keys()], stale);
 

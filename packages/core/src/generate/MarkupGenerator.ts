@@ -2,10 +2,12 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { LineMap } from "../bechaml/LineMap.js";
 import { parseBechamlValue } from "../bechaml/Parser.js";
-import { printSyntax, type Attribute, type Element, type Span, type Value } from "../bechaml/Syntax.js";
+import { printSyntax, type Attribute, type Element, type Guard, type Span, type Value } from "../bechaml/Syntax.js";
 import { assetKinds, type AssetKind } from "../project/Assets.js";
 import type { Schema, SchemaClass, SchemaParameter, SchemaSetter } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
+import { guardHolds } from "../bechaml/Conditions.js";
+import { conditionContext, everyPlatform, orientationsHolding, platformDefine, platformsCondition, type ConditionPlatforms, type PlatformTarget } from "./ConditionCode.js";
 
 //What the scene and window generators share: an element's attributes and parts as calls looked up in Schema.json, values
 //as C++ of the type they go to, problems at the .bechaml's line and column, and C++ with #line back to the markup.
@@ -91,6 +93,7 @@ export abstract class MarkupGenerator
     private readonly _lineMap: LineMap;
     protected _flavorNames: ReadonlySet<string> | undefined;
     protected _aestheticNames: ReadonlySet<string> | undefined; //every Aesthetic the project's files define, to check Aesthetic=; undefined checks none. //every flavor the project's Flavors files define, to check Flavors.X; undefined checks none.
+    protected _platforms: ConditionPlatforms = everyPlatform; //What the file's conditions are worked out against
 
     constructor(file: string, text: string, folder: string, schema: Schema, assetFolders: readonly string[])
     {
@@ -120,7 +123,108 @@ export abstract class MarkupGenerator
     protected report(node: Span | undefined, severity: GenerateProblem["severity"], message: string): void
     {
         const position = this._lineMap.position(node?.start ?? 0);
-        this._problems.push({ file: this._file, line: position.line, column: position.column, severity: severity, message: message });
+        const isKnown = this._problems.some(problem => position.line === problem.line && position.column === problem.column && message === problem.message);
+
+        //Code made once per platform checks the same markup once per platform
+        if (!isKnown)
+            this._problems.push({ file: this._file, line: position.line, column: position.column, severity: severity, message: message });
+    }
+
+    //Conditions (.bechaml/Plan.md 2.10)
+
+    //The statements of an element written in a condition's branch, inside the #if of the platforms where the branch holds.
+    //As they are for an element in no branch; none for a branch holding on none of the project's platforms
+    protected guarded(element: Element, statements: Statement[]): Statement[]
+    {
+        return this.guardedBy([element.guard], element, statements);
+    }
+
+    //The same for statements behind several guards: an element's own, and those of the entries it's written inside
+    protected guardedBy(guards: readonly (Guard | undefined)[], at: Span, statements: Statement[]): Statement[]
+    {
+        const own = guards.filter((guard): guard is Guard => undefined !== guard);
+
+        if (0 === own.length || 0 === statements.length)
+            return statements;
+
+        if (this.dependsOnOrientation(own, at))
+            return [];
+
+        const holding = this._platforms.platforms.filter(target => this.holdsOn(own, target)).map(target => target.platform);
+
+        if (0 === holding.length)
+        {
+            this.report((own[0] as Guard).branch, "warning", "This branch holds on none of the project's platforms (" + this._platforms.platforms.map(target => target.platform).join(", ") + "), so what it holds is left out.");
+            return [];
+        }
+
+        const condition = platformsCondition(holding, this._platforms);
+        return undefined === condition ? statements : [{ text: "#if " + condition }, ...statements, { text: "#endif" }];
+    }
+
+    //The #if line for code that's there where all the guards hold, or undefined where it's there on every platform
+    protected guardsCondition(guards: readonly (Guard | undefined)[]): string | undefined
+    {
+        const holding = this._platforms.platforms.filter(target => this.holdsOn(guards, target)).map(target => target.platform);
+        const condition = platformsCondition(holding, this._platforms);
+        return undefined === condition ? undefined : "#if " + condition;
+    }
+
+    //Whether two sets of guards hold together on some platform of the project
+    protected holdTogether(first: readonly (Guard | undefined)[], second: readonly (Guard | undefined)[]): boolean
+    {
+        return this._platforms.platforms.some(target => this.holdsOn(first, target) && this.holdsOn(second, target));
+    }
+
+    //Whether the guards hold in one orientation only on some platform. Such a branch isn't generated yet: says so
+    protected dependsOnOrientation(guards: readonly (Guard | undefined)[], at: Span): boolean
+    {
+        const depends = this._platforms.platforms.some(target => 1 === orientationsHolding(guards, target, this._platforms.host).length);
+
+        if (depends)
+            this.error(at, "Conditions on Orientation aren't generated yet.");
+
+        return depends;
+    }
+
+    //Whether every guard holds on the platform, in landscape
+    protected holdsOn(guards: readonly (Guard | undefined)[], target: PlatformTarget): boolean
+    {
+        return guards.every(guard => guardHolds(guard, conditionContext(target, this._platforms.host, "Landscape")));
+    }
+
+    //Lines that differ by platform, as make gives them for each of the project's platforms. Platforms given the same lines
+    //share one #if or #elif; the most of them go into the #else
+    protected platformVariants(make: (target: PlatformTarget) => Statement[]): Statement[]
+    {
+        const groups: { platforms: string[]; statements: Statement[] }[] = [];
+
+        for (const target of this._platforms.platforms)
+        {
+            const statements = make(target);
+            const key = statements.map(statement => statement.text).join("\n");
+            const group = groups.find(candidate => key === candidate.statements.map(statement => statement.text).join("\n"));
+
+            if (group)
+                group.platforms.push(target.platform);
+            else
+                groups.push({ platforms: [target.platform], statements: statements });
+        }
+
+        if (1 >= groups.length)
+            return groups[0]?.statements ?? [];
+
+        const fallback = groups.reduce((most, group) => group.platforms.length > most.platforms.length ? group : most);
+        const named = groups.filter(group => group !== fallback);
+        const lines: Statement[] = [];
+
+        named.forEach((group, index) =>
+        {
+            lines.push({ text: (0 === index ? "#if " : "#elif ") + group.platforms.map(platform => "defined(" + platformDefine(platform) + ")").join(" || ") }, ...group.statements);
+        });
+
+        lines.push({ text: "#else" }, ...fallback.statements, { text: "#endif" });
+        return lines;
     }
 
     protected hasErrors(): boolean
@@ -348,7 +452,7 @@ export abstract class MarkupGenerator
                 continue;
             }
 
-            statements.push(...this.partStatements(partClass, child, partTarget, owner));
+            statements.push(...this.guarded(child, this.partStatements(partClass, child, partTarget, owner)));
         }
 
         statements.push(...this.structSetterStatements(partClass, structElements, partTarget));
@@ -408,10 +512,26 @@ export abstract class MarkupGenerator
                 listsDone.add(setter.name);
 
             const items = setter.isList ? elements.filter(item => element.name === item.name) : [element];
+
+            //A list's items gathered into one call, some of them in conditions: the call each platform's items make
+            if (setter.isList && items.some(item => item.guard))
+            {
+                if (items.some(item => this.dependsOnOrientation([item.guard], item)))
+                    continue;
+
+                statements.push(...this.platformVariants(platform =>
+                {
+                    const holding = items.filter(item => this.holdsOn([item.guard], platform));
+                    const call = 0 < holding.length ? this.structSetterCall(owner, setter, holding, target) : undefined;
+                    return undefined === call ? [] : [{ text: call, line: this.lineOf(holding[0] as Element) }];
+                }));
+                continue;
+            }
+
             const call = this.structSetterCall(owner, setter, items, target);
 
             if (undefined !== call)
-                statements.push({ text: call, line: this.lineOf(element) });
+                statements.push(...this.guarded(element, [{ text: call, line: this.lineOf(element) }]));
         }
 
         return statements;

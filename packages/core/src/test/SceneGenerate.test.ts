@@ -1033,19 +1033,137 @@ async function windowProject(window: string): Promise<string>
     return folder;
 }
 
-test("leaves a window's scene out of the platforms its ExcludeOn names, groups spread into theirs", async () =>
+//The project builds for more platforms than Windows, so conditions have some to tell apart
+function withPlatforms(folder: string, platforms: readonly string[]): void
 {
-    const window = appWindow.replace("<Scene Name=\"MenuScene\" Start/>", "<Scene Name=\"MenuScene\" Start ExcludeOn={ \"Android\", \"Nintendo\" }/>");
+    const project = path.join(folder, "Project.bechaml");
+    writeFileSync(project, readFileSync(project, "utf8").replace(/<Platforms>[^<]*<\/Platforms>/, "<Platforms>{ " + platforms.map(platform => JSON.stringify(platform)).join(", ") + " }</Platforms>"));
+}
+
+//The generated file without its #line lines
+function readCode(folder: string, relative: string): string
+{
+    return read(folder, relative).split("\n").filter(line => !line.startsWith("#line")).join("\n");
+}
+
+test("gives one name used in branches that never hold together one member and a setup per platform", async () =>
+{
+    const scene = (androidButton: string) => [
+        "<Scene Name=\"MenuScene\">",
+        "    <Lasagna Name=\"RootLasagna\" Rows=2 Columns=1>",
+        "        <if TargetPlatform not \"Android\">",
+        "            <Lasagna Name=\"Controls\" Row=0 Column=0 Rows=1 Columns=1>",
+        "                <Button Name=\"OpenButton\" Row=0 Column=0/>",
+        "            </Lasagna>",
+        "        <else>",
+        "            " + androidButton,
+        "        <endif>",
+        "    </Lasagna>",
+        "</Scene>",
+        ""].join("\n");
+
+    const folder = await sceneProject();
+    withPlatforms(folder, ["Windows", "Android"]);
+    const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+
+    try
+    {
+        writeFileSync(markup, scene("<Lasagna Name=\"Footer\" Row=1 Column=0 Rows=1 Columns=1>\n                <Button Name=\"OpenButton\" Row=0 Column=0/>\n            </Lasagna>"));
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+
+        const header = read(folder, "source/generated/impl/Scenes/MenuScene_p.hpp");
+        assert.equal(header.split("WidgetReference<RetroFuturaGUI::Button> _openButton").length, 2, "one member");
+        assert.equal(header.split("void setupOpenButton(").length, 2, "one setup declared");
+
+        const setup = readCode(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        assert.ok(setup.includes("#if defined(TARGET_PLATFORM_WINDOWS)\nvoid App::MenuScene_p::setupOpenButton(RetroFuturaGUI::Lasagna& controls)\n"), setup);
+        assert.ok(setup.includes("#if defined(TARGET_PLATFORM_ANDROID)\nvoid App::MenuScene_p::setupOpenButton(RetroFuturaGUI::Lasagna& footer)\n"), setup);
+
+        writeFileSync(markup, scene("<Label Name=\"OpenButton\" Row=1 Column=0/>"));
+        assert.match((await generateProject(folder)).problems[0]?.message ?? "", /Another platform's OpenButton is a Button in a Lasagna/);
+
+        writeFileSync(markup, scene("<Button Name=\"OpenButton\" Row=1 Column=0/>").replace("<else>", "<endif>\n        <if TargetPlatform is Desktop>"));
+        assert.match((await generateProject(folder)).problems[0]?.message ?? "", /named OpenButton already, on a platform where both are there/);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("registers a flavor written once per platform, gathers a list setter's items per platform, and warns of a branch holding nowhere", async () =>
+{
+    const folder = await sceneProject();
+    withPlatforms(folder, ["Windows", "Linux", "Android"]);
+    const flavors = path.join(folder, "source", "code", "Flavors", "Looks.bechaml");
+    const looks = [
+        "<Flavors>",
+        "    <if TargetPlatform is \"Windows\">",
+        "        <Flavor Name=\"Body\">",
+        "            <Background CornerRadii={ 4.0, 4.0, 4.0, 4.0 }/>",
+        "        </Flavor>",
+        "    <else>",
+        "        <Flavor Name=\"Body\">",
+        "            <Background CornerRadii={ 9.0, 9.0, 9.0, 9.0 }/>",
+        "        </Flavor>",
+        "    <endif>",
+        "    <Flavor Name=\"Cut\">",
+        "        <Background>",
+        "            <if TargetPlatform is \"Wii\">",
+        "                <Glow Width=6.0/>",
+        "            <endif>",
+        "        </Background>",
+        "    </Flavor>",
+        "</Flavors>",
+        ""].join("\n");
+    const background = "<Background Colors={ 1.0, 0.5, 0.0 } CornerRadii={ 4.0, 4.0, 4.0, 4.0 }/>";
+    const gaps = "<Background>\n" +
+        "                <Gap Edge=\"Top\" Length=80.0/>\n" +
+        "                <if ProgrammingLanguage is \"C++\" and TargetPlatform is \"Android\">\n" +
+        "                    <Gap Edge=\"Bottom\" Length=10.0/>\n" +
+        "                <endif>\n" +
+        "            </Background>";
+
+    try
+    {
+        mkdirSync(path.dirname(flavors), { recursive: true });
+        writeFileSync(flavors, looks);
+        writeFileSync(path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml"), menuScene.replace(background, gaps));
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems.map(problem => problem.severity + " " + problem.line + ": " + problem.message), ["warning 13: This branch holds on none of the project's platforms (Windows, Linux, Android), so what it holds is left out."]);
+
+        const source = readCode(folder, "source/generated/impl/Styles/Looks_flavors.cpp");
+        assert.ok(source.includes("        #if defined(TARGET_PLATFORM_WINDOWS)\n        RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetFlavor(\"Body\") };\n        flavor.GetBackground().SetCornerRadii(glm::vec4(4.0f"), source);
+        assert.ok(source.includes("        #if !(defined(TARGET_PLATFORM_WINDOWS))\n        RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetFlavor(\"Body\") };\n        flavor.GetBackground().SetCornerRadii(glm::vec4(9.0f"), source);
+        assert.ok(!source.includes("GetGlow"), "a branch holding on none of the platforms leaves its part out");
+
+        const setup = readCode(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        assert.ok(/#if defined\(TARGET_PLATFORM_ANDROID\)\n\s+okButton->GetBackground\(\)\.SetGaps\(std::array \{ .*Top.*, .*Bottom.* \}\);\n\s+#else\n\s+okButton->GetBackground\(\)\.SetGaps\(std::array \{ RetroFuturaGUI::BorderGap \{[^}]*Top[^}]* \} \}\);\n\s+#endif/.test(setup), setup);
+
+        writeFileSync(flavors, looks.replace("<else>", "<endif>\n    <if TargetPlatform is Desktop>"));
+        assert.deepEqual((await generateProject(folder)).problems.filter(problem => "error" === problem.severity).map(problem => problem.message), ["This file names a flavor Body already, on a platform where both branches hold."]);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("lists a window's scene only on the platforms where its condition's branch holds, and reports ExcludeOn", async () =>
+{
+    const window = appWindow.replace("<Scene Name=\"MenuScene\" Start/>", "<if TargetPlatform not Android and TargetPlatform not \"Nintendo\">\n        <Scene Name=\"MenuScene\" Start/>\n    <endif>");
     const folder = await windowProject(window);
+    withPlatforms(folder, ["Windows", "Linux", "Android", "Wii"]);
 
     try
     {
         const result = await generateProject(folder);
         assert.deepEqual(result.problems, []);
 
-        const setup = read(folder, "source/generated/impl/Windows/AppWindow_setup.cpp").split("\n").filter(line => !line.startsWith("#line")).join("\n");
-        const condition = "    #if !(defined(TARGET_PLATFORM_ANDROID) || defined(TARGET_PLATFORM_GAMECUBE) || defined(TARGET_PLATFORM_WII) || defined(TARGET_PLATFORM_WIIU) || defined(TARGET_PLATFORM_NINTENDO3DS) || defined(TARGET_PLATFORM_SWITCH))\n";
-        assert.ok(setup.includes(condition + "    showScene(\"MenuScene\");\n    #endif\n"), "not shown there");
+        const setup = readCode(folder, "source/generated/impl/Windows/AppWindow_setup.cpp");
+        const condition = "    #if defined(TARGET_PLATFORM_WINDOWS) || defined(TARGET_PLATFORM_LINUX)\n";
+        assert.ok(setup.includes(condition + "    showScene(\"MenuScene\");\n    #endif\n"), setup);
         assert.ok(setup.includes(condition + "    if(\"MenuScene\" == sceneName)\n        return GeneratedScene::Create<MenuScene>(_window.get(), sceneRequest());\n    #endif\n"), "nor built there");
         assert.ok(setup.includes(condition + "    if(\"MenuScene\" == sceneName)\n        return true;\n    #endif\n"), "nor listed there");
         assert.ok(setup.includes("    if(\"OtherScene\" == sceneName)\n        return true;\n"), "the other scene is everywhere");
@@ -1055,16 +1173,70 @@ test("leaves a window's scene out of the platforms its ExcludeOn names, groups s
         rmSync(folder, { recursive: true, force: true });
     }
 
-    const mistaken = await windowProject(appWindow.replace("<Scene Name=\"OtherScene\"/>", "<Scene Name=\"OtherScene\" ExcludeOn={ \"Androd\" }/>"));
+    const mistaken = await windowProject(appWindow.replace("<Scene Name=\"OtherScene\"/>", "<Scene Name=\"OtherScene\" ExcludeOn={ \"Android\" }/>"));
 
     try
     {
         const result = await generateProject(mistaken);
-        assert.ok(result.problems.some(problem => problem.message.startsWith("Androd is neither a platform nor a group.")));
+        assert.ok(result.problems.some(problem => problem.message.startsWith("ExcludeOn is replaced by conditions")), JSON.stringify(result.problems));
     }
     finally
     {
         rmSync(mistaken, { recursive: true, force: true });
+    }
+});
+
+test("builds a scene's widgets and parts where their branches hold, and moves a widget per platform with <@Name>", async () =>
+{
+    const scene = [
+        "<Scene Name=\"MenuScene\">",
+        "    <Lasagna Name=\"RootLasagna\" Rows=2 Columns=2>",
+        "        <if TargetPlatform not \"Android\">",
+        "            <Button Name=\"Side\" Row=0 Column=0/>",
+        "        <endif>",
+        "        <Button Name=\"OkButton\" Row=1 Column=0>",
+        "            <if TargetPlatform is Desktop>",
+        "                <Text String=\"Quit\"/>",
+        "            <else>",
+        "                <Text String=\"Back\"/>",
+        "            <endif>",
+        "        </Button>",
+        "    </Lasagna>",
+        "    <if TargetPlatform is \"Android\">",
+        "        <@OkButton Column=1 Enabled=False/>",
+        "        <@RootLasagna Rows=3/>",
+        "    <elseif TargetPlatform is \"Wii\">",
+        "        <@OkButton Row=0/>",
+        "    <endif>",
+        "</Scene>",
+        ""].join("\n");
+
+    const folder = await sceneProject();
+    withPlatforms(folder, ["Windows", "Linux", "Android", "Wii"]);
+    writeFileSync(path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml"), scene);
+
+    try
+    {
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+
+        const setup = readCode(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        assert.ok(setup.includes("    #if !(defined(TARGET_PLATFORM_ANDROID))\n    setupSide(*rootLasagna);\n    #endif\n"), setup);
+        assert.ok(setup.includes("    #if defined(TARGET_PLATFORM_WINDOWS) || defined(TARGET_PLATFORM_LINUX)\n    okButton->GetText().SetString(\"Quit\""), "the desktop's text");
+        assert.ok(setup.includes("    #if defined(TARGET_PLATFORM_ANDROID) || defined(TARGET_PLATFORM_WII)\n    okButton->GetText().SetString(\"Back\""), "everyone else's");
+        assert.ok(/#if defined\(TARGET_PLATFORM_ANDROID\)\n\s+_scene->SetLasagnaAxis\(.*3.*\n\s+#else\n\s+_scene->SetLasagnaAxis\(/.test(setup), "the root Lasagna's rows per platform");
+
+        const placed = /    #if defined\(TARGET_PLATFORM_ANDROID\)\n    _okButton = rootLasagna\.AddWidget<RetroFuturaGUI::Button>\("OkButton", RetroFuturaGUI::CellPlacement \{ (.*) \}\);\n    #elif defined\(TARGET_PLATFORM_WII\)\n    _okButton = .*\{ (.*) \}\);\n    #else\n    _okButton = .*\{ (.*) \}\);\n    #endif\n/.exec(setup);
+        assert.ok(placed, setup);
+        assert.match(placed[1] ?? "", /_Row = 1, ._Column = 1/);
+        assert.match(placed[2] ?? "", /_Row = 0, ._Column = 0/);
+        assert.match(placed[3] ?? "", /_Row = 1, ._Column = 0/);
+        assert.ok(/    #if defined\(TARGET_PLATFORM_ANDROID\)\n    okButton->SetEnabled\(false.*\n    #endif\n/.test(setup), "a value that isn't the placement is set after the widget's own");
+        assert.ok(!/SetColumn|SetRow\(/.test(setup), "the placement isn't set again as a value");
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
     }
 });
 

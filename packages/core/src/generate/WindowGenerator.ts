@@ -4,7 +4,7 @@ import type { Schema } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import { CppWriter, generatedMark, MarkupGenerator, type Statement } from "./MarkupGenerator.js";
 import { libraryStylesHeader } from "./StylesGenerator.js";
-import { excludeOnAttribute, excludeOnCondition, platformDefine, readExcludeOn } from "./PlatformExclusion.js";
+import { platformDefine, type ConditionPlatforms } from "./ConditionCode.js";
 
 //Generate's windows and start (Roux plan, 6.2.1). A <Window> file lists the scenes it shows, those marked Start shown from
 //the beginning, and becomes the window's base class (<Name>_p.hpp and _setup.cpp in source/generated/impl/Windows/), the
@@ -31,6 +31,7 @@ export interface WindowProject
     readonly userSource: string | undefined;
     readonly aestheticNames?: ReadonlySet<string>; //Every Aesthetic the project's files define, for Aesthetic=; left out, none are checked.
     readonly flavorNames?: ReadonlySet<string>; //Every flavor the project's Flavors files define, for Flavors.X. left out, none are checked
+    readonly conditionPlatforms?: ConditionPlatforms; //What its conditions are worked out against; left out, every platform
 }
 
 export interface WindowResult
@@ -560,7 +561,7 @@ class WindowGenerator extends MarkupGenerator
 {
     private readonly _window: WindowInput;
     private readonly _project: WindowProject;
-    private readonly _scenes: { name: string; element: Element; isStart: boolean; excludeOn: readonly string[] }[] = [];
+    private readonly _scenes: { name: string; element: Element; isStart: boolean }[] = [];
     private _name = "";
 
     constructor(window: WindowInput, project: WindowProject)
@@ -570,6 +571,9 @@ class WindowGenerator extends MarkupGenerator
         this._project = project;
         this._flavorNames = project.flavorNames;
         this._aestheticNames = project.aestheticNames;
+
+        if (project.conditionPlatforms)
+            this._platforms = project.conditionPlatforms;
     }
 
     generate(): WindowResult
@@ -654,7 +658,7 @@ class WindowGenerator extends MarkupGenerator
 
             if (windowClass.parts[child.name])
             {
-                statements.push(...this.partStatements(windowClass, child, "_window->"));
+                statements.push(...this.guarded(child, this.partStatements(windowClass, child, "_window->")));
                 continue;
             }
 
@@ -678,7 +682,6 @@ class WindowGenerator extends MarkupGenerator
     {
         let name: string | undefined;
         let isStart = false;
-        let excludeOn: readonly string[] = [];
 
         for (const attribute of element.attributes)
         {
@@ -686,17 +689,10 @@ class WindowGenerator extends MarkupGenerator
                 name = attribute.value.value;
             else if ("Start" === attribute.name && (!attribute.value || "Bool" === attribute.value.kind))
                 isStart = !attribute.value || ("Bool" === attribute.value.kind && attribute.value.value);
-            else if (excludeOnAttribute === attribute.name)
-            {
-                const read = readExcludeOn(attribute.value);
-
-                if ("mistake" in read)
-                    this.error(attribute, read.mistake);
-                else
-                    excludeOn = read.platforms;
-            }
+            else if ("ExcludeOn" === attribute.name)
+                this.error(attribute, "ExcludeOn is replaced by conditions: put the <Scene> in <if TargetPlatform not \"Android\"> … <endif>.");
             else
-                this.error(attribute, "A window's <Scene> takes Name=\"…\", Start and ExcludeOn={ … }.");
+                this.error(attribute, "A window's <Scene> takes Name=\"…\" and Start.");
         }
 
         if (!name)
@@ -717,16 +713,13 @@ class WindowGenerator extends MarkupGenerator
             return;
         }
 
-        this._scenes.push({ name: name, element: element, isStart: isStart, excludeOn: excludeOn });
+        this._scenes.push({ name: name, element: element, isStart: isStart });
     }
 
-    //The lines inside the #if that keeps them out of the platforms the scene's ExcludeOn names, or as they are without one
-    private excluded(scene: { excludeOn: readonly string[] }, lines: Statement[]): Statement[]
+    //The lines inside the #if of the platforms where the scene is listed, or as they are for one in no condition
+    private excluded(scene: { element: Element }, lines: Statement[]): Statement[]
     {
-        if (0 === scene.excludeOn.length)
-            return lines;
-
-        return [{ text: excludeOnCondition(scene.excludeOn) }, ...lines, { text: "#endif" }];
+        return this.guarded(scene.element, lines);
     }
 
     //A scene the window shows may only load scenes the window lists, since the window builds them.
@@ -805,7 +798,7 @@ class WindowGenerator extends MarkupGenerator
         writer.write("{");
 
         //A scene left out of a platform isn't named there, so the name is marked used for a window that leaves out every one
-        if (this._scenes.some(scene => 0 < scene.excludeOn.length))
+        if (this._scenes.some(scene => scene.element.guard))
             writer.write("    static_cast<void>(sceneName);");
 
         for (const scene of this._scenes)
@@ -825,7 +818,7 @@ class WindowGenerator extends MarkupGenerator
         writer.write("{");
 
         //One chain, unless a scene is left out of a platform. Then each scene on its own, so its #if can go around it
-        const hasExclusions = this._scenes.some(scene => 0 < scene.excludeOn.length);
+        const hasExclusions = this._scenes.some(scene => scene.element.guard);
 
         if (hasExclusions)
             writer.write("    static_cast<void>(sceneName);");
@@ -846,7 +839,7 @@ class WindowGenerator extends MarkupGenerator
 
         if (0 === this._scenes.length)
             writer.write("    return false;");
-        else if (this._scenes.every(scene => 0 === scene.excludeOn.length))
+        else if (this._scenes.every(scene => !scene.element.guard))
             writer.write("    return " + this._scenes.map(scene => JSON.stringify(scene.name) + " == sceneName").join(" || ") + ";");
         else
         {

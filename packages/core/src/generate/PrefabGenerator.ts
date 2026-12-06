@@ -3,6 +3,7 @@ import type { Attribute, Element, Value } from "../bechaml/Syntax.js";
 import type { AssetKind } from "../project/Assets.js";
 import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
+import type { ConditionPlatforms } from "./ConditionCode.js";
 import { builtInArguments, CppWriter, generatedMark, lowerFirst, valueTypes, type Statement } from "./MarkupGenerator.js";
 import { libraryGeneratedFolder } from "./ProjectCMake.js";
 import { entriesReaching, reachedWidgets, SceneGenerator, type SceneInput, type SignalTarget, type WidgetNode } from "./SceneGenerator.js";
@@ -45,6 +46,7 @@ export interface PrefabProject
     readonly codeFolder: string; //Where the prefab's own code class goes, absolute. Its folder's code/, or beside a project's .bechaml
     readonly userHeader: string | undefined; //<Name>Code.hpp as it is now; undefined when it doesn't exist yet
     readonly userSource: string | undefined;
+    readonly conditionPlatforms?: ConditionPlatforms; //What its conditions are worked out against; left out, every platform
 }
 
 export interface PrefabResult
@@ -127,7 +129,7 @@ class PrefabGenerator extends SceneGenerator
 
     constructor(input: SceneInput, project: PrefabProject, prefabs: ReadonlyMap<string, PrefabModel>)
     {
-        super(input, { folder: project.folder, namespace: project.namespace, schema: project.schema, sceneNames: new Set(), assetFolders: project.assetFolders, userHeader: undefined, userSource: undefined, prefabs: prefabs });
+        super(input, { folder: project.folder, namespace: project.namespace, schema: project.schema, sceneNames: new Set(), assetFolders: project.assetFolders, userHeader: undefined, userSource: undefined, prefabs: prefabs, ...(project.conditionPlatforms ? { conditionPlatforms: project.conditionPlatforms } : {}) });
         this._prefabProject = project;
     }
 

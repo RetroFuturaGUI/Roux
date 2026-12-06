@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { Document, Element, Value } from "../bechaml/Syntax.js";
 import type { Schema, SchemaClass } from "../schema/Schema.js";
+import type { ConditionPlatforms } from "./ConditionCode.js";
 import type { GenerateProblem } from "./Generator.js";
 import { CppWriter, generatedMark, MarkupGenerator, type Statement } from "./MarkupGenerator.js";
 import { libraryGeneratedFolder } from "./ProjectCMake.js";
@@ -50,9 +51,9 @@ export interface StyleResult
     readonly problems: GenerateProblem[];
 }
 
-export function generateStyles(input: StyleInput, folder: string, schema: Schema, assetFolders: readonly string[], target: StyleTarget): StyleResult
+export function generateStyles(input: StyleInput, folder: string, schema: Schema, assetFolders: readonly string[], target: StyleTarget, conditionPlatforms?: ConditionPlatforms): StyleResult
 {
-    return new StylesGenerator(input, folder, schema, assetFolders, target).generate();
+    return new StylesGenerator(input, folder, schema, assetFolders, target, conditionPlatforms).generate();
 }
 
 //RegisterStyles' header and source, which Start calls before the first window is built, so every widget finds its
@@ -100,12 +101,15 @@ class StylesGenerator extends MarkupGenerator
     private readonly _target: StyleTarget;
     private _isInAesthetic = false; //While an Aesthetic's entries are written, which may borrow flavors
 
-    constructor(input: StyleInput, folder: string, schema: Schema, assetFolders: readonly string[], target: StyleTarget)
+    constructor(input: StyleInput, folder: string, schema: Schema, assetFolders: readonly string[], target: StyleTarget, conditionPlatforms: ConditionPlatforms | undefined)
     {
         super(input.file, input.text, folder, schema, assetFolders);
         this._input = input;
         this._target = target;
         this._flavorNames = target.flavorNames;
+
+        if (conditionPlatforms)
+            this._platforms = conditionPlatforms;
     }
 
     //An Aesthetic's entries borrow flavors (.bechaml/Plan.md 7). A flavor doesn't
@@ -197,17 +201,24 @@ class StylesGenerator extends MarkupGenerator
                 continue;
             }
 
-            if (names.some(known => name === known.name))
+            //One flavor may be written once per platform, in branches that never hold together
+            const known = names.find(candidate => name === candidate.name);
+
+            if (known && this._platforms.platforms.some(target => this.holdsOn([known.element.guard], target) && this.holdsOn([element.guard], target)))
             {
-                this.error(nameAttribute ?? element, "This file names a flavor " + name + " already.");
+                this.error(nameAttribute ?? element, "This file names a flavor " + name + " already" + (known.element.guard || element.guard ? ", on a platform where both branches hold." : "."));
                 continue;
             }
 
-            names.push({ name: name, element: element });
+            if (!known)
+                names.push({ name: name, element: element });
 
             //Default is the flavor every widget falls back to, after its own.
             const getter = "Default" === name ? "GetDefaultFlavor()" : "GetFlavor(" + JSON.stringify(name) + ")";
-            blocks.push(this.entryStatements(element, "RetroFuturaGUI::StylingManager::" + getter, flavorClass, nameAttribute));
+            const block = this.guarded(element, this.entryStatements(element, "RetroFuturaGUI::StylingManager::" + getter, flavorClass, nameAttribute));
+
+            if (0 < block.length)
+                blocks.push(block);
         }
 
         return blocks;
@@ -249,8 +260,10 @@ class StylesGenerator extends MarkupGenerator
             {
                 const entry = this.entryGetter(element);
 
-                if (entry)
-                    blocks.push(this.entryStatements(element, "RetroFuturaGUI::StylingManager::GetAesthetic(" + aesthetic + ")." + entry, flavorClass));
+                const block = entry ? this.guarded(element, this.entryStatements(element, "RetroFuturaGUI::StylingManager::GetAesthetic(" + aesthetic + ")." + entry, flavorClass)) : [];
+
+                if (0 < block.length)
+                    blocks.push(block);
 
                 continue;
             }
@@ -267,7 +280,12 @@ class StylesGenerator extends MarkupGenerator
                     continue;
 
                 for (const scope of scopes)
-                    blocks.push(this.entryStatements(child, "RetroFuturaGUI::StylingManager::GetAesthetic(" + aesthetic + ", RetroFuturaGUI::StyleScope::" + scope + ")." + entry, flavorClass));
+                {
+                    const block = this.guardedBy([element.guard, child.guard], child, this.entryStatements(child, "RetroFuturaGUI::StylingManager::GetAesthetic(" + aesthetic + ", RetroFuturaGUI::StyleScope::" + scope + ")." + entry, flavorClass));
+
+                    if (0 < block.length)
+                        blocks.push(block);
+                }
             }
         }
 
@@ -320,7 +338,7 @@ class StylesGenerator extends MarkupGenerator
                 continue;
             }
 
-            statements.push(...this.partStatements(flavorClass, child, "flavor."));
+            statements.push(...this.guarded(child, this.partStatements(flavorClass, child, "flavor.")));
         }
 
         statements.push(...this.structSetterStatements(flavorClass, structElements, "flavor."));

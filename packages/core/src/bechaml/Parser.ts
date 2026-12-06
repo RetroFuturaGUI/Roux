@@ -1,11 +1,22 @@
+import { platformGroups, platformNames } from "../project/Catalog.js";
+import { caseFunctions, checkCondition, comparisonOperators, conditionNames, logicOperators } from "./Conditions.js";
 import type
 {
     Attribute,
+    Branch,
+    CaseFunction,
+    ComparisonOperator,
+    Condition,
+    Conditional,
+    ConditionName,
     Diagnostic,
     Document,
     Element,
+    Guard,
     InvalidValue,
     ListValue,
+    LogicOperator,
+    Operand,
     Span,
     SyntaxChild,
     Token,
@@ -53,6 +64,19 @@ const unknownEndExpression = /[ \t\r\n<>{},"=/]/;
 
 const stringEscapes: Record<string, string> = { "\"": "\"", "\\": "\\", "n": "\n", "t": "\t" };
 
+//A condition's tags, <if …>, <elseif …>, <else> and <endif>, by the word after the <
+const conditionTagExpression = /<(if|elseif|else|endif)(?![A-Za-z0-9_.:@"])/y;
+type ConditionKeyword = "if" | "elseif" | "else" | "endif";
+//A word in a condition. an operator, a name, a function, or a platform written bare
+const wordExpression = /[A-Za-z_][A-Za-z0-9_]*/y;
+//The platforms and groups a condition may write without quotes, as ExcludeOn took them
+const barePlatforms = new Set([...platformNames, ...Object.keys(platformGroups)]);
+//Logic operators by how tightly they bind, loosest first. nor and nand only ever join two sides
+const logicLevels: readonly (readonly LogicOperator[])[] = [["or"], ["xor"], ["and", "nor", "nand"]];
+
+//A branch while its elements are read; the guard of its elements points to it before it's finished
+type OpenBranch = { -readonly [Key in keyof Branch]: Branch[Key] } & { elements: Element[]; children: SyntaxChild[] };
+
 class Parser
 {
     private readonly _source: string;
@@ -62,6 +86,8 @@ class Parser
     private readonly _openElementNames: string[] = [];
     //Whether a signal's value is being read (OnClick=…), the one place a slot may take values in parentheses
     private _isInSignal = false;
+    //Every condition read, checked once the root says which kind of file this is
+    private readonly _conditions: Condition[] = [];
 
     constructor(source: string)
     {
@@ -99,9 +125,17 @@ class Parser
                 continue;
             }
 
+            if (undefined !== this.conditionTagAhead())
+            {
+                const start = this._position;
+                this.readConditionTags(children);
+                this.report({ start: start, end: start + 1 }, "Conditions go inside the root element.");
+                continue;
+            }
+
             if (this.isAt("<"))
             {
-                const element = this.parseElement();
+                const element = this.parseElement(undefined);
                 children.push(element);
 
                 if (root)
@@ -121,6 +155,9 @@ class Parser
             this.report({ start: 0, end: 0 }, "The file has no root element. It needs one, such as <Scene>.");
         else
             this.checkPrefabs(root, true);
+
+        for (const condition of this._conditions)
+            this._diagnostics.push(...checkCondition(condition, root?.name ?? ""));
 
         return {
             kind: "Document",
@@ -180,8 +217,8 @@ class Parser
         return { value: value, diagnostics: this.sortedDiagnostics() };
     }
 
-    //At a "<" that isn't a closing tag or a comment.
-    private parseElement(): Element
+    //At a "<" that isn't a closing tag, a comment or a condition's tag. guard: the branch it's written in, if it is
+    private parseElement(guard: Guard | undefined): Element
     {
         const start = this._position;
         const children: SyntaxChild[] = [];
@@ -300,6 +337,7 @@ class Parser
             }
 
             let hasReportedMix = false;
+            let hasConditions = false;
 
             for (;;)
             {
@@ -332,9 +370,29 @@ class Parser
                     continue;
                 }
 
+                if (undefined !== this.conditionTagAhead())
+                {
+                    const start = this._position;
+                    const conditional = this.readConditionTags(children);
+
+                    if (conditional)
+                    {
+                        elements.push(...conditional.elements);
+                        hasConditions = true;
+                    }
+
+                    if (value && !hasReportedMix)
+                    {
+                        this.report({ start: start, end: this._position }, "<" + name + "> holds either one value or elements, not both.");
+                        hasReportedMix = true;
+                    }
+
+                    continue;
+                }
+
                 if (this.isAt("<"))
                 {
-                    const element = this.parseElement();
+                    const element = this.parseElement(undefined);
                     children.push(element);
                     elements.push(element);
 
@@ -350,7 +408,7 @@ class Parser
                 const parsed = this.parseValue();
                 children.push(parsed);
 
-                if (0 < elements.length || value)
+                if (0 < elements.length || hasConditions || value)
                 {
                     if (!hasReportedMix)
                         this.report(parsed, value ? "<" + name + "> holds one value; this is a second one." : "<" + name + "> holds either one value or elements, not both.");
@@ -376,8 +434,419 @@ class Parser
             elements: elements,
             value: value,
             rawText: rawText,
-            isSelfClosing: isSelfClosing
+            isSelfClosing: isSelfClosing,
+            guard: guard
         };
+    }
+
+    //Conditions
+
+    //The word after < when a condition's tag starts here. <if …>, <elseif …>, <else>, <endif>
+    private conditionTagAhead(): ConditionKeyword | undefined
+    {
+        conditionTagExpression.lastIndex = this._position;
+        return conditionTagExpression.exec(this._source)?.[1] as ConditionKeyword | undefined;
+    }
+
+    //At a condition's tag, inside an element. An <if> is read up to its <endif> into children, and its elements are given
+    //back with it; an <elseif>, <else> or <endif> with no <if> open is read as a mistake
+    private readConditionTags(children: SyntaxChild[]): { elements: Element[] } | undefined
+    {
+        const keyword = this.conditionTagAhead();
+
+        if ("if" === keyword)
+        {
+            const read = this.parseConditional(undefined);
+            children.push(read.conditional);
+            return { elements: read.elements };
+        }
+
+        const start = this._position;
+        this.parseConditionTag(children);
+        this.report({ start: start, end: this._position }, "<" + keyword + "> belongs to an <if>, and none is open here.");
+        return undefined;
+    }
+
+    //At <if. Reads each branch's tag and elements, conditions inside them too, up to the <endif>. outer: the branch the
+    //whole condition is written in, when it's inside another one
+    private parseConditional(outer: Guard | undefined): { conditional: Conditional; elements: Element[] }
+    {
+        const start = this._position;
+        const children: SyntaxChild[] = [];
+        const branches: OpenBranch[] = [];
+        const elements: Element[] = [];
+        let elseBranch: OpenBranch | undefined;
+
+        for (;;)
+        {
+            const branchChildren: SyntaxChild[] = [];
+            const branchStart = this._position;
+            const tag = this.parseConditionTag(branchChildren);
+            const branch: OpenBranch = { kind: "Branch", start: branchStart, end: branchStart, children: branchChildren, keyword: tag.keyword as Branch["keyword"], condition: tag.condition, elements: [] };
+
+            if (elseBranch)
+                this.report({ start: branchStart, end: this._position }, "<" + tag.keyword + "> comes after <else>, which is the last branch.");
+
+            if ("else" === tag.keyword)
+                elseBranch = branch;
+
+            const guard: Guard = { branch: branch, earlier: [...branches], outer: outer };
+            branches.push(branch);
+            const next = this.parseBranchContent(branch, elements, guard);
+            branch.end = this._position;
+            children.push(branch);
+
+            if ("endif" === next)
+            {
+                this.parseConditionTag(children);
+                break;
+            }
+
+            if ("elseif" === next || "else" === next)
+                continue;
+
+            this.report({ start: start, end: start + 3 }, "<if> isn't closed: <endif> is missing after its last branch.");
+            break;
+        }
+
+        return { conditional: { kind: "Conditional", start: start, end: this._position, children: children, branches: branches }, elements: elements };
+    }
+
+    //A branch's elements and conditions, up to the next tag of its condition. Gives back that tag's word, or "close" at a
+    //closing tag and "end" at the end of the file, both meaning the <endif> is missing
+    private parseBranchContent(branch: OpenBranch, elements: Element[], guard: Guard): "elseif" | "else" | "endif" | "close" | "end"
+    {
+        for (;;)
+        {
+            this.skipTrivia(branch.children, undefined);
+
+            if (this.isAtEnd())
+                return "end";
+
+            const keyword = this.conditionTagAhead();
+
+            if ("if" === keyword)
+            {
+                const inner = this.parseConditional(guard);
+                branch.children.push(inner.conditional);
+                elements.push(...inner.elements);
+                continue;
+            }
+
+            if (keyword)
+                return keyword;
+
+            if (this.isAt("</"))
+                return "close";
+
+            if (this.isAt("<"))
+            {
+                const element = this.parseElement(guard);
+                branch.children.push(element);
+                branch.elements.push(element);
+                elements.push(element);
+                continue;
+            }
+
+            const stray = this.parseValue();
+            branch.children.push(stray);
+            this.report(stray, "A condition's branch holds elements, not a value.");
+        }
+    }
+
+    //At "<if", "<elseif", "<else" or "<endif": the tag, and the condition of an if or elseif
+    private parseConditionTag(children: SyntaxChild[]): { keyword: ConditionKeyword; condition: Condition | undefined }
+    {
+        const openTag = this.take("OpenTag", 1);
+        const keyword = this.match(wordExpression) as ConditionKeyword;
+        const keywordToken = this.take("Keyword", keyword.length);
+        children.push(openTag, keywordToken);
+        const commentMistake = "Comments can't go inside a tag.";
+        let condition: Condition | undefined;
+
+        this.skipTrivia(children, commentMistake);
+
+        if ("if" === keyword || "elseif" === keyword)
+        {
+            if (this.isAt(">") || this.isAt("/>") || this.isAtEnd())
+            {
+                this.report(keywordToken, "<" + keyword + "> needs a condition, such as <" + keyword + " TargetPlatform is \"Windows\">.");
+            }
+            else
+            {
+                const conditionStart = this._position;
+                condition = this.parseCondition();
+
+                //A condition with a mistake is read again below as text, so the tree keeps every character
+                if (condition)
+                {
+                    children.push(condition);
+                    this._conditions.push(condition);
+                    this.skipTrivia(children, commentMistake);
+                }
+                else
+                {
+                    this._position = conditionStart;
+                }
+            }
+        }
+
+        //After a condition with a mistake the rest is part of it, reported already
+        let hasReported = undefined === condition && ("if" === keyword || "elseif" === keyword);
+
+        for (;;)
+        {
+            if (this.isAt(">"))
+            {
+                children.push(this.take("TagEnd", 1));
+                break;
+            }
+
+            if (this.isAt("/>"))
+            {
+                const end = this.take("SelfCloseTagEnd", 2);
+                children.push(end);
+                this.report(end, "<" + keyword + "> ends with >: " + ("endif" === keyword ? "it closes the condition" : "its branch goes on up to the next <elseif>, <else> or <endif>") + ".");
+                break;
+            }
+
+            if (this.isAtEnd() || this.isAt("<"))
+            {
+                this.report(keywordToken, "<" + keyword + "> isn't closed: > is missing.");
+                break;
+            }
+
+            const unknown = this.takeUnknown();
+            children.push(unknown);
+
+            if (!hasReported)
+                this.report(unknown, "else" === keyword || "endif" === keyword ? "<" + keyword + "> takes no condition." : unknown.text + " doesn't belong here: the condition ends before it.");
+
+            hasReported = true;
+            this.skipTrivia(children, hasReported ? undefined : commentMistake);
+        }
+
+        return { keyword: keyword, condition: condition };
+    }
+
+    //A whole condition: comparisons joined by and, or, xor, nor and nand. Undefined after a mistake, which is reported
+    private parseCondition(): Condition | undefined
+    {
+        const first = this.parseComparison();
+
+        if (!first)
+            return undefined;
+
+        const items: Condition[] = [first];
+        const separators: SyntaxChild[][] = [];
+        const operators: LogicOperator[] = [];
+
+        for (;;)
+        {
+            const mark = this.mark();
+            const separator: SyntaxChild[] = [];
+            this.skipTrivia(separator, "Comments can't go inside a tag.");
+            const word = this.match(wordExpression);
+
+            if (undefined === word || !(logicOperators as readonly string[]).includes(word))
+            {
+                this.rewind(mark);
+                break;
+            }
+
+            separator.push(this.take("Keyword", word.length));
+            this.skipTrivia(separator, "Comments can't go inside a tag.");
+            const next = this.parseComparison();
+
+            if (!next)
+                return undefined;
+
+            items.push(next);
+            separators.push(separator);
+            operators.push(word as LogicOperator);
+        }
+
+        if (1 < operators.length && operators.some(operator => "nor" === operator || "nand" === operator))
+        {
+            this.report({ start: first.start, end: (items[items.length - 1] as Condition).end }, "nor and nand join exactly two sides; next to another operator they go in parentheses: (A nor B) and C.");
+            return undefined;
+        }
+
+        return this.joinConditions(items, separators, operators, 0, items.length - 1);
+    }
+
+    //items[from] to items[to] joined by the operators between them, the loosest one splitting first, each level left to right
+    private joinConditions(items: readonly Condition[], separators: readonly SyntaxChild[][], operators: readonly LogicOperator[], from: number, to: number): Condition
+    {
+        if (from === to)
+            return items[from] as Condition;
+
+        for (const level of logicLevels)
+        {
+            const splits = operators.map((operator, index) => index).filter(index => from <= index && to > index && level.includes(operators[index] as LogicOperator));
+
+            if (0 === splits.length)
+                continue;
+
+            let left = this.joinConditions(items, separators, operators, from, splits[0] as number);
+
+            splits.forEach((split, index) =>
+            {
+                const right = this.joinConditions(items, separators, operators, split + 1, index + 1 < splits.length ? splits[index + 1] as number : to);
+                left = { kind: "Logic", start: left.start, end: right.end, children: [left, ...(separators[split] ?? []), right], operator: operators[split] as LogicOperator, left: left, right: right };
+            });
+
+            return left;
+        }
+
+        return items[from] as Condition;
+    }
+
+    //An operand, and the comparison it starts if an operator follows: TargetPlatform is "Windows"
+    private parseComparison(): Condition | undefined
+    {
+        const left = this.parseOperand();
+
+        if (!left)
+            return undefined;
+
+        const mark = this.mark();
+        const children: SyntaxChild[] = [left];
+        this.skipTrivia(children, "Comments can't go inside a tag.");
+        const word = this.match(wordExpression);
+
+        if (undefined === word || !(comparisonOperators as readonly string[]).includes(word))
+        {
+            this.rewind(mark);
+            return left;
+        }
+
+        children.push(this.take("Keyword", word.length));
+        this.skipTrivia(children, "Comments can't go inside a tag.");
+        const right = this.parseOperand();
+
+        if (!right)
+            return undefined;
+
+        children.push(right);
+        return { kind: "Comparison", start: left.start, end: right.end, children: children, operator: word as ComparisonOperator, left: left, right: right };
+    }
+
+    //A name, a written value, ToLower(…) or ToUpper(…), or a condition in parentheses
+    private parseOperand(): Operand | undefined
+    {
+        const start = this._position;
+
+        if (this.isAt("("))
+        {
+            const children: SyntaxChild[] = [this.take("OpenParen", 1)];
+            this.skipTrivia(children, "Comments can't go inside a tag.");
+            const inner = this.parseCondition();
+
+            if (!inner)
+                return undefined;
+
+            children.push(inner);
+            this.skipTrivia(children, "Comments can't go inside a tag.");
+
+            if (!this.isAt(")"))
+            {
+                this.report({ start: start, end: start + 1 }, "( isn't closed: ) is missing.");
+                return undefined;
+            }
+
+            children.push(this.take("CloseParen", 1));
+            return { kind: "Group", start: start, end: this._position, children: children, inner: inner };
+        }
+
+        if (this.isAt("\"") || this.isAt("{") || undefined !== this.match(numberExpression))
+        {
+            const value = this.parseValue();
+            let literal: string | number | readonly number[] | undefined;
+
+            if ("String" === value.kind || "Integer" === value.kind || "Float" === value.kind)
+                literal = value.value;
+            else if ("List" === value.kind && value.items.every(item => "Integer" === item.kind || "Float" === item.kind))
+                literal = value.items.map(item => ("Integer" === item.kind || "Float" === item.kind) ? item.value : 0);
+            else if ("List" === value.kind)
+                this.report(value, "A list in a condition holds numbers, the ends of a range: { 1.3, 1.8 }.");
+
+            return undefined === literal ? undefined : { kind: "Literal", start: start, end: this._position, children: [value], value: literal };
+        }
+
+        const word = this.match(wordExpression);
+
+        if (undefined === word)
+        {
+            this.report({ start: start, end: Math.min(start + 1, this._source.length) }, "A value is missing here: a name such as TargetPlatform, or a string such as \"Windows\".");
+            return undefined;
+        }
+
+        if ((comparisonOperators as readonly string[]).includes(word) || (logicOperators as readonly string[]).includes(word))
+        {
+            this.report({ start: start, end: start + word.length }, "A value is missing before " + word + ".");
+            return undefined;
+        }
+
+        if ("True" === word || "False" === word)
+        {
+            const token = this.take("Name", word.length);
+            return { kind: "Literal", start: start, end: this._position, children: [token], value: "True" === word };
+        }
+
+        if ((caseFunctions as readonly string[]).includes(word))
+        {
+            const children: SyntaxChild[] = [this.take("Name", word.length)];
+            this.skipTrivia(children, "Comments can't go inside a tag.");
+
+            if (!this.isAt("("))
+            {
+                this.report({ start: start, end: start + word.length }, word + " takes its string in parentheses: " + word + "(TargetPlatform).");
+                return undefined;
+            }
+
+            children.push(this.take("OpenParen", 1));
+            this.skipTrivia(children, "Comments can't go inside a tag.");
+            const argument = this.parseOperand();
+
+            if (!argument)
+                return undefined;
+
+            children.push(argument);
+            this.skipTrivia(children, "Comments can't go inside a tag.");
+
+            if (!this.isAt(")"))
+            {
+                this.report({ start: start, end: start + word.length }, word + "( isn't closed: ) is missing.");
+                return undefined;
+            }
+
+            children.push(this.take("CloseParen", 1));
+            return { kind: "Call", start: start, end: this._position, children: children, function: word as CaseFunction, argument: argument };
+        }
+
+        const token = this.take("Name", word.length);
+
+        if ((conditionNames as readonly string[]).includes(word))
+            return { kind: "ConditionName", start: start, end: this._position, children: [token], name: word as ConditionName };
+
+        if (barePlatforms.has(word))
+            return { kind: "Literal", start: start, end: this._position, children: [token], value: word };
+
+        this.report(token, word + " isn't a condition's name (" + conditionNames.join(", ") + ") or a platform; other text is quoted: \"" + word + "\".");
+        return undefined;
+    }
+
+    private mark(): { position: number; diagnosticCount: number }
+    {
+        return { position: this._position, diagnosticCount: this._diagnostics.length };
+    }
+
+    //Back to where mark() was taken, dropping what was reported since
+    private rewind(mark: { position: number; diagnosticCount: number }): void
+    {
+        this._position = mark.position;
+        this._diagnostics.length = mark.diagnosticCount;
     }
 
     //Returns the attribute and the spaces after its name when no = follows: those belong to the tag, not the attribute.

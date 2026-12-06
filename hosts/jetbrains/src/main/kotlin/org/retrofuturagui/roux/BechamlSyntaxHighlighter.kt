@@ -22,6 +22,8 @@ object BechamlTextAttributes
     val BOOLEAN = TextAttributesKey.createTextAttributesKey("BECHAML_BOOLEAN", DefaultLanguageHighlighterColors.KEYWORD)
     val REFERENCE = TextAttributesKey.createTextAttributesKey("BECHAML_REFERENCE", DefaultLanguageHighlighterColors.INSTANCE_FIELD)
     val DELIMITER = TextAttributesKey.createTextAttributesKey("BECHAML_DELIMITER", DefaultLanguageHighlighterColors.BRACES)
+    val KEYWORD = TextAttributesKey.createTextAttributesKey("BECHAML_KEYWORD", DefaultLanguageHighlighterColors.KEYWORD)
+    val CONDITION_NAME = TextAttributesKey.createTextAttributesKey("BECHAML_CONDITION_NAME", DefaultLanguageHighlighterColors.PREDEFINED_SYMBOL)
     val BAD_CHARACTER = TextAttributesKey.createTextAttributesKey("BECHAML_BAD_CHARACTER", HighlighterColors.BAD_CHARACTER)
 }
 
@@ -39,6 +41,9 @@ class BechamlSyntaxHighlighter : SyntaxHighlighterBase()
         BechamlTokenTypes.COLOR -> pack(BechamlTextAttributes.COLOR)
         BechamlTokenTypes.BOOLEAN -> pack(BechamlTextAttributes.BOOLEAN)
         BechamlTokenTypes.REFERENCE -> pack(BechamlTextAttributes.REFERENCE)
+        BechamlTokenTypes.KEYWORD -> pack(BechamlTextAttributes.KEYWORD)
+        BechamlTokenTypes.CONDITION_NAME -> pack(BechamlTextAttributes.CONDITION_NAME)
+        BechamlTokenTypes.PARENTHESIS -> pack(BechamlTextAttributes.DELIMITER)
         BechamlTokenTypes.TAG_DELIMITER,
         BechamlTokenTypes.LIST_DELIMITER,
         BechamlTokenTypes.COMMA,
