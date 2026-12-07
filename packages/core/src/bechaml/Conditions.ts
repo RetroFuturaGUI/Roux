@@ -94,6 +94,8 @@ export function checkCondition(condition: Condition, rootName: string): Diagnost
             }
             case "Group":
                 return check(operand.inner) ? "bool" : undefined;
+            case "State":
+                return "bool";
         }
     };
 
@@ -160,7 +162,57 @@ export function checkCondition(condition: Condition, rootName: string): Diagnost
     };
 
     check(condition);
+
+    if (readsState(condition) && readsPlatform(condition))
+        report(condition, "A condition reads either the platform or the app's state, not both: put one condition inside the other.");
+
     return diagnostics;
+}
+
+//Whether the condition reads a value of the app's state, such as @Music.IsPlaying, worked out while the app runs
+export function readsState(condition: Condition): boolean
+{
+    switch (condition.kind)
+    {
+        case "Logic":
+            return readsState(condition.left) || readsState(condition.right);
+        case "Comparison":
+            return readsState(condition.left) || readsState(condition.right);
+        case "Call":
+            return readsState(condition.argument);
+        case "Group":
+            return readsState(condition.inner);
+        case "State":
+            return true;
+        default:
+            return false;
+    }
+}
+
+//Whether the condition reads one of the names Roux works out when it generates, such as TargetPlatform
+function readsPlatform(condition: Condition): boolean
+{
+    switch (condition.kind)
+    {
+        case "Logic":
+            return readsPlatform(condition.left) || readsPlatform(condition.right);
+        case "Comparison":
+            return readsPlatform(condition.left) || readsPlatform(condition.right);
+        case "Call":
+            return readsPlatform(condition.argument);
+        case "Group":
+            return readsPlatform(condition.inner);
+        case "ConditionName":
+            return true;
+        default:
+            return false;
+    }
+}
+
+//Whether the guard's branch belongs to a condition on the app's state: its own condition or one before it reads one
+export function isStateGuard(guard: Guard): boolean
+{
+    return [guard.branch, ...guard.earlier].some(branch => undefined !== branch.condition && readsState(branch.condition));
 }
 
 //A name compared with a written string has to hold it some time: "Windws" never matches. A case function on the name's
@@ -239,6 +291,8 @@ function evaluateOperand(operand: Operand, context: ConditionContext): Evaluated
         }
         case "Group":
             return evaluateCondition(operand.inner, context);
+        case "State":
+            return true; //never asked. A condition on the app's state isn't worked out for a platform
     }
 }
 
@@ -318,6 +372,10 @@ export function guardHolds(guard: Guard | undefined, context: ConditionContext):
 
     if (!guardHolds(guard.outer, context))
         return false;
+
+    //A condition on the app's state is worked out while the app runs. On a platform, every branch of it may hold
+    if (isStateGuard(guard))
+        return true;
 
     if (guard.earlier.some(branch => branch.condition && evaluateCondition(branch.condition, context)))
         return false;

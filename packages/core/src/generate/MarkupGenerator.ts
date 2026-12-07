@@ -7,6 +7,8 @@ import { assetKinds, type AssetKind } from "../project/Assets.js";
 import type { Schema, SchemaClass, SchemaParameter, SchemaSetter } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import { guardHolds } from "../bechaml/Conditions.js";
+import { formulaVariablesOf } from "../schema/SchemaBuilder.js";
+import { isFormulaProblem, translateFormula } from "./Formula.js";
 import { conditionContext, everyPlatform, orientationsHolding, platformDefine, platformsCondition, type ConditionPlatforms, type PlatformTarget } from "./ConditionCode.js";
 
 //What the scene and window generators share: an element's attributes and parts as calls looked up in Schema.json, values
@@ -108,6 +110,13 @@ export abstract class MarkupGenerator
     protected abstract connection(value: Value, argumentCount: number): { lambda: string; isAsync: boolean } | undefined;
 
     //Whether the markup has a widget of that name, for @Name values. A file without widgets has none
+    //What @Name.Value hands a setter taking type. A getter of one of the scene's sources, such as _music.GetFrequencyBands().
+    //Undefined where nothing is named so
+    protected boundValue(_value: Value, _name: string, _valueName: string, _type: string): string | undefined
+    {
+        return undefined;
+    }
+
     protected hasWidget(name: string): boolean
     {
         return "" === name;
@@ -1231,6 +1240,28 @@ export abstract class MarkupGenerator
         return file;
     }
 
+    //A formula as the lambda the setter takes: Values="0.5 + 0.35 * Math.Sine(720 * Column)" over the struct's fields
+    private formulaArgument(value: Value, variablesName: string): string
+    {
+        const variablesClass = this._schema.classes[variablesName];
+
+        if ("String" !== value.kind)
+            throw new ConversionError(value, "A formula is written as a string: Values=\"0.5 + 0.35 * Math.Sine(720 * Column)\".");
+
+        if (!variablesClass)
+            throw new ConversionError(value, "The schema doesn't have the formula's variables, " + variablesName + ": run roux schema.");
+
+        const variables = Object.fromEntries(Object.entries(variablesClass.fields).map(([name, field]) => [name, field.member]));
+        this._headers.add("Math.hpp"); //the formula calls RetroFuturaGUI::Math.
+        const result = translateFormula(value.value, variables);
+
+        //A mistake's place in the string, after its opening quote
+        if (isFormulaProblem(result))
+            throw new ConversionError({ start: value.start + 1 + result.start, end: value.start + 1 + Math.max(result.end, result.start + 1) }, result.message);
+
+        return "[](const " + variablesClass.cpp + "&" + (result.usesVariables ? " variables" : "") + ") -> f32 { return static_cast<f32>(" + result.cpp + "); }";
+    }
+
     //A default from the schema, written as a .bechaml value: a field's ("Fixed", 1.0) or a setter's (Pixels, a bare enum
     //value). It's checked where the element is, since the mistake is the library's.
     private convertText(text: string, type: string, owner: string, at: Span, isBareWordEnum = false, parameterName?: string): string
@@ -1249,6 +1280,12 @@ export abstract class MarkupGenerator
     //DockingEdge in MenuBar is MenuBar::DockingEdge.
     protected convert(value: Value, type: string, owner: string): string
     {
+        //A formula, written as a string, for a setter taking a function of its variables
+        const formulaVariables = formulaVariablesOf(type);
+
+        if (undefined !== formulaVariables)
+            return this.formulaArgument(value, formulaVariables);
+
         //A widget named by @Name where its name is taken, as the widget a Follow follows
         const [widgetName, ...rest] = "Reference" === value.kind ? value.segments : [];
 
@@ -1263,6 +1300,15 @@ export abstract class MarkupGenerator
                 throw new ConversionError(value, "No widget is named " + name + ".");
 
             return JSON.stringify(name);
+        }
+
+        //@Music.FrequencyBands. What one of the scene's sources hands out
+        if (widgetName?.startsWith("@") && 1 === rest.length && rest[0])
+        {
+            const bound = this.boundValue(value, widgetName.slice(1), rest[0], type);
+
+            if (undefined !== bound)
+                return bound;
         }
 
         if ("Reference" === value.kind)
@@ -1488,7 +1534,9 @@ function typedOverload(overload: SchemaSetter, valueType: string): SchemaSetter
 {
     const { template, ...rest } = overload;
     const parameters = template ?? [];
-    return { ...rest, call: overload.call + "<" + valueType + ">", params: overload.params.map(parameter => parameters.includes(parameter.type) ? { ...parameter, type: valueType } : parameter) };
+    //T alone, or inside a type. std::span<const T> is std::span<const f32>
+    const typed = (type: string) => parameters.reduce((result, name) => result.replace(new RegExp("\\b" + name + "\\b", "g"), valueType), type);
+    return { ...rest, call: overload.call + "<" + valueType + ">", params: overload.params.map(parameter => ({ ...parameter, type: typed(parameter.type) })) };
 }
 
 //The name of one item of a list setter: Gaps is Gap, Entries is Entry.

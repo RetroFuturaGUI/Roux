@@ -183,6 +183,8 @@ export function buildSchema(roots: readonly AstNode[], sourceFolder: string): Bu
             add(raw.key, "widget");
         else if (raw.tags.some(tag => tag.startsWith("popup")))
             add(raw.key, "popup");
+        else if (raw.tags.some(tag => /^source\s+\w+/.test(tag)))
+            add(raw.key, "source");
     }
 
     //Every part reached through a getter, every placement a container takes and every struct a constructor or a children
@@ -213,7 +215,9 @@ export function buildSchema(roots: readonly AstNode[], sourceFolder: string): Bu
             //A struct a setter takes, alone or as a list (<Transition Duration=150/>, <Gap …/>), so the markup can name its fields.
             for (const parameter of Object.values(schemaClass.setters).flat().flatMap(setter => setter.params))
             {
-                const type = /^std::(?:span|vector)<(?:const )?(.+)>$/.exec(parameter.type)?.[1] ?? parameter.type;
+                //A formula's variables. The struct its function takes (std::function<f32 (const FormulaGridVariables &)>)
+                const formula = formulaVariablesOf(parameter.type);
+                const type = formula ?? /^std::(?:span|vector)<(?:const )?(.+)>$/.exec(parameter.type)?.[1] ?? parameter.type;
                 const raw = classes.get(type);
 
                 if (raw && 0 < raw.fields.length && raw.constructors.every(constructor => 0 === constructor.params.length))
@@ -440,6 +444,8 @@ function toSchemaClass(raw: RawClass, role: SchemaRole, methods: RawMethod[], cl
     let container: SchemaClass["container"];
     let children: SchemaChildren | undefined;
     let namedPart: SchemaClass["namedPart"];
+    let items: SchemaClass["items"];
+    const values: Record<string, SchemaPart> = {};
 
     for (const method of methods)
     {
@@ -463,6 +469,32 @@ function toSchemaClass(raw: RawClass, role: SchemaRole, methods: RawMethod[], cl
                 container = { add: method.name, placement: cleanType(method.params[1].type), widget: baseName(widget) };
             else
                 problems.push(raw.key + "::" + method.name + ": @bechaml add needs a name and a place, and returns the widget it adds.");
+
+            continue;
+        }
+
+        //GetFrequencyBands(). What the getter hands out, which markup passes to a setter as @Music.FrequencyBands
+        if (tags.isValue)
+        {
+            const returned = /^(.+?) \(/.exec(method.qualType)?.[1];
+            const valueName = tags.name ?? /^Get([A-Z]\w*)$/.exec(method.name)?.[1] ?? (/^Is[A-Z]\w*$/.test(method.name) ? method.name : undefined); //IsPlaying keeps its name
+
+            if (returned && valueName && 0 === method.params.length)
+                values[valueName] = { getter: method.name, type: cleanType(returned) };
+            else
+                problems.push(raw.key + "::" + method.name + ": @bechaml value needs a Get… or an Is… taking nothing and returning what it hands out.");
+
+            continue;
+        }
+
+        //AddWidget<T>(name, args…) beside the placed AddWidget. The widgets it adds take no place, a GraphHolder's graphs,
+        //written inside <Items>. The tag names the class they derive from.
+        if (undefined !== tags.itemsBase)
+        {
+            if (tags.itemsBase && method.template && /^std::string_view$/.test(cleanType(method.params[0]?.type ?? "")))
+                items = { add: method.name, base: tags.itemsBase };
+            else
+                problems.push(raw.key + "::" + method.name + ": @bechaml items needs the class its widgets derive from, on a template taking a name first: @bechaml items I3dGraph.");
 
             continue;
         }
@@ -574,6 +606,17 @@ function toSchemaClass(raw: RawClass, role: SchemaRole, methods: RawMethod[], cl
     if (namedPart)
         schemaClass.namedPart = namedPart;
 
+    if (items)
+        schemaClass.items = items;
+
+    const source = raw.tags.map(tag => /^source\s+(\w+)/.exec(tag)?.[1]).find(Boolean);
+
+    if ("source" === role && source)
+        schemaClass.element = source;
+
+    if (0 < Object.keys(values).length)
+        schemaClass.values = sortedRecord(values);
+
     if (container)
         schemaClass.container = children ? { ...container, children: children } : container;
     else if (children)
@@ -595,17 +638,19 @@ interface Tags
     isSetter: boolean;
     isAdd: boolean;
     isNamed: boolean;
+    isValue: boolean;
+    itemsBase?: string; //@bechaml items I3dGraph. The class every widget the function adds without a place derives from.
     name?: string;
     group?: string[];
     defaults?: Record<string, string>;
 }
 
-const tagKinds = "group, default, name, internal, slot, children, setter, add, named";
+const tagKinds = "group, default, name, internal, slot, children, setter, add, named, items, value";
 
 //The tags of one method or field; one that isn't a known kind is reported, so a misspelled tag doesn't pass unnoticed.
 function parseTags(tags: readonly string[], where: string, problems: string[]): Tags
 {
-    const parsed: Tags = { isInternal: false, isSlot: false, isChildren: false, isSetter: false, isAdd: false, isNamed: false };
+    const parsed: Tags = { isInternal: false, isSlot: false, isChildren: false, isSetter: false, isAdd: false, isNamed: false, isValue: false };
 
     for (const tag of tags)
     {
@@ -630,6 +675,12 @@ function parseTags(tags: readonly string[], where: string, problems: string[]): 
                 break;
             case "named":
                 parsed.isNamed = true;
+                break;
+            case "items":
+                parsed.itemsBase = words[0] ?? "";
+                break;
+            case "value":
+                parsed.isValue = true;
                 break;
             case "name":
                 parsed.name = words[0];
@@ -663,4 +714,11 @@ function baseName(type: string): string
 function sortedRecord<T>(record: Record<string, T>): Record<string, T>
 {
     return Object.fromEntries(Object.entries(record).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0));
+}
+
+//The struct a formula setter's function takes, whose fields are the formula's variables: std::function<f32 (const
+//FormulaGridVariables &)> is FormulaGridVariables. Undefined for any other type
+export function formulaVariablesOf(type: string): string | undefined
+{
+    return /^std::function<\s*(?:f32|float)\s*\(\s*const\s+(?:RetroFuturaGUI::)?(\w+)\s*&\s*\)\s*>$/.exec(type)?.[1];
 }

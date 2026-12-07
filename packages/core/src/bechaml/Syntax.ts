@@ -204,7 +204,7 @@ export interface Logic extends NodeBase
     readonly right: Condition;
 }
 
-export type Operand = NameOperand | LiteralOperand | CallOperand | GroupOperand;
+export type Operand = NameOperand | LiteralOperand | CallOperand | GroupOperand | StateOperand;
 
 export interface NameOperand extends NodeBase
 {
@@ -225,6 +225,14 @@ export interface CallOperand extends NodeBase
     readonly kind: "Call";
     readonly function: CaseFunction;
     readonly argument: Operand;
+}
+
+//@Music.IsPlaying: a bool value of one of the scene's objects, read while the app runs (.bechaml/Plan.md 2.13)
+export interface StateOperand extends NodeBase
+{
+    readonly kind: "State";
+    readonly source: string; //Music
+    readonly value: string; //IsPlaying
 }
 
 //(A nor B)

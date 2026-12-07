@@ -59,7 +59,7 @@ export interface SchemaChildren
 
 //placement: what a container's AddWidget takes. struct: what a constructor or a children setter takes. named: what a
 //getter taking a name hands out, a Model's ModelMesh, written <@Name> inside its owner
-export type SchemaRole = "widget" | "window" | "scene" | "part" | "placement" | "struct" | "flavor" | "popup" | "named";
+export type SchemaRole = "widget" | "window" | "scene" | "part" | "placement" | "struct" | "flavor" | "popup" | "named" | "source";
 
 export interface SchemaClass
 {
@@ -77,6 +77,9 @@ export interface SchemaClass
     container?: { add: string; placement: string; children?: SchemaChildren; widget?: string }; //widget: the one type a container adds through its own @bechaml add function, AddRadioButton
     popupScopes?: string[]; //@bechaml popup: the StyleScope values a popup type styles under
     namedPart?: { getter: string; type: string }; //@bechaml named: Model's GetMesh(name), which <@Reel_Left> goes through
+    items?: { add: string; base: string }; //@bechaml items. A GraphHolder's AddWidget<T>(name) for its graphs, written inside <Items>, each deriving from base
+    element?: string; //@bechaml source Audio. The element a scene holds one under, an AudioPlayback as <Audio>
+    values?: Record<string, SchemaPart>; //@bechaml value. What a getter hands out, which @Name.Value passes to a setter: FrequencyBands
 }
 
 export interface SchemaEnum

@@ -69,6 +69,7 @@ const conditionTagExpression = /<(if|elseif|else|endif)(?![A-Za-z0-9_.:@"])/y;
 type ConditionKeyword = "if" | "elseif" | "else" | "endif";
 //A word in a condition. an operator, a name, a function, or a platform written bare
 const wordExpression = /[A-Za-z_][A-Za-z0-9_]*/y;
+const stateExpression = /@[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*/y;
 //The platforms and groups a condition may write without quotes, as ExcludeOn took them
 const barePlatforms = new Set([...platformNames, ...Object.keys(platformGroups)]);
 //Logic operators by how tightly they bind, loosest first. nor and nand only ever join two sides
@@ -772,6 +773,22 @@ class Parser
                 this.report(value, "A list in a condition holds numbers, the ends of a range: { 1.3, 1.8 }.");
 
             return undefined === literal ? undefined : { kind: "Literal", start: start, end: this._position, children: [value], value: literal };
+        }
+
+        //@Music.IsPlaying: one of the scene's objects and a bool value it hands out
+        if (this.isAt("@"))
+        {
+            const state = this.match(stateExpression);
+
+            if (undefined === state)
+            {
+                this.report({ start: start, end: start + 1 }, "@ names a value of one of the scene's objects here: @Music.IsPlaying.");
+                return undefined;
+            }
+
+            const [source = "", value = ""] = state.slice(1).split(".");
+            const token = this.take("Name", state.length);
+            return { kind: "State", start: start, end: this._position, children: [token], source: source, value: value };
         }
 
         const word = this.match(wordExpression);

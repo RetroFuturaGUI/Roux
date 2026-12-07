@@ -76,6 +76,18 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                 constructorArgs: [{ name: "parentGroup", type: "RadioButtonGroup *" }]
             }),
             Label: schemaClass("Label", "Widgets/Label.hpp", "widget", { parts: { Text: { getter: "GetText", type: "WidgetText" } } }),
+            GraphHolder: schemaClass("GraphHolder", "Widgets/Containers/GraphHolder.hpp", "widget",
+            {
+                parts: { BoxFaces: { getter: "GetBoxFaces", type: "Background" } },
+                container: { add: "AddWidget", placement: "CellPlacement" },
+                items: { add: "AddWidget", base: "I3dGraph" }
+            }),
+            Line3dGraph: schemaClass("Line3dGraph", "Widgets/Line3dGraph.hpp", "widget", { bases: ["I3dGraph"], parts: { LineLabels: { getter: "GetLineLabels", type: "LineLabels" } } }),
+            LineLabels: schemaClass("LineLabels", "Widgets/Parts/LineLabels.hpp", "part",
+            {
+                parts: { Text: { getter: "GetText", type: "WidgetText" } },
+                setters: { LineColor: [{ call: "EnableLineColor", params: [{ name: "enable", type: "bool" }] }] }
+            }),
             Model: schemaClass("Model", "Widgets/Model.hpp", "widget",
             {
                 setters: { ModelPath: [{ call: "LoadModel", params: [{ name: "path", type: "std::string_view" }] }] },
@@ -103,6 +115,37 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                     Names: [{ call: "SetNames", params: [{ name: "names", type: "std::vector<std::string>" }] }],
                     Tracks: [{ call: "SetTracks", params: [{ name: "tracks", type: "std::span<f32>" }] }]
                 }
+            }),
+            AudioPlayback: schemaClass("AudioPlayback", "MediaPlayback/AudioPlayback.hpp", "source",
+            {
+                element: "Audio",
+                setters:
+                {
+                    Looping: [{ call: "SetLooping", params: [{ name: "isLooping", type: "bool" }] }],
+                    Bands: [{ call: "SetFrequencyBandCount", params: [{ name: "bandCount", type: "uSize" }] }]
+                },
+                signals: { OnPlayingChanged: { connect: "Connect_OnPlayingChanged", slot: "typename Signal<bool>::Slot" } },
+                slots: { Play: { call: "StartPlaying", params: [] }, Close: { call: "CloseAudioFile", params: [] } },
+                values: { FrequencyBands: { getter: "GetFrequencyBands", type: "std::span<const f32>" }, FrequencyHistory: { getter: "GetFrequencyHistory", type: "ValueGrid" }, IsPlaying: { getter: "IsPlaying", type: "bool" } }
+            }),
+            FormulaGrid: schemaClass("FormulaGrid", "Misc/FormulaGrid.hpp", "source",
+            {
+                element: "FormulaGrid",
+                setters:
+                {
+                    Rows: [{ call: "SetRowCount", params: [{ name: "rowCount", type: "uSize" }] }],
+                    Values: [{ call: "SetValues", params: [{ name: "formula", type: "std::function<f32 (const FormulaGridVariables &)>" }] }]
+                },
+                values: { Values: { getter: "GetValues", type: "ValueGrid" } }
+            }),
+            FormulaGridVariables: schemaClass("FormulaGridVariables", "Misc/FormulaGrid.hpp", "struct", { fields: { Column: { member: "_Column", type: "f32", default: "0.0" }, Row: { member: "_Row", type: "f32", default: "0.0" } } }),
+            Surface3dGraph: schemaClass("Surface3dGraph", "Widgets/Surface3dGraph.hpp", "widget",
+            {
+                setters: { Data: [{ call: "SetData", params: [{ name: "grid", type: "ValueGrid" }] }] }
+            }),
+            Histogram: schemaClass("Histogram", "Widgets/Histogram.hpp", "widget",
+            {
+                setters: { Data: [{ call: "SetData", params: [{ name: "data", type: "std::span<const T>" }, { name: "emitSignal", type: "bool" }], template: ["T"] }] }
             }),
             Slider: schemaClass("Slider", "Widgets/Slider.hpp", "widget",
             {
@@ -948,6 +991,143 @@ test("adds a RadioButtonGroup's buttons to its cells, styles their labels as par
 
         writeFileSync(markup, group("", "Rows=0"));
         assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message), ["This takes at least one track."]);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("adds a GraphHolder's graphs from its <Items> without a place, and its other widgets placed", async () =>
+{
+    const folder = await sceneProject();
+
+    try
+    {
+        const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+        const holder = (inside: string) => menuScene.replace("    </Lasagna>", "        <GraphHolder Name=\"Box\" Row=0 Column=1>\n" + inside + "        </GraphHolder>\n    </Lasagna>");
+        writeFileSync(markup, holder(
+            "            <BoxFaces Colors=#FFFFFF0A/>\n" +
+            "            <Items>\n" +
+            "                <Line3dGraph Name=\"Curves\">\n" +
+            "                    <LineLabels LineColor=False>\n                        <Text Colors=#FFFFFF/>\n                    </LineLabels>\n" +
+            "                </Line3dGraph>\n" +
+            "            </Items>\n" +
+            "            <Button Name=\"Marker\" Row=1/>\n"));
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+
+        const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        assert.ok(setup.includes("_curves = box.AddWidget<RetroFuturaGUI::Line3dGraph>(\"Curves\");"), "a graph takes no place");
+        assert.ok(setup.includes("_marker = box.AddWidget<RetroFuturaGUI::Button>(\"Marker\", RetroFuturaGUI::CellPlacement { ._Row = 1"), "any other widget is placed");
+        assert.ok(setup.includes("box->GetBoxFaces().SetColors("));
+        assert.ok(setup.includes("curves->GetLineLabels().EnableLineColor(false);"));
+        assert.ok(setup.includes("curves->GetLineLabels().GetText().SetColors("));
+        assert.ok(read(folder, "source/generated/impl/Scenes/MenuScene_p.hpp").includes("RetroFuturaGUI::WidgetReference<RetroFuturaGUI::Line3dGraph> _curves { nullptr };"));
+
+        writeFileSync(markup, holder("            <Line3dGraph Name=\"Stray\"/>\n            <Items Shown>\n                <Button Name=\"Wrong\"/>\n            </Items>\n"));
+        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.severity + ": " + problem.message),
+        [
+            "error: A GraphHolder's I3dGraphs go inside its <Items>: <Items><Line3dGraph …/></Items>.",
+            "error: <Items> holds widgets, not values.",
+            "error: A GraphHolder's <Items> holds I3dGraphs, not a Button."
+        ]);
+
+        writeFileSync(markup, menuScene.replace("    </Lasagna>", "        <Items/>\n    </Lasagna>"));
+        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message), ["A Lasagna holds no <Items>."]);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("holds an <Audio> as a member set up before the widgets, binds widgets to what it hands out, and calls its functions", async () =>
+{
+    const folder = await sceneProject();
+
+    try
+    {
+        const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+        const scene = (audio: string, widgets: string) => menuScene
+            .replace("    <Slot Async>void Save()</Slot>\n", "    <Slot Async>void Save()</Slot>\n    <Slot>void ShowPlaying(bool isPlaying)</Slot>\n" + audio)
+            .replace("    </Lasagna>", widgets + "    </Lasagna>");
+        writeFileSync(markup, scene(
+            "    <Audio Name=\"Music\" Looping Bands=48 AutoPlay OnPlayingChanged=Slots.ShowPlaying/>\n",
+            "        <Button Name=\"PlayButton\" Row=0 Column=1 OnClick=@Music.Play/>\n        <Histogram Name=\"Bars\" Row=1 Column=0 Type=\"F32\" Data=@Music.FrequencyBands/>\n"));
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+
+        const header = read(folder, "source/generated/impl/Scenes/MenuScene_p.hpp");
+        const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        assert.ok(header.includes("RetroFuturaGUI::AudioPlayback _music {};"), header);
+        assert.ok(header.includes("#include \"AudioPlayback.hpp\""));
+        assert.ok(setup.includes("_music.SetLooping(true);"));
+        assert.ok(setup.includes("_music.SetFrequencyBandCount(48);"));
+        assert.ok(setup.includes("_music.Connect_OnPlayingChanged("), "a source's signals connect as a widget's");
+        assert.ok(setup.includes("_scene->Connect_OnActivate([this]() { _music.StartPlaying(); }, false);"), "AutoPlay plays once the scene is shown");
+        assert.ok(setup.indexOf("_music.SetFrequencyBandCount(48);") < setup.indexOf("GetRootContainer"), "the source is set up before the widgets bound to it");
+        assert.ok(setup.includes("playButton->Connect_OnClick([this]() { _music.StartPlaying(); }, false);"));
+        assert.ok(setup.includes("bars->SetData<f32>(_music.GetFrequencyBands(), false);"), "a template's T is the element's Type inside the parameter's type too");
+
+        writeFileSync(markup, scene(
+            "    <Audio Name=\"Music\"/>\n",
+            "        <Button Name=\"PlayButton\" Row=0 Column=1 OnClick=@Music.Fly/>\n        <Histogram Name=\"Bars\" Row=1 Column=0 Type=\"F32\" Data=@Music.FrequencyHistory/>\n        <Histogram Name=\"Other\" Row=1 Column=1 Type=\"F32\" Data=@Music.Nothing/>\n"));
+        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message),
+        [
+            "<Audio> has no function Fly: Play, Close.",
+            "Music.FrequencyHistory is a ValueGrid, but this takes a std::span<const f32>.",
+            "<Audio> hands out no Nothing: FrequencyBands, FrequencyHistory, IsPlaying."
+        ]);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("writes a FormulaGrid's formula as a lambda, and sets values by a condition on the app's state while the app runs", async () =>
+{
+    const folder = await sceneProject();
+
+    try
+    {
+        const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+        const scene = (objects: string, widgets: string) => menuScene
+            .replace("    <Slot Async>void Save()</Slot>\n", "    <Slot Async>void Save()</Slot>\n" + objects)
+            .replace("    </Lasagna>", widgets + "    </Lasagna>");
+        writeFileSync(markup, scene(
+            "    <Audio Name=\"Music\"/>\n" +
+            "    <FormulaGrid Name=\"Idle\" Rows=4 Values=\"0.5 + 0.35 * Math.Sine(720 * Column + Math.CurrentTime() * 0.1)\"/>\n" +
+            "    <if @Music.IsPlaying is True>\n        <@Floor Data=@Music.FrequencyHistory/>\n    <else>\n        <@Floor Data=@Idle.Values/>\n    <endif>\n",
+            "        <Surface3dGraph Name=\"Floor\" Row=1 Column=0/>\n"));
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+
+        const header = read(folder, "source/generated/impl/Scenes/MenuScene_p.hpp");
+        const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        assert.ok(setup.includes("_idle.SetValues([](const RetroFuturaGUI::FormulaGridVariables& variables) -> f32 { return static_cast<f32>(0.5 + 0.35 * RetroFuturaGUI::Math::Sine(720.0 * variables._Column + RetroFuturaGUI::Math::CurrentTime() * 0.1)); });"), setup);
+        assert.ok(header.includes("#include \"Math.hpp\""), "the formula calls RetroFuturaGUI::Math");
+        assert.ok(header.includes("u32 _stateBranch0 { std::numeric_limits<u32>::max() };"));
+        assert.ok(header.includes("void followStateConditions();"));
+        assert.ok(setup.indexOf("followStateConditions();") > setup.indexOf("setupFloor("), "the state's values are set once the widgets are built");
+        assert.ok(setup.includes("_scene->Connect_OnUpdate([this]() { followStateConditions(); }, false);"));
+        assert.ok(setup.includes("if(true == _music.IsPlaying())"), "the literal on the left");
+        assert.ok(setup.includes("_floor->SetData(_music.GetFrequencyHistory());"));
+        assert.ok(setup.includes("_floor->SetData(_idle.GetValues());"));
+
+        writeFileSync(markup, scene(
+            "    <Audio Name=\"Music\"/>\n" +
+            "    <FormulaGrid Name=\"Idle\" Values=\"Math.Sin(Column)\"/>\n" +
+            "    <if @Music.FrequencyBands is True>\n        <@Floor Data=@Idle.Values/>\n    <endif>\n" +
+            "    <if @Music.IsPlaying is True>\n        <Slot>void Late()</Slot>\n    <endif>\n",
+            "        <Surface3dGraph Name=\"Floor\" Row=1 Column=0/>\n"));
+        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message),
+        [
+            "A condition on the app's state only sets values while the app runs, with <@Name …> on the scene; <Slot> goes outside it.",
+            "Math has no Sin: Sine, Cosine, Tangent, Cotangent, ArcSine, ArcCosine, ArcTangent, Absolute, Minimum, Maximum, Clamp, Interpolate, Floor, FractionalPart, SquareRoot, Power, Exponential, Logarithm, CurrentTime, Pi, Tau, Euler, GoldenRatio.",
+            "<Audio> has no FrequencyBands to read here: IsPlaying."
+        ]);
     }
     finally
     {

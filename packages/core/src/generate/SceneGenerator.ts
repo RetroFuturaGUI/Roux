@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { splitSegments } from "../bechaml/Parser.js";
-import type { Attribute, Document, Element, Guard, Value } from "../bechaml/Syntax.js";
+import type { Attribute, Branch, Condition, Document, Element, Guard, Operand, Value } from "../bechaml/Syntax.js";
+import { isStateGuard } from "../bechaml/Conditions.js";
 import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import type { PrefabChild, PrefabModel } from "./PrefabGenerator.js";
-import { builtInArguments, cppKeywords, CppWriter, generatedMark, headerName, integerTypes, lowerFirst, MarkupGenerator, upperFirst, type SlotDeclaration, type Statement } from "./MarkupGenerator.js";
+import { builtInArguments, ConversionError, cppKeywords, CppWriter, generatedMark, headerName, integerTypes, lowerFirst, MarkupGenerator, trueValue, upperFirst, type SlotDeclaration, type Statement } from "./MarkupGenerator.js";
 import type { ConditionPlatforms, PlatformTarget } from "./ConditionCode.js";
 
 //Generate's scenes (Roux plan, 6.1 and 6.2.1): a <Scene> file and Schema.json become the scene's base class
@@ -272,6 +273,7 @@ export interface WidgetNode
     readonly prefab?: PrefabModel; //For a placed prefab: what it is, and the entries for its widgets below
     readonly prefabEntries?: PrefabEntry[]; //<@ButtonUp …> and <Button …>, in their order, those inside <@Name> of a placed prefab too
     readonly meshes?: MeshNode[]; //For a Model: the meshes of its file the markup sets, <@Reel_Left …>
+    readonly isItem?: boolean; //Inside its container's <Items>. Added without a place, a GraphHolder's graph
 }
 
 //An entry of a placed prefab: <@Up …> or <Button …>, and the path of the prefab placed in it the entry is written inside.
@@ -338,6 +340,32 @@ export interface MeshNode
     readonly setup: string; //setupCassetteReelLeft
 }
 
+//An object the scene holds beside its widgets, such as <Audio Name="Music">. A member of the scene's class
+export interface SourceNode
+{
+    readonly element: Element;
+    readonly name: string;
+    readonly schemaClass: SchemaClass;
+    readonly member: string; //_music
+}
+
+//<@Name …> on the scene in a branch of a condition on the app's state (@Music.IsPlaying is True). Values set while the
+//app runs, again whenever the condition's result changes (.bechaml/Plan.md 2.13)
+interface StateOverride
+{
+    readonly element: Element;
+    readonly name: string;
+    readonly guard: Guard;
+}
+
+//A function the scene's class gets for its conditions on the app's state. Its declaration's name and arguments, and its body
+interface StateFunction
+{
+    readonly signature: string; //findStateBranch0() const
+    readonly returnType: string;
+    readonly statements: Statement[];
+}
+
 //What a widget's name may not be, since it also names a member, a local variable and a setup function.
 const reservedNames = new Set(["Scene", "ParentWindow", "LoadScene", "UnloadScene", "OpenWindow", "CloseWindow", "GetOpenWindow", "Assets", "Build", "GetScene", "Create", "SceneRequest", "WindowRequest", "WindowFinder"]);
 
@@ -363,6 +391,10 @@ export class SceneGenerator extends MarkupGenerator
     protected _usesForward = false;
     private readonly _loads = new Set<string>(); //The scenes its Slots.LoadScene(Scenes.X) load.
     private readonly _sceneParts: Element[] = []; //The scene's own parts written on <Scene>, such as its <Background>
+    private readonly _sources: SourceNode[] = []; //<Audio Name="Music"> and the like, the scene's own objects beside its widgets
+    private readonly _stateOverrides: StateOverride[] = []; //<@Name …> in the branches of conditions on the app's state
+    private readonly _stateFunctions: StateFunction[] = [];
+    private _stateConditionCount = 0;
 
     constructor(scene: SceneInput, project: SceneProject)
     {
@@ -407,6 +439,7 @@ export class SceneGenerator extends MarkupGenerator
 
         const build = this.buildStatements(root, rootLasagna);
         const setups = this._widgets.filter(widget => widget !== rootLasagna).map(widget => ({ widget: widget, statements: this.setupStatements(widget) }));
+        this.buildStateFunctions();
 
         if (this.hasErrors())
             return result(name);
@@ -437,11 +470,38 @@ export class SceneGenerator extends MarkupGenerator
 
         for (const child of root.elements)
         {
+            //In a condition on the app's state. Values set while the app runs, nothing built
+            if (child.guard && this.hasStateGuard(child.guard))
+            {
+                if (!child.name.startsWith("@"))
+                    this.error(child, "A condition on the app's state only sets values while the app runs, with <@Name …> on the scene; <" + child.name + "> goes outside it.");
+                else if (!isStateGuard(child.guard))
+                    this.error(child.guard.branch, "A condition on the platform can't sit inside one on the app's state: put it around it instead.");
+                else
+                    this._stateOverrides.push({ element: child, name: child.name.slice(1), guard: child.guard });
+
+                continue;
+            }
+
             //<@Name …> in a branch: the values a widget takes where the branch holds (.bechaml/Plan.md 2.10)
             if (child.name.startsWith("@"))
             {
                 const name = child.name.slice(1);
                 this._overrides.set(name, [...(this._overrides.get(name) ?? []), child]);
+                continue;
+            }
+
+            const sourceClass = Object.values(this._schema.classes).find(candidate => "source" === candidate.role && child.name === candidate.element);
+
+            if (child.guard && sourceClass)
+            {
+                this.error(child, "<" + child.name + "> is there on every platform: put it outside the condition.");
+                continue;
+            }
+
+            if (sourceClass)
+            {
+                this.readSource(child, sourceClass);
                 continue;
             }
 
@@ -496,6 +556,82 @@ export class SceneGenerator extends MarkupGenerator
 
         this.checkOverrides();
         return rootLasagna;
+    }
+
+    //<Audio Name="Music" …>: an object the scene holds, named as a widget is, its values set before any widget is built
+    private readSource(element: Element, schemaClass: SchemaClass): void
+    {
+        const name = this.readWidgetName(element, undefined);
+
+        if (!name)
+            return;
+
+        if (this._sources.some(source => name === source.name))
+        {
+            this.error(element, "The scene holds " + name + " already.");
+            return;
+        }
+
+        if (element.value || 0 < element.elements.length)
+            this.error(element.value ?? element.elements[0] ?? element, "<" + element.name + "> holds values as attributes only.");
+
+        this._sources.push({ element: element, name: name, schemaClass: schemaClass, member: this.memberOf(name) });
+        this._headers.add(headerName(schemaClass.header));
+    }
+
+    //What a source's element sets. Its values and signals, then AutoPlay, which plays it once the scene is shown
+    private sourceStatements(source: SourceNode): Statement[]
+    {
+        const attributes = source.element.attributes.filter(attribute => "Name" !== attribute.name && "AutoPlay" !== attribute.name);
+        const statements: Statement[] = [{ text: "" }, ...this.attributeStatements(source.schemaClass, source.element.name, attributes, source.member + ".")];
+        const autoPlay = source.element.attributes.find(attribute => "AutoPlay" === attribute.name);
+
+        if (!autoPlay)
+            return statements;
+
+        const play = source.schemaClass.slots["Play"];
+
+        if (!play || 0 < play.params.length)
+        {
+            this.error(autoPlay, "<" + source.element.name + "> has no Play to start with.");
+            return statements;
+        }
+
+        const value = autoPlay.value ?? trueValue(autoPlay);
+
+        if ("Bool" !== value.kind)
+        {
+            this.error(value, "AutoPlay takes True or False.");
+            return statements;
+        }
+
+        if (value.value)
+            statements.push({ text: "_scene->Connect_OnActivate([this]() { " + source.member + "." + play.call + "(); }, false); //AutoPlay: plays once the scene is shown.", line: this.lineOf(autoPlay) });
+
+        return statements;
+    }
+
+    protected override boundValue(value: Value, name: string, valueName: string, type: string): string | undefined
+    {
+        const source = this._sources.find(candidate => name === candidate.name);
+
+        if (!source)
+            return undefined;
+
+        const bound = source.schemaClass.values?.[valueName];
+
+        if (!bound)
+        {
+            const names = Object.keys(source.schemaClass.values ?? {});
+            throw new ConversionError(value, "<" + source.element.name + "> hands out no " + valueName + (names.length ? ": " + names.join(", ") + "." : "."));
+        }
+
+        const sameType = (left: string) => left.replace(/RetroFuturaGUI::/g, "").replace(/\s+/g, "");
+
+        if (sameType(bound.type) !== sameType(type))
+            throw new ConversionError(value, source.name + "." + valueName + " is a " + bound.type + ", but this takes a " + type + ".");
+
+        return source.member + "." + bound.getter + "()";
     }
 
     //Each <@Name …> written on the scene sets a widget it has, in a condition's branch, by values and parts, not its name
@@ -595,7 +731,7 @@ export class SceneGenerator extends MarkupGenerator
         return this.guarded(widget.element, lines);
     }
 
-    protected readWidget(element: Element, parent: WidgetNode | undefined, index: number): WidgetNode | undefined
+    protected readWidget(element: Element, parent: WidgetNode | undefined, index: number, isItem = false): WidgetNode | undefined
     {
         if (element.name.startsWith("Prefab:"))
             return this.readPrefabInstance(element, parent, index);
@@ -625,12 +761,18 @@ export class SceneGenerator extends MarkupGenerator
         for (const attribute of element.attributes.filter(candidate => "ExcludeOn" === candidate.name))
             this.error(attribute, "ExcludeOn is replaced by conditions: put the widget in <if TargetPlatform not \"Android\"> … <endif>.");
 
-        const node: WidgetNode = { element: element, type: element.name, schemaClass: schemaClass, name: name, member: this.memberOf(name), local: lowerFirst(name), parent: parent, index: index, children: [], parts: [], meshes: [] };
+        const node: WidgetNode = { element: element, type: element.name, schemaClass: schemaClass, name: name, member: this.memberOf(name), local: lowerFirst(name), parent: parent, index: index, children: [], parts: [], meshes: [], ...(isItem ? { isItem: true } : {}) };
         this._widgets.push(node);
         this._headers.add(headerName(schemaClass.header));
 
         for (const child of element.elements)
         {
+            if (child.guard && this.hasStateGuard(child.guard))
+            {
+                this.error(child, "A condition on the app's state only sets values, with <@Name …> on the scene beside its root Lasagna; it can't hold <" + child.name + "> here.");
+                continue;
+            }
+
             //A mesh of the model's file, <@Reel_Left>, set through the getter that takes its name
             if (child.name.startsWith("@"))
             {
@@ -649,9 +791,22 @@ export class SceneGenerator extends MarkupGenerator
                 continue;
             }
 
+            //The widgets the container adds without a place, a GraphHolder's graphs.
+            if ("Items" === child.name)
+            {
+                this.readItems(child, node);
+                continue;
+            }
+
             if (!schemaClass.container)
             {
                 this.error(child, child.name + " isn't a part of " + element.name + ".");
+                continue;
+            }
+
+            if (schemaClass.items && this.derivesFrom(child.name, schemaClass.items.base))
+            {
+                this.error(child, "A " + element.name + "'s " + schemaClass.items.base + "s go inside its <Items>: <Items><" + child.name + " …/></Items>.");
                 continue;
             }
 
@@ -670,6 +825,61 @@ export class SceneGenerator extends MarkupGenerator
         }
 
         return node;
+    }
+
+    //<Items> inside a container that adds some widgets without a place (@bechaml items). Each goes through that function, and derives from the class the tag names
+    private readItems(element: Element, owner: WidgetNode): void
+    {
+        const items = owner.schemaClass.items;
+
+        if (!items)
+        {
+            this.error(element, "A " + owner.type + " holds no <Items>.");
+            return;
+        }
+
+        for (const attribute of element.attributes)
+            this.error(attribute, "<Items> holds widgets, not values.");
+
+        if (element.value)
+            this.error(element.value, "<Items> holds widgets, not a value.");
+
+        for (const child of element.elements)
+        {
+            if (!this.derivesFrom(child.name, items.base))
+            {
+                this.error(child, "A " + owner.type + "'s <Items> holds " + items.base + "s, not a " + child.name + ".");
+                continue;
+            }
+
+            const widget = this.readWidget(child, owner, owner.children.length, true);
+
+            if (!widget)
+                continue;
+
+            owner.children.push(widget);
+        }
+    }
+
+    //Whether the class, or a class it derives from, is base. Line3dGraph derives from I3dGraph
+    private derivesFrom(type: string, base: string): boolean
+    {
+        const seen = new Set<string>();
+        const pending = [type];
+
+        for (let next = pending.pop(); undefined !== next; next = pending.pop())
+        {
+            if (base === next)
+                return true;
+
+            if (seen.has(next))
+                continue;
+
+            seen.add(next);
+            pending.push(...(this._schema.classes[next]?.bases ?? []).map(name => name.replace(/<.*>$/, "").replace(/^.*::/, "")));
+        }
+
+        return false;
     }
 
     //<@Reel_Left> inside a Model: the mesh's name, checked against the model file where Roux can read its names, and the
@@ -947,6 +1157,10 @@ export class SceneGenerator extends MarkupGenerator
             }));
         }
 
+        //The sources first, so what the widgets below are bound to has its size already
+        for (const source of this._sources)
+            statements.push(...this.sourceStatements(source));
+
         const sceneClass = this._schema.classes["Scene"];
 
         if (sceneClass)
@@ -972,7 +1186,233 @@ export class SceneGenerator extends MarkupGenerator
             { text: "    return;" });
 
         statements.push(...this.widgetBody(rootLasagna, consumed));
+
+        if (0 < this._stateOverrides.length)
+        {
+            statements.push(
+                { text: "" },
+                { text: "//The values the app's state picks, now and again whenever it changes" },
+                { text: "followStateConditions();" },
+                { text: "_scene->Connect_OnUpdate([this]() { followStateConditions(); }, false);" });
+        }
+
         return statements;
+    }
+
+    //Whether the guard, or one it sits in, is a branch of a condition on the app's state
+    private hasStateGuard(guard: Guard): boolean
+    {
+        for (let current: Guard | undefined = guard; current; current = current.outer)
+        {
+            if (isStateGuard(current))
+                return true;
+        }
+
+        return false;
+    }
+
+    //For each condition on the app's state. A function finding the branch that holds, one setting its values, and one
+    //checking them all once a frame, which sets a condition's branch again when it changes
+    private buildStateFunctions(): void
+    {
+        const groups = new Map<Branch, StateOverride[]>();
+
+        for (const override of this._stateOverrides)
+        {
+            const first = override.guard.earlier[0] ?? override.guard.branch;
+            groups.set(first, [...(groups.get(first) ?? []), override]);
+        }
+
+        const follow: Statement[] = [];
+        let index = 0;
+
+        for (const overrides of groups.values())
+        {
+            const branches = overrides.map(override => [...override.guard.earlier, override.guard.branch]).reduce((longest, list) => list.length > longest.length ? list : longest, [] as Branch[]);
+            const find: Statement[] = [];
+            let hasElse = false;
+
+            for (const [position, branch] of branches.entries())
+            {
+                if (!branch.condition)
+                {
+                    find.push({ text: "return " + position + ";", line: this.lineOf(branch) });
+                    hasElse = true;
+                    break;
+                }
+
+                const code = this.stateConditionCode(branch.condition);
+
+                if (undefined === code)
+                    return;
+
+                find.push({ text: "if(" + code + ")", line: this.lineOf(branch) }, { text: "    return " + position + ";" }, { text: "" });
+            }
+
+            if (!hasElse)
+                find.push({ text: "return " + branches.length + "; //none holds, so none sets anything." });
+
+            const apply: Statement[] = [];
+
+            for (const [position, branch] of branches.entries())
+            {
+                const own = overrides.filter(override => branch === override.guard.branch);
+
+                if (0 === own.length)
+                    continue;
+
+                apply.push({ text: "if(" + position + " == branch)" }, { text: "{" });
+
+                for (const override of own)
+                    apply.push(...this.stateOverrideStatements(override).map(statement => ({ ...statement, text: statement.text ? "    " + statement.text : statement.text })));
+
+                apply.push({ text: "}" }, { text: "" });
+            }
+
+            while (apply.length && "" === apply[apply.length - 1]?.text)
+                apply.pop();
+
+            this._stateFunctions.push(
+                { signature: "findStateBranch" + index + "() const", returnType: "u32", statements: find },
+                { signature: "applyStateBranch" + index + "(const u32 branch)", returnType: "void", statements: apply });
+            follow.push(
+                { text: "const u32 branch" + index + " { findStateBranch" + index + "() };" },
+                { text: "" },
+                { text: "if(branch" + index + " != _stateBranch" + index + ")" },
+                { text: "{" },
+                { text: "    _stateBranch" + index + " = branch" + index + ";" },
+                { text: "    applyStateBranch" + index + "(branch" + index + ");" },
+                { text: "}" });
+            index++;
+        }
+
+        this._stateConditionCount = index;
+
+        if (0 < index)
+            this._stateFunctions.push({ signature: "followStateConditions()", returnType: "void", statements: follow });
+    }
+
+    //What one <@Name …> in an app-state branch sets on its widget, through its member, which may be empty
+    private stateOverrideStatements(override: StateOverride): Statement[]
+    {
+        const widget = this._widgets.find(candidate => override.name === candidate.name);
+
+        if (!widget)
+        {
+            this.error(override.element, "The scene has no widget named " + override.name + ".");
+            return [];
+        }
+
+        if (override.element.value)
+            this.error(override.element.value, "<@" + override.name + "> holds values as attributes and parts as elements, not a value.");
+
+        const target = widget.member + "->";
+        const valueType = this.valueTypeOf(widget.schemaClass, widget.element, new Set<Attribute>());
+        const own = this.attributeStatements(widget.schemaClass, widget.type, override.element.attributes.filter(attribute => "Name" !== attribute.name), target, valueType);
+
+        for (const part of override.element.elements.filter(child => widget.schemaClass.parts[child.name]))
+            own.push(...this.partStatements(widget.schemaClass, part, target));
+
+        own.push(...this.structSetterStatements(widget.schemaClass, override.element.elements.filter(child => !widget.schemaClass.parts[child.name]), target));
+
+        if (0 === own.length)
+            return [];
+
+        const statements: Statement[] = [{ text: "if(" + widget.member + ")" }, { text: "{" }, ...own.map(statement => ({ ...statement, text: "    " + statement.text })), { text: "}" }];
+        return this.guardedBy([override.guard.outer], override.element, statements); //where the platform condition around it holds
+    }
+
+    //A condition on the app's state as C++: @Music.IsPlaying is True is _music.IsPlaying() == true
+    private stateConditionCode(condition: Condition): string | undefined
+    {
+        switch (condition.kind)
+        {
+            case "Logic":
+            {
+                const left = this.stateConditionCode(condition.left);
+                const right = this.stateConditionCode(condition.right);
+
+                if (undefined === left || undefined === right)
+                    return undefined;
+
+                switch (condition.operator)
+                {
+                    case "and":
+                        return "(" + left + " && " + right + ")";
+                    case "or":
+                        return "(" + left + " || " + right + ")";
+                    case "xor":
+                        return "(" + left + " != " + right + ")";
+                    case "nor":
+                        return "!(" + left + " || " + right + ")";
+                    case "nand":
+                        return "!(" + left + " && " + right + ")";
+                }
+
+                return undefined;
+            }
+            case "Comparison":
+            {
+                if ("is" !== condition.operator && "not" !== condition.operator)
+                {
+                    this.error(condition, "The app's state is compared with is or not: @Music.IsPlaying is True.");
+                    return undefined;
+                }
+
+                const left = this.stateOperandCode(condition.left);
+                const right = this.stateOperandCode(condition.right);
+
+                if (undefined === left || undefined === right)
+                    return undefined;
+
+                //The literal on the left, as the library writes comparisons: true == _music.IsPlaying()
+                const isRightLiteral = "true" === right || "false" === right;
+                return (isRightLiteral ? right : left) + ("is" === condition.operator ? " == " : " != ") + (isRightLiteral ? left : right);
+            }
+            case "Group":
+            {
+                const inner = this.stateConditionCode(condition.inner);
+                return undefined === inner ? undefined : "(" + inner + ")";
+            }
+            default:
+                this.error(condition, "A condition on the app's state compares a value with True or False: @Music.IsPlaying is True.");
+                return undefined;
+        }
+    }
+
+    //@Music.IsPlaying as _music.IsPlaying(), True as true
+    private stateOperandCode(operand: Operand): string | undefined
+    {
+        if ("Literal" === operand.kind && "boolean" === typeof operand.value)
+            return operand.value ? "true" : "false";
+
+        if ("Group" === operand.kind)
+            return this.stateConditionCode(operand);
+
+        if ("State" !== operand.kind)
+        {
+            this.error(operand, "A condition on the app's state compares a value with True or False: @Music.IsPlaying is True.");
+            return undefined;
+        }
+
+        const source = this._sources.find(candidate => operand.source === candidate.name);
+
+        if (!source)
+        {
+            this.error(operand, "The scene holds nothing named " + operand.source + ".");
+            return undefined;
+        }
+
+        const value = source.schemaClass.values?.[operand.value];
+
+        if (!value || "bool" !== value.type)
+        {
+            const names = Object.entries(source.schemaClass.values ?? {}).filter(([, entry]) => "bool" === entry.type).map(([name]) => name);
+            this.error(operand, "<" + source.element.name + "> has no " + operand.value + " to read here" + (names.length ? ": " + names.join(", ") + "." : "."));
+            return undefined;
+        }
+
+        return source.member + "." + value.getter + "()";
     }
 
     //A widget's setup: it's added to its parent, then given its values, parts, signals and widgets.
@@ -980,29 +1420,31 @@ export class SceneGenerator extends MarkupGenerator
     {
         const parent = widget.parent as WidgetNode;
         const container = parent.schemaClass.container;
+        const items = widget.isItem ? parent.schemaClass.items : undefined; //an item takes no place.
         const line = this.lineOf(widget.element);
         const consumed = new Set<Attribute>([...widget.element.attributes.filter(attribute => "Name" === attribute.name || "ExcludeOn" === attribute.name), ...(this._takenByParent.get(widget) ?? [])]);
-        const placement = this.placementArgument(widget, consumed);
+        const placement = items ? "" : this.placementArgument(widget, consumed);
 
         if (widget.prefab)
             return container && undefined !== placement ? this.prefabInstanceStatements(widget, widget.prefab, placement, consumed) : [];
 
         //A container adding one kind of widget builds it itself, its constructor's values included: AddRadioButton(name, index)
-        const constructor = container?.widget ? "" : this.constructorArguments(widget, consumed);
+        const buildsItself = !items && container?.widget;
+        const constructor = buildsItself ? "" : this.constructorArguments(widget, consumed);
+        const add = items ? items.add + "<" + widget.schemaClass.cpp + ">" : !container ? undefined : container.widget ? container.add : container.add + "<" + widget.schemaClass.cpp + ">";
 
-        if (!container || undefined === placement || undefined === constructor)
+        if (!add || undefined === placement || undefined === constructor)
             return [];
 
-        const add = container.widget ? container.add : container.add + "<" + widget.schemaClass.cpp + ">";
         const addLine = (built: WidgetNode, used: Set<Attribute>): Statement[] =>
         {
-            const builtPlacement = built === widget ? placement : this.placementArgument(built, used);
-            const builtConstructor = built === widget ? constructor : container.widget ? "" : this.constructorArguments(built, used);
+            const builtPlacement = built === widget || items ? placement : this.placementArgument(built, used);
+            const builtConstructor = built === widget ? constructor : buildsItself ? "" : this.constructorArguments(built, used);
 
             if (undefined === builtPlacement || undefined === builtConstructor)
                 return [];
 
-            const callArguments = [JSON.stringify(widget.name), builtPlacement, ...(builtConstructor ? [builtConstructor] : [])];
+            const callArguments = [JSON.stringify(widget.name), ...(builtPlacement ? [builtPlacement] : []), ...(builtConstructor ? [builtConstructor] : [])];
             return [{ text: widget.member + " = " + parent.local + "." + add + "(" + callArguments.join(", ") + ");", line: line }];
         };
         const statements: Statement[] =
@@ -1415,6 +1857,24 @@ export class SceneGenerator extends MarkupGenerator
             return { lambda: ignoring + " { callWindowSlot(&RetroFuturaGUI::Window::" + slot.call + "); }", isAsync: false };
         }
 
+        //@Music.Play. A function of one of the scene's sources, as of a widget
+        const source = kind?.startsWith("@") && name ? this._sources.find(candidate => kind.slice(1) === candidate.name) : undefined;
+
+        if (source && name)
+        {
+            const slot = source.schemaClass.slots[name];
+            const callArguments = slot ? builtInArguments(slot.params) : undefined;
+
+            if (!slot || !callArguments)
+            {
+                const names = Object.entries(source.schemaClass.slots).filter(([, entry]) => builtInArguments(entry.params)).map(([slotName]) => slotName);
+                this.error(value, "<" + source.element.name + "> has no function " + name + (names.length ? ": " + names.join(", ") + "." : "."));
+                return undefined;
+            }
+
+            return { lambda: ignoring + " { " + source.member + "." + slot.call + "(" + callArguments.join(", ") + "); }", isAsync: false };
+        }
+
         //@Bars.StepUp: a function of one of the scene's widgets, a library method tagged @bechaml slot.
         if (kind?.startsWith("@") && name)
         {
@@ -1540,6 +2000,7 @@ export class SceneGenerator extends MarkupGenerator
             "#pragma once",
             "#include \"GeneratedScene.hpp\"",
             "#include \"WidgetReference.hpp\"",
+            ...(0 < this._stateConditionCount ? ["#include <limits>"] : []),
             ...[...this._headers].filter(header => !header.startsWith("<")).sort().map(header => "#include \"" + header + "\""),
             "",
             "namespace " + this._project.namespace,
@@ -1557,6 +2018,17 @@ export class SceneGenerator extends MarkupGenerator
             "    //Widgets, empty once the scene is gone."
         ];
 
+        //A source's member comes first. The widgets bound to it are the scene's, which goes after the members
+        if (0 < this._sources.length)
+        {
+            lines.splice(lines.length - 1, 0, "    //The scene's own objects, which its widgets may be bound to.");
+
+            for (const source of this._sources)
+                lines.splice(lines.length - 1, 0, "        " + source.schemaClass.cpp + " " + source.member + " {};");
+
+            lines.splice(lines.length - 1, 0, "");
+        }
+
         //A placed prefab's member is its struct, which holds a reference to each of its widgets (_volume._ButtonUp). A name
         //used on several platforms is one member
         for (const widget of this._widgets.filter((candidate, index) => index === this._widgets.findIndex(first => first.name === candidate.name)))
@@ -1573,6 +2045,14 @@ export class SceneGenerator extends MarkupGenerator
                 lines.push("        " + (this._schema.classes[widget.schemaClass.namedPart?.type ?? ""]?.cpp ?? "") + "Reference " + mesh.member + " { nullptr };");
         }
 
+        if (0 < this._stateConditionCount)
+        {
+            lines.push("", "    //The branch of each condition on the app's state set last, none at first.");
+
+            for (let index = 0; index < this._stateConditionCount; index++)
+                lines.push("        u32 _stateBranch" + index + " { std::numeric_limits<u32>::max() };");
+        }
+
         if (0 < this._slots.size)
         {
             lines.push("", "    //Slots, which the scene's class overrides.");
@@ -1582,6 +2062,14 @@ export class SceneGenerator extends MarkupGenerator
         }
 
         lines.push("", "    private:", "        void build() override;");
+
+        if (0 < this._stateFunctions.length)
+        {
+            lines.push("", "    //The conditions on the app's state: the branch that holds, the values it sets, and checking them once a frame.");
+
+            for (const stateFunction of this._stateFunctions)
+                lines.push("        " + stateFunction.returnType + " " + stateFunction.signature + ";");
+        }
 
         const setups = this._widgets.filter((widget, index) => widget.parent && index === this._widgets.findIndex(first => first.name === widget.name));
 
@@ -1661,6 +2149,15 @@ export class SceneGenerator extends MarkupGenerator
             writer.write("void " + name + "::" + setup.name + "()");
             writer.write("{");
             writer.writeAll(setup.statements, "    ");
+            writer.write("}");
+        }
+
+        for (const stateFunction of this._stateFunctions)
+        {
+            writer.write("");
+            writer.write(stateFunction.returnType + " " + name + "::" + stateFunction.signature);
+            writer.write("{");
+            writer.writeAll(stateFunction.statements, "    ");
             writer.write("}");
         }
 

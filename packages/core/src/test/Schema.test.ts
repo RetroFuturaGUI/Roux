@@ -87,11 +87,23 @@ const library: AstNode[] =
                 kind: "CXXRecordDecl", name: "Lasagna", tagUsed: "class", completeDefinition: true, inner:
                 [
                     isPublic,
-                    { kind: "FunctionTemplateDecl", name: "AddWidget", inner: [{ kind: "TemplateTypeParmDecl", name: "T" }, method("AddWidget", "T *(std::string_view, const CellPlacement &)", [["name", "std::string_view"], ["placement", "const CellPlacement &"]])] }
+                    { kind: "FunctionTemplateDecl", name: "AddWidget", inner: [{ kind: "TemplateTypeParmDecl", name: "T" }, method("AddWidget", "T *(std::string_view, const CellPlacement &)", [["name", "std::string_view"], ["placement", "const CellPlacement &"]])] },
+                    { kind: "FunctionTemplateDecl", name: "AddWidget", inner: [{ kind: "TemplateTypeParmDecl", name: "T" }, { kind: "TemplateTypeParmDecl", name: "Args" }, method("AddWidget", "T *(std::string_view, Args &&...)", [["name", "std::string_view"], ["args", "Args &&..."]], comment("items Button"))] }
                 ]
             },
             { kind: "CXXRecordDecl", name: "Unused", tagUsed: "class", completeDefinition: true, inner: [isPublic, method("SetValue", "void (int)", [["value", "int"]])] },
-            { kind: "CXXRecordDecl", name: "MessagePopup", tagUsed: "class", completeDefinition: true, inner: [comment("popup Message Warning Error")] }
+            { kind: "CXXRecordDecl", name: "MessagePopup", tagUsed: "class", completeDefinition: true, inner: [comment("popup Message Warning Error")] },
+            {
+                kind: "CXXRecordDecl", name: "AudioPlayback", tagUsed: "class", completeDefinition: true, inner:
+                [
+                    comment("source Audio"),
+                    isPublic,
+                    method("OpenAudioFile", "bool (std::string_view)", [["filePath", "std::string_view"]], comment("setter", "name File")),
+                    method("StartPlaying", "bool ()", [], comment("slot", "name Play")),
+                    method("GetFrequencyBands", "std::span<const f32> () const", [], comment("value")),
+                    method("GetEngine", "ma_engine *()", [])
+                ]
+            }
         ]
     },
     {
@@ -124,7 +136,7 @@ test("keeps what the generator may call: widgets with what they inherit, their p
 {
     const { classes, enums, problems } = buildSchema(library, source);
 
-    assert.deepEqual(Object.keys(classes), ["Background", "Button", "CellPlacement", "Lasagna", "MessagePopup"], "Unused is reached by nothing");
+    assert.deepEqual(Object.keys(classes), ["AudioPlayback", "Background", "Button", "CellPlacement", "Lasagna", "MessagePopup"], "Unused is reached by nothing");
     assert.deepEqual(enums["PlatformBridge::Fonts::Slant"], { cpp: "PlatformBridge::Fonts::Slant", header: "../PlatformBridge/Fonts.hpp", values: ["Roman"] });
     assert.equal(enums["ColorState"]?.cpp, "RetroFuturaGUI::ColorState");
 
@@ -145,10 +157,18 @@ test("keeps what the generator may call: widgets with what they inherit, their p
     assert.deepEqual(background?.setters["Font"]?.[0]?.defaults, { size: "16" });
     assert.deepEqual(Object.keys(background?.setters ?? {}), ["Colors", "Font", "Width"], "no internal setter, no StyleKey one");
 
-    assert.deepEqual(classes["Lasagna"]?.container, { add: "AddWidget", placement: "CellPlacement" });
+    assert.deepEqual(classes["Lasagna"]?.container, { add: "AddWidget", placement: "CellPlacement" }, "the overload for items doesn't take the placed one's place");
+    assert.deepEqual(classes["Lasagna"]?.items, { add: "AddWidget", base: "Button" });
     assert.deepEqual(classes["CellPlacement"], { cpp: "RetroFuturaGUI::CellPlacement", header: "Widgets/Button.hpp", role: "placement", bases: [], parts: {}, setters: {}, signals: {}, slots: {}, fields: { Row: { member: "_Row", type: "uSize" } }, constructorArgs: [] });
     assert.deepEqual(classes["MessagePopup"]?.popupScopes, ["Message", "Warning", "Error"]);
-    assert.deepEqual(problems, ["Background::SetWidth: @bechaml frobnicate isn't one of group, default, name, internal, slot, children, setter, add, named."]);
+
+    const audio = classes["AudioPlayback"];
+    assert.equal(audio?.role, "source", "a source is kept for the element its tag names");
+    assert.equal(audio?.element, "Audio");
+    assert.deepEqual(audio?.values, { FrequencyBands: { getter: "GetFrequencyBands", type: "std::span<const f32>" } }, "only the getter tagged value");
+    assert.deepEqual(audio?.setters["File"], [{ call: "OpenAudioFile", params: [{ name: "filePath", type: "std::string_view" }] }]);
+    assert.deepEqual(audio?.slots["Play"], { call: "StartPlaying", params: [] });
+    assert.deepEqual(problems, ["Background::SetWidth: @bechaml frobnicate isn't one of group, default, name, internal, slot, children, setter, add, named, items, value."]);
 });
 
 //A field as Clang writes it, with its initializer: { 1.0f } is an InitListExpr around the literal.

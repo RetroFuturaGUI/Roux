@@ -23,7 +23,7 @@ export async function schemaFile(folder: string): Promise<string>
 }
 
 //The library's folders whose headers the schema reads; every class the generator may call is declared in them.
-const schemaFolders = ["Widgets", "Scenes", "Styling"];
+const schemaFolders = ["Widgets", "Scenes", "Styling", "MediaPlayback", "Misc"];
 
 //The window models' own folders. Each holds what one platform's windows are made of (GLFW's native handles, Android's
 //app glue), included only by that model's sources, so the other platforms can't read them and no markup calls into them.
