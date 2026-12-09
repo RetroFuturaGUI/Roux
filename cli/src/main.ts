@@ -14,7 +14,7 @@ Commands:
   serve [--project <folder>] [--port <number>] [--no-open] [--vscode]
                                         Opens Roux in the browser, on this computer only. The project is the
                                         nearest folder up with a Project.bechaml, else with a CMakeLists.txt.
-                                        --vscode: for VS Code's Simple Browser instead, until the extension exists
+                                        --vscode: for VS Code's Simple Browser instead, to try Roux without the extension
   core --stdio [--project <folder>]      The core alone, for an IDE plugin: one JSON-RPC message per line on stdin, its
                                         answers and events, one per line, on stdout
   check [<file or folder>...]           Reports the errors in .bechaml files (in the current folder when none is named)

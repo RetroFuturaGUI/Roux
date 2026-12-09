@@ -19,13 +19,16 @@ function schemaClass(cpp: string, header: string, role: SchemaClass["role"], res
 async function testSchema(libraryFolder: string): Promise<Schema>
 {
     const colors = { call: "SetColors", params: [{ name: "colors", type: "std::span<const glm::vec4>" }, { name: "state", type: "ColorState", isState: true }] };
+    const glyphJitter = { call: "SetGlyphJitter", params: [{ name: "jitter", type: "GlyphJitter" }, { name: "state", type: "ColorState", isState: true }] };
 
     return {
         schemaVersion: schemaVersion,
         headersHash: await headersHash(path.join(libraryFolder, "source")),
         enums:
         {
-            ColorState: { cpp: "RetroFuturaGUI::ColorState", header: "OpenGlHelpers/IncludeHelper.hpp", values: ["Enabled", "Hover", "Clicked"] },
+            ColorState: { cpp: "RetroFuturaGUI::ColorState", header: "OpenGlHelpers/IncludeHelper.hpp", values: ["Enabled", "Hover", "Clicked", "Selected"] },
+            Axis: { cpp: "RetroFuturaGUI::Axis", header: "OpenGlHelpers/IncludeHelper.hpp", values: ["X", "Y"], isMask: true },
+            JitterModes: { cpp: "RetroFuturaGUI::JitterModes", header: "OpenGlHelpers/IncludeHelper.hpp", values: ["None", "Move", "Scale", "Rotate"], isMask: true },
             TransitionProperty: { cpp: "RetroFuturaGUI::TransitionProperty", header: "Animation/Transition.hpp", values: ["Colors", "CornerRadii", "Size"], isMask: true },
             Easing: { cpp: "RetroFuturaGUI::Easing", header: "Animation/Transition.hpp", values: ["Linear", "EaseOut", "EaseInOut"] },
             BorderEdge: { cpp: "RetroFuturaGUI::BorderEdge", header: "Rectangles/Frame.hpp", values: ["Top", "Bottom"] },
@@ -164,20 +167,37 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                     String: [{ call: "SetString", params: [{ name: "string", type: "std::string_view" }, { name: "emitSignal", type: "bool" }] }],
                     FontSize: [{ call: "SetFontSize", params: [{ name: "size", type: "f32" }, { name: "sizeUnit", type: "FontSizeUnit" }], group: ["FontSize", "FontUnit"], defaults: { sizeUnit: "Pixels" } }],
                     Colors: [colors],
-                    Image: [{ call: "SetImage", params: [{ name: "path", type: "std::string_view" }] }]
+                    Image: [{ call: "SetImage", params: [{ name: "path", type: "std::string_view" }] }],
+                    GlyphJitter: [glyphJitter]
                 }
             }),
             Background: schemaClass("Background", "Widgets/Parts/Background.hpp", "part", { parts: { Glow: { getter: "GetGlow", type: "Glow" } }, setters: { GlassNoise: [{ call: "SetGlassNoise", params: [{ name: "noise", type: "GlassNoise" }] }], Gaps: [{ call: "SetGaps", params: [{ name: "gaps", type: "std::span<const BorderGap>" }] }], PathFill: [{ call: "SetImagePathFill", params: [{ name: "name", type: "std::string_view" }, { name: "fill", type: "SvgPathFill" }] }], Colors: [colors], CornerRadii: [{ call: "SetCornerRadii", params: [{ name: "radii", type: "glm::vec4" }] }], Image: [{ call: "SetImage", params: [{ name: "imagePath", type: "std::string_view" }] }] } }),
             Flavor: schemaClass("Flavor", "Styling/Flavor.hpp", "flavor",
             {
-                parts: { Background: { getter: "GetBackground", type: "FlavorPart" } },
+                parts: { Background: { getter: "GetBackground", type: "FlavorPart" }, Text: { getter: "GetText", type: "FlavorPart" } },
                 setters:
                 {
                     Size: [{ call: "SetSize", params: [{ name: "size", type: "glm::vec3" }] }],
                     Transition: [{ call: "SetTransition", params: [{ name: "properties", type: "TransitionProperty" }, { name: "transition", type: "Transition" }] }]
                 }
             }),
-            FlavorPart: schemaClass("FlavorPart", "Styling/Flavor.hpp", "part", { parts: { Glow: { getter: "GetGlow", type: "FlavorEffect" } }, setters: { Colors: [colors], CornerRadii: [{ call: "SetCornerRadii", params: [{ name: "radii", type: "glm::vec4" }] }] } }),
+            FlavorPart: schemaClass("FlavorPart", "Styling/Flavor.hpp", "part", { parts: { Glow: { getter: "GetGlow", type: "FlavorEffect" } }, setters: { Colors: [colors], CornerRadii: [{ call: "SetCornerRadii", params: [{ name: "radii", type: "glm::vec4" }] }], GlyphJitter: [glyphJitter] } }),
+            GlyphJitter: schemaClass("GlyphJitter", "Fonts/GlyphJitter.hpp", "struct",
+            {
+                fields:
+                {
+                    Modes: { member: "_Modes", type: "JitterModes", default: "\"None\"" },
+                    AxisMovement: { member: "_AxisMovement", type: "Axis", default: "{ \"X\", \"Y\" }" },
+                    AxisScale: { member: "_AxisScale", type: "Axis", default: "{ \"X\", \"Y\" }" },
+                    ScaleXYIndividually: { member: "_ScaleXYIndividually", type: "bool", default: "False" },
+                    MoveRange: { member: "_MoveRange", type: "f32", default: "2.0" },
+                    ScaleRange: { member: "_ScaleRange", type: "f32", default: "0.05" },
+                    RotateRange: { member: "_RotateRange", type: "f32", default: "4.0" },
+                    Interval: { member: "_Interval", type: "std::chrono::milliseconds", default: "166" },
+                    Smooth: { member: "_IsSmooth", type: "bool", default: "False" },
+                    Easing: { member: "_Easing", type: "Easing", default: "\"EaseInOut\"" }
+                }
+            }),
             FlavorEffect: schemaClass("FlavorEffect", "Styling/Flavor.hpp", "part", { parts: { Flash: { getter: "GetFlash", type: "Flash" } }, setters: { Width: [{ call: "SetWidth", params: [{ name: "value", type: "f32" }] }] } }),
             MotionRun: schemaClass("MotionRun", "Animation/Motion.hpp", "struct", { fields: { From: { member: "_From", type: "f32", default: "0.0" }, To: { member: "_To", type: "f32", default: "0.0" }, Speed: { member: "_Speed", type: "f32", default: "0.0" }, Repeat: { member: "_RepeatCount", type: "uSize", default: "0" }, Easing: { member: "_Easing", type: "Easing", default: "\"Linear\"" }, Alternate: { member: "_Alternate", type: "bool", default: "False" } } }),
             WidgetFollow: schemaClass("WidgetFollow", "Animation/Motion.hpp", "struct", { fields: { Widget: { member: "_Widget", type: "std::string", default: "{ }" }, Offset: { member: "_Offset", type: "glm::vec3", default: "0.0" } } }),
@@ -781,7 +801,7 @@ test("writes a widget's motions, those of a state too, and the widget it follows
         assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message), ["No widget is named Nobody."]);
 
         writeFileSync(markup, menuScene.replace(background, background + "\n            <RotateZ:Pressed From=0.0 To=8.0 Speed=40.0/>\n            <Follow:Hover Widget=@Fixed/>"));
-        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message), ["Pressed isn't a color state: Enabled, Hover, Clicked.", "Follow has no color states."]);
+        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message), ["Pressed isn't a color state: Enabled, Hover, Clicked, Selected.", "Follow has no color states."]);
     }
     finally
     {
@@ -846,6 +866,73 @@ test("registers an Aesthetic's entries by widget type, AnyWidget and popup type,
             "No Aesthetic is named Sleek: Shiny.",
             "The Aesthetic is named Shiny, but its file Sleek.bechaml: the two have to match."
         ].sort());
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("generates a text's glyph jitter per state, and checks its states, ranges, switches and where a flavor sets it", async () =>
+{
+    const folder = await sceneProject();
+    const text = "<Text String=\"OK\" FontSize=20.0 Colors:Hover=#FF000080/>";
+    const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+    const flavors = path.join(folder, "source", "code", "Flavors", "Looks.bechaml");
+
+    try
+    {
+        writeFileSync(markup, menuScene.replace(text, [
+            "<Text String=\"OK\">",
+            "                <GlyphJitter Modes={ \"Move\", \"Rotate\" } AxisMovement={ \"Y\" } MoveRange=3.0/>",
+            "                <GlyphJitter:Hover Modes={ } Interval=100 Smooth Easing=\"EaseOut\"/>",
+            "            </Text>"].join("\n")));
+        assert.deepEqual((await generateProject(folder)).problems, []);
+
+        const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        assert.ok(setup.includes("GetText().SetGlyphJitter(RetroFuturaGUI::GlyphJitter { ._Modes = RetroFuturaGUI::JitterModes::Move | RetroFuturaGUI::JitterModes::Rotate, ._AxisMovement = RetroFuturaGUI::Axis::Y, "
+            + "._AxisScale = RetroFuturaGUI::Axis::X | RetroFuturaGUI::Axis::Y, ._ScaleXYIndividually = false, ._MoveRange = 3.0f, ._ScaleRange = 0.05f, ._RotateRange = 4.0f, "
+            + "._Interval = std::chrono::milliseconds(166), ._IsSmooth = false, ._Easing = RetroFuturaGUI::Easing::EaseInOut }, RetroFuturaGUI::ColorState::Enabled);"), "the defaults fill what the element leaves out");
+        assert.ok(setup.includes("._Modes = RetroFuturaGUI::JitterModes::None,"), "no modes is none");
+        assert.ok(setup.includes("._Interval = std::chrono::milliseconds(100), ._IsSmooth = true, ._Easing = RetroFuturaGUI::Easing::EaseOut }, RetroFuturaGUI::ColorState::Hover);"));
+
+        writeFileSync(markup, menuScene.replace(text, [
+            "<Text String=\"OK\">",
+            "                <GlyphJitter:Selected Modes={ \"Move\" }/>",
+            "                <GlyphJitter MoveRange=-1.0 Interval=0 Easing=\"Linear\" ScaleXYIndividually AxisScale={ \"X\" }/>",
+            "            </Text>"].join("\n")));
+        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.severity + ": " + problem.message).sort(),
+        [
+            "error: A glyph jitter has the states Enabled, Disabled, Hover, Clicked; Selected shows Enabled's.",
+            "error: Interval takes the milliseconds from one pose to the next, above 0.",
+            "error: MoveRange reaches either way, so it takes no negative number.",
+            "warning: Easing shapes a smooth glide only: add Smooth, or leave Easing out.",
+            "warning: ScaleXYIndividually matters with both scale axes only: AxisScale={ \"X\", \"Y\" }.",
+            "warning: Without Modes the glyphs don't jitter: Modes={ \"Move\", \"Scale\", \"Rotate\" }."
+        ]);
+
+        writeFileSync(markup, menuScene);
+        mkdirSync(path.dirname(flavors), { recursive: true });
+        writeFileSync(flavors, [
+            "<Flavors>",
+            "    <Flavor Name=\"Boil\">",
+            "        <Text><GlyphJitter:Hover Modes={ \"Scale\" }/></Text>",
+            "        <Background><GlyphJitter Modes={ \"Move\" }/></Background>",
+            "    </Flavor>",
+            "</Flavors>",
+            ""].join("\n"));
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems.map(problem => problem.message), ["Only a text's glyphs jitter: <GlyphJitter> goes in a flavor's Text, Title, RangeNumbers, Placeholder, Preview, not its Background."]);
+
+        writeFileSync(flavors, [
+            "<Flavors>",
+            "    <Flavor Name=\"Boil\">",
+            "        <Text><GlyphJitter:Hover Modes={ \"Scale\" }/></Text>",
+            "    </Flavor>",
+            "</Flavors>",
+            ""].join("\n"));
+        assert.deepEqual((await generateProject(folder)).problems, []);
+        assert.ok(read(folder, "source/generated/impl/Styles/Looks_flavors.cpp").includes("flavor.GetText().SetGlyphJitter(RetroFuturaGUI::GlyphJitter { ._Modes = RetroFuturaGUI::JitterModes::Scale,"));
     }
     finally
     {

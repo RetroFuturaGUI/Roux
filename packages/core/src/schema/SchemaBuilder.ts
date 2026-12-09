@@ -333,6 +333,7 @@ function initializerValue(node: AstNode | undefined): string | undefined
 
             return 1 === inner.length ? initializerValue(inner[0]) : undefined;
         case "ImplicitCastExpr":
+        case "ExprWithCleanups": //around a class's constructor. std::chrono::milliseconds { 166 }
         case "ConstantExpr":
         case "ParenExpr":
         case "MaterializeTemporaryExpr":
@@ -344,7 +345,7 @@ function initializerValue(node: AstNode | undefined): string | undefined
             return String(node.value);
         case "FloatingLiteral":
         {
-            const text = String(node.value);
+            const text = shortestFloat(String(node.value));
             return /[.eE]/.test(text) ? text : text + ".0";
         }
         case "UnaryOperator":
@@ -354,9 +355,56 @@ function initializerValue(node: AstNode | undefined): string | undefined
         }
         case "DeclRefExpr":
             return "EnumConstantDecl" === node.referencedDecl?.kind && node.referencedDecl.name ? JSON.stringify(node.referencedDecl.name) : undefined;
+        case "CXXOperatorCallExpr":
+        case "CallExpr":
+            return maskInitializerValue(node);
         default:
             return undefined;
     }
+}
+
+//The shortest number reading back as the same 32-bit float, as the header wrote it. Clang prints 0.05f as 0.0500000007
+function shortestFloat(text: string): string
+{
+    const value = Number(text);
+
+    for (let digits = 1; Number.isFinite(value) && 9 >= digits; ++digits)
+    {
+        const shorter = Number(value.toPrecision(digits));
+
+        if (Math.fround(shorter) === Math.fround(value))
+            return String(shorter);
+    }
+
+    return text;
+}
+
+//A mask's names joined by its operator |, as the list markup writes them: Axis::X | Axis::Y is { "X", "Y" }. Undefined for
+//any other call
+function maskInitializerValue(node: AstNode): string | undefined
+{
+    const [callee, ...operands] = node.inner ?? [];
+    let reference: AstNode | undefined = callee; //the callee, under its casts
+
+    while (reference && "DeclRefExpr" !== reference.kind)
+        reference = reference.inner?.[0];
+
+    if ("operator|" !== reference?.referencedDecl?.name || 2 !== operands.length)
+        return undefined;
+
+    const names: string[] = [];
+
+    for (const operand of operands)
+    {
+        const value = initializerValue(operand);
+
+        if (undefined === value)
+            return undefined;
+
+        names.push(...(value.startsWith("{") ? value.slice(1, -1).split(",").map(name => name.trim()).filter(Boolean) : [value]));
+    }
+
+    return "{ " + names.join(", ") + " }";
 }
 
 function parameterOf(node: AstNode): SchemaParameter

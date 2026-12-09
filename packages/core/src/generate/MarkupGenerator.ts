@@ -68,6 +68,8 @@ export class ConversionError extends Error
 export const cppKeywords = new Set(["alignas", "alignof", "and", "asm", "auto", "bool", "break", "case", "catch", "char", "class", "const", "consteval", "constexpr", "constinit", "continue", "decltype", "default", "delete", "do", "double", "else", "enum", "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "nullptr", "operator", "or", "private", "protected", "public", "register", "requires", "return", "short", "signed", "sizeof", "static", "struct", "switch", "template", "this", "throw", "true", "try", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "while", "xor"]);
 
 const growingGlowOwners = new Set(["RetroFuturaGUI::Border", "RetroFuturaGUI::Background", "RetroFuturaGUI::FlavorPart"]); //a flavor's part may style a border's or a background's glow.
+const jitteringFlavorParts = new Set(["Text", "Title", "RangeNumbers", "Placeholder", "Preview"]); //a flavor's parts styling a WidgetText, whose glyphs jitter; a table's don't
+const jitterStates = new Set(["Enabled", "Disabled", "Hover", "Clicked"]);
 const isEmitSignal = (parameter: SchemaParameter) => "emitSignal" === parameter.name && "bool" === parameter.type;
 
 //A parameter naming a file the library loads, such as SetImage(path) or an SvgImage's SvgImagePath
@@ -451,6 +453,9 @@ export abstract class MarkupGenerator
         {
             if (this.structSetterOf(partClass, child.name))
             {
+                if ("GlyphJitter" === child.name.split(":")[0])
+                    this.checkGlyphJitter(child, element.name, partClass);
+
                 structElements.push(child);
                 continue;
             }
@@ -694,6 +699,50 @@ export abstract class MarkupGenerator
             if (0 < sectionStepCount && !find(name))
                 this.error(element, "This <Flash> has " + section + ", so it needs " + name + " in milliseconds.");
         }
+    }
+
+    //A glyph jitter's states, ranges and switches have to make sense together (.bechaml/Plan.md 2.14). partName is the part
+    //holding it, which in a flavor may be any of its parts
+    private checkGlyphJitter(element: Element, partName: string, partClass: SchemaClass): void
+    {
+        const find = (name: string) => element.attributes.find(attribute => name === attribute.name);
+        const state = element.name.split(":")[1] ?? "Enabled";
+
+        if ("RetroFuturaGUI::FlavorPart" === partClass.cpp && !jitteringFlavorParts.has(partName))
+            this.error(element, "Only a text's glyphs jitter: <GlyphJitter> goes in a flavor's " + [...jitteringFlavorParts].join(", ") + ", not its " + partName + ".");
+
+        if (!jitterStates.has(state))
+            this.error(element, "A glyph jitter has the states " + [...jitterStates].join(", ") + "; " + state + " shows Enabled's.");
+
+        if (!find("Modes"))
+            this.report(element, "warning", "Without Modes the glyphs don't jitter: Modes={ \"Move\", \"Scale\", \"Rotate\" }.");
+
+        const interval = find("Interval")?.value;
+
+        if ("Integer" === interval?.kind && 0 >= interval.value)
+            this.error(interval, "Interval takes the milliseconds from one pose to the next, above 0.");
+
+        for (const name of ["MoveRange", "ScaleRange", "RotateRange"])
+        {
+            const range = find(name)?.value;
+
+            if (("Integer" === range?.kind || "Float" === range?.kind) && 0 > range.value)
+                this.error(range, name + " reaches either way, so it takes no negative number.");
+        }
+
+        const smooth = find("Smooth");
+        const isSmooth = undefined !== smooth && (!smooth.value || ("Bool" === smooth.value.kind && smooth.value.value));
+        const easing = find("Easing");
+
+        if (easing && !isSmooth)
+            this.report(easing, "warning", "Easing shapes a smooth glide only: add Smooth, or leave Easing out.");
+
+        const individually = find("ScaleXYIndividually");
+        const axes = find("AxisScale")?.value;
+        const axisNames = "List" === axes?.kind ? axes.items.map(item => "String" === item.kind ? item.value : "") : undefined;
+
+        if (individually && axisNames && !(axisNames.includes("X") && axisNames.includes("Y")))
+            this.report(individually, "warning", "ScaleXYIndividually matters with both scale axes only: AxisScale={ \"X\", \"Y\" }.");
     }
 
     //A struct written with every field named, in their order: what the element gives, else the field's default.
@@ -1420,6 +1469,13 @@ export abstract class MarkupGenerator
             {
                 if ("String" !== name.kind || !enumeration.values.includes(name.value))
                     throw new ConversionError(name, "This takes " + (enumeration.isMask ? "a list of " : "one of ") + enumeration.values.map(entry => "\"" + entry + "\"").join(", ") + ".");
+            }
+
+            //{ } is none, where the mask has a None: Modes={ } turns a glyph jitter off
+            if (0 === names.length && enumeration.isMask && enumeration.values.includes("None"))
+            {
+                this._headers.add(headerName(enumeration.header));
+                return enumeration.cpp + "::None";
             }
 
             if (0 === names.length)

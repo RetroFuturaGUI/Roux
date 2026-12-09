@@ -54,15 +54,15 @@ npm run watch         rebuilds on every change
 that unlocks the page. `--project <folder>` picks the project; without it, Roux opens the nearest folder up with a
 `Project.bechaml`, else the nearest with a `CMakeLists.txt` (from `Roux/`, that's the project Roux is a submodule of).
 
-Inside VS Code, until the extension exists: `npm run serve -- --vscode`, then Ctrl+Shift+P, "Simple Browser: Show", and
-paste the printed address. `--vscode` lets VS Code's pages frame Roux and gives it a cookie that a frame keeps. Without
+To try a change inside VS Code without packaging the extension: `npm run serve -- --vscode`, then Ctrl+Shift+P, "Simple
+Browser: Show", and paste the printed address. `--vscode` lets VS Code's pages frame Roux and gives it a cookie that a frame keeps. Without
 it, Simple Browser shows a refused page.
 
 | Folder | What it is |
 |---|---|
 | `packages/protocol` | The JSON-RPC messages, methods and events between the UI and the core |
-| `packages/core` | The core: the JSON-RPC server, the Setup checks, the .bechaml parser in `src/bechaml`, the build runner in `src/build` and the generator in `src/generate` (Project.cmake and the CMakeLists.txt regions so far) |
+| `packages/core` | The core: the JSON-RPC server, the Setup checks, the .bechaml parser in `src/bechaml`, the build runner in `src/build` and the generator in `src/generate` (Project.cmake, the CMakeLists.txt regions, and the C++ of the scenes, prefabs, windows, flavors and Aesthetics) |
 | `packages/ui/src` | The webview UI, plain HTML, CSS and JavaScript. It talks to the core only through `HostBridge` (`bridge.js`). Opened as a file, it is the mockup with fake data |
-| `cli` | `roux check \| generate \| build \| run \| serve`; `check`, `generate` and `serve` exist so far |
+| `cli` | `roux serve \| core \| check \| generate \| schema \| build \| run`; all but `build` and `run` exist so far. `schema` reads RetroFuturaGUI's headers into the Schema.json that `generate` checks markup against, so run it after changing them |
 | `hosts/vscode` | The VS Code extension. `npm run package` there writes the `.vsix` for a release; raise its `version` first |
 | `hosts/jetbrains` | The JetBrains plugin (Kotlin, Gradle). It highlights `.bechaml` markup and starts the core as `roux core --stdio` with Node, finding Roux as the project's `Roux/` submodule for now. Name an installed IDE in `local.properties` (`rouxIde=C:/Program Files/JetBrains/CLion 2026.3.0.1`) and set `JAVA_HOME` to its `jbr` folder; then `gradlew buildPlugin` writes `build/distributions/roux-jetbrains-<version>.zip`, and `gradlew runIde` tries it in a sandbox of that IDE |

@@ -177,6 +177,18 @@ function field(name: string, type: string, initializer: AstNode | undefined, ...
     return { kind: "FieldDecl", name: name, type: { qualType: type }, inner: [...rest, ...(initializer ? [{ kind: "InitListExpr", inner: [initializer] }] : [])] };
 }
 
+//An enum value, as an initializer names it: Axis::X
+function enumValue(name: string): AstNode
+{
+    return { kind: "DeclRefExpr", referencedDecl: { kind: "EnumConstantDecl", name: name } };
+}
+
+//A mask's operator | between two values, as Clang writes the call: the operator under its cast, then the operands
+function maskCall(left: AstNode, right: AstNode): AstNode
+{
+    return { kind: "CXXOperatorCallExpr", inner: [{ kind: "ImplicitCastExpr", inner: [{ kind: "DeclRefExpr", referencedDecl: { kind: "FunctionDecl", name: "operator|" } }] }, left, right] };
+}
+
 test("keeps slots, children setters and the structs constructors and children take, with their fields' names and defaults", () =>
 {
     const bar: AstNode[] =
@@ -204,8 +216,14 @@ test("keeps slots, children setters and the structs constructors and children ta
                                 field("_FlexSizing", "FlexSizing", { kind: "DeclRefExpr", referencedDecl: { kind: "EnumConstantDecl", name: "Fixed" } }),
                                 field("_Width", "f32", { kind: "FloatingLiteral", value: "1" }),
                                 field("_Offset", "f32", { kind: "UnaryOperator", opcode: "-", inner: [{ kind: "FloatingLiteral", value: "0.5" }] }),
+                                field("_Range", "f32", { kind: "FloatingLiteral", value: "0.0500000007" }),
                                 field("_IsWindowDrag", "bool", { kind: "CXXBoolLiteralExpr", value: false }),
-                                field("_Callback", "Callback", { kind: "CallExpr" })
+                                field("_Callback", "Callback", { kind: "CallExpr" }),
+                                field("_Axes", "Axis", maskCall(maskCall(enumValue("X"), enumValue("Y")), enumValue("Z"))),
+                                field("_Interval", "std::chrono::milliseconds",
+                                {
+                                    kind: "ExprWithCleanups", inner: [{ kind: "CXXConstructExpr", inner: [{ kind: "MaterializeTemporaryExpr", inner: [{ kind: "ImplicitCastExpr", inner: [{ kind: "IntegerLiteral", value: "166" }] }] }] }]
+                                })
                             ]
                         },
                         { kind: "FunctionTemplateDecl", name: "AddWidget", inner: [{ kind: "TemplateTypeParmDecl", name: "T" }, method("AddWidget", "T *(std::string_view, const uSize)", [["name", "std::string_view"], ["index", "const uSize"]])] },
@@ -246,8 +264,11 @@ test("keeps slots, children setters and the structs constructors and children ta
         FlexSizing: { member: "_FlexSizing", type: "FlexSizing", default: "\"Fixed\"" },
         Width: { member: "_Width", type: "f32", default: "1.0" },
         Offset: { member: "_Offset", type: "f32", default: "-0.5" },
+        Range: { member: "_Range", type: "f32", default: "0.05" },
         IsWindowDrag: { member: "_IsWindowDrag", type: "bool", default: "False" },
-        Callback: { member: "_Callback", type: "Callback" }
+        Callback: { member: "_Callback", type: "Callback" },
+        Axes: { member: "_Axes", type: "Axis", default: "{ \"X\", \"Y\", \"Z\" }" },
+        Interval: { member: "_Interval", type: "std::chrono::milliseconds", default: "166" }
     });
 
     assert.equal(classes["AxisDefinition"]?.role, "struct", "Lasagna's constructor takes it");
