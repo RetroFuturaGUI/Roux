@@ -76,7 +76,10 @@ export class Core
             if (undefined !== params.device && "string" !== typeof params.device)
                 throw new InvalidParamsError("build.setTarget's device is a device's id.");
 
-            return this._build.setTarget(params.platform, params.buildType, params.device);
+            if (undefined !== params.runAsAdmin && "boolean" !== typeof params.runAsAdmin)
+                throw new InvalidParamsError("build.setTarget's runAsAdmin is true or false.");
+
+            return this._build.setTarget(params.platform, params.buildType, params.device, params.runAsAdmin);
         });
 
         this.server.register("build.start", params =>

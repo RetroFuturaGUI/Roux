@@ -46,6 +46,23 @@ test("writes a Project edit in place and refuses an invalid one", () =>
     assert.deepEqual(editProject(document, { key: "appSettings", value: "App\\App.bechaml" }), { message: "Paths use /, not \\." });
 });
 
+test("reads and writes whether the program requires administrator rights", () =>
+{
+    const document = parseBechaml(fixture("Project.bechaml"));
+    assert.equal(readProject(document).values.requireAdministrator, false); //missing reads as False
+
+    assert.ok(isProjectEdit({ key: "requireAdministrator", value: true }));
+    assert.ok(!isProjectEdit({ key: "requireAdministrator", value: "True" }));
+
+    const result = editProject(document, { key: "requireAdministrator", value: true });
+    assert.ok("text" in result);
+    assert.ok(result.text.includes("    <RequireAdministrator>True</RequireAdministrator>\n"));
+
+    const { values, problems } = readProject(parseBechaml(result.text));
+    assert.deepEqual(problems, []);
+    assert.equal(values.requireAdministrator, true);
+});
+
 test("gives a newly ticked platform a block named after it, with the defaults", () =>
 {
     const result = editProject(parseBechaml(fixture("Project.bechaml")), { key: "platforms", value: ["Windows", "Linux", "Wii", "macOS"] });

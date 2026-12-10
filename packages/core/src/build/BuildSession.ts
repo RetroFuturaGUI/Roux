@@ -5,6 +5,7 @@ import path from "node:path";
 import type { BuildState, BuildStep, BuildTarget, Events, LogLine, ProjectValues, StepStatus, TargetDevice } from "@retrofuturagui/roux-protocol";
 import { defaultAbi, findAndroidSdk, isAppRunning, listDevices, minimumApiLevel, startEmulator, tripletOf } from "./AndroidDevices.js";
 import { generateNeed, generateProject } from "../generate/Generator.js";
+import { isSharedLibrary } from "../generate/ProjectCMake.js";
 import { hostPlatform } from "../project/Catalog.js";
 import type { MachineEnvironment } from "../setup/Environment.js";
 import { commandLine } from "../setup/Fixes.js";
@@ -102,7 +103,7 @@ export class BuildSession
         return { target: target, steps: buildSteps.map(step => ({ ...this._steps.get(step) ?? idleStep(step) })), isRunning: this._isRunning };
     }
 
-    async setTarget(platform: string, buildType: string, device?: string): Promise<BuildState>
+    async setTarget(platform: string, buildType: string, device?: string, runAsAdmin?: boolean): Promise<BuildState>
     {
         const { folder } = await this._context();
 
@@ -118,7 +119,7 @@ export class BuildSession
         if (device && !this._androidDevices.some(candidate => candidate.id === device))
             throw new Error(device + " isn't connected anymore: refresh the devices.");
 
-        const message = await writeBuildTarget(folder, platform, buildType, device);
+        const message = await writeBuildTarget(folder, platform, buildType, device, runAsAdmin);
 
         if (message)
             throw new Error(message);
@@ -199,7 +200,7 @@ export class BuildSession
         const { folder, values } = await this._context();
         const host = hostPlatform(this._environment.platform);
         const platforms = values && 0 < values.platforms.length ? values.platforms : [host];
-        const saved = folder ? await readBuildTarget(folder) : { platform: "", buildType: "", device: "" };
+        const saved = folder ? await readBuildTarget(folder) : { platform: "", buildType: "", device: "", runAsAdmin: false };
         const platform = platforms.includes(saved.platform) ? saved.platform : platforms.includes(host) ? host : platforms[0] ?? host;
         const buildType = buildTypes.includes(saved.buildType) ? saved.buildType : "Debug";
         const settings = values?.platformSettings[platform];
@@ -211,6 +212,11 @@ export class BuildSession
         const chosen = devices.find(device => device.id === saved.device && device.isReady) ?? devices.find(device => device.isReady);
         const abi = chosen?.abi || defaultAbi;
         const buildFolder = "build/" + platform.replace(/[^A-Za-z0-9]+/g, "") + (isAndroid ? "-" + abi.replace(/[^A-Za-z0-9_]+/g, "") : "") + "-" + buildType;
+
+        //A program that asks Windows for administrator rights won't start without them, so Run always gives them. A library
+        //(another language's app) has no manifest of its own
+        const isWindows = "Windows" === platform && "win32" === this._environment.platform;
+        const adminRequired = isWindows && Boolean(values?.requireAdministrator) && !(settings && isSharedLibrary(settings));
 
         let unavailable = "";
 
@@ -230,7 +236,9 @@ export class BuildSession
             summary: [platform, language, isAndroid ? "NDK Clang" : settings?.compiler, chosen?.label, buildFolder].filter(Boolean).join(" · "),
             unavailable: unavailable,
             devices: devices,
-            device: chosen?.id ?? ""
+            device: chosen?.id ?? "",
+            runAsAdmin: adminRequired || (saved.runAsAdmin && "win32" === this._environment.platform),
+            adminRequired: adminRequired
         };
     }
 
@@ -531,8 +539,30 @@ export class BuildSession
         }
 
         //Run from the program's folder, where the build copies its resources and where RetroFuturaGUI.ini is kept.
-        const code = await this.execute("run", executable.file, [], path.dirname(executable.file), this._environment.variables, path.dirname(executable.file), true);
+        const folder = path.dirname(executable.file);
+
+        if (target.runAsAdmin && "win32" === this._environment.platform)
+            return this.runElevatedWindows(executable.file, folder);
+
+        const code = await this.execute("run", executable.file, [], folder, this._environment.variables, folder, true);
         return this.finishProcess("run", code, code => "exited with code " + code);
+    }
+
+    //Starts the program with administrator rights on Windows. A non-elevated process can't do that itself, so it asks
+    //PowerShell to, which raises the User Account Control prompt. The elevated program runs at a higher level than Roux, so
+    //its output can't come back here (it shows in the program's own window) and Stop can't reach it
+    private async runElevatedWindows(executable: string, folder: string): Promise<boolean>
+    {
+        this.log("run", { text: "Running as administrator. Windows asks for permission; the program's output shows in its own window, not here, and Stop won't reach it.", severity: "note" });
+
+        //PowerShell's exit code is the program's, or 1223 (ERROR_CANCELLED) when permission is refused
+        const script =
+            "try { $p = Start-Process -FilePath " + powerShellString(executable) +
+            " -WorkingDirectory " + powerShellString(folder) +
+            " -Verb RunAs -PassThru -Wait -ErrorAction Stop; exit $p.ExitCode }" +
+            " catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1223 }";
+        const code = await this.execute("run", "powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], folder, this._environment.variables, folder);
+        return this.finishProcess("run", code, code => 1223 === code ? "permission refused" : "exited with code " + code);
     }
 
     //Android's Run. Starts the chosen emulator when it doesn't run yet, installs the APK the build packed, starts the app, and
@@ -771,6 +801,12 @@ export class BuildSession
 function idleStep(step: BuildStep): StepStatus
 {
     return { step: step, state: "idle", summary: "", startedAt: 0, endedAt: 0 };
+}
+
+//A string PowerShell reads back as itself. single-quoted, with each single quote doubled
+function powerShellString(text: string): string
+{
+    return "'" + text.replace(/'/g, "''") + "'";
 }
 
 //Ends a process and everything it started: ninja's compilers, a program's helper processes.

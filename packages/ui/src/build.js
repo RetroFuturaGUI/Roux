@@ -491,7 +491,23 @@ function showServedState(state)
 
     fillBuildPlatforms();
     fillBuildDevices();
+    fillBuildAdmin();
     showSteps();
+}
+
+//Windows only. whether Run starts the program with administrator rights. Always, when the project's program needs them
+function fillBuildAdmin()
+{
+    const field = document.getElementById("build-admin-field");
+    field.hidden = !servedTarget || "Windows" != servedTarget.platform;
+
+    if (field.hidden)
+        return;
+
+    const box = document.getElementById("build-admin");
+    box.checked = Boolean(servedTarget.runAsAdmin);
+    box.disabled = isRunning || Boolean(servedTarget.adminRequired);
+    document.getElementById("build-admin-required").hidden = !servedTarget.adminRequired;
 }
 
 //Android's devices, when the target is Android. The chosen one selected. A phone that hasn't allowed USB debugging is listed but can't be chosen
@@ -600,11 +616,13 @@ async function setServedTarget()
     {
         const deviceField = document.getElementById("build-device-field");
         const device = document.getElementById("build-device").value;
+        const adminField = document.getElementById("build-admin-field");
         const state = await HostBridge.request("build.setTarget",
             {
                 platform: document.getElementById("build-platform").value,
                 buildType: document.getElementById("build-type").value,
-                ...(!deviceField.hidden && device ? { device: device } : {})
+                ...(!deviceField.hidden && device ? { device: device } : {}),
+                ...(!adminField.hidden ? { runAsAdmin: document.getElementById("build-admin").checked } : {})
             });
 
         for (const step of buildSteps)
@@ -646,6 +664,7 @@ if (HostBridge.isAvailable)
     document.getElementById("build-type").addEventListener("change", setServedTarget);
     document.getElementById("build-device").addEventListener("change", setServedTarget);
     document.getElementById("build-device-refresh").addEventListener("click", setServedTarget); //setTarget lists the devices again
+    document.getElementById("build-admin").addEventListener("change", setServedTarget);
 
     //The ticked platforms come from Project.bechaml, which the Project tab may have changed meanwhile.
     for (const tab of document.getElementsByClassName("tablinks"))

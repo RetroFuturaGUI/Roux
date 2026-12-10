@@ -128,6 +128,7 @@ export interface ProjectValues
     platforms: string[];
     platformSettings: Record<string, PlatformSettings>;
     allowNonRoyaltyFreeCodecs: boolean;
+    requireAdministrator: boolean; //Windows only
     features: string[];
     appSettings: string;
     startWindow: string;
@@ -175,7 +176,7 @@ export type ProjectEdit =
     | { key: "name" | "identifier" | "version" | "cmakeVersion" | "appSettings" | "startWindow" | "license"; value: string }
     | { key: "removedSlots"; value: RemovedSlots }
     | { key: "platforms" | "features" | "assets" | "authors"; value: string[] }
-    | { key: "allowNonRoyaltyFreeCodecs"; value: boolean }
+    | { key: "allowNonRoyaltyFreeCodecs" | "requireAdministrator"; value: boolean }
     | { key: "platform"; platform: string; value: PlatformSettings };
 
 export type AppEdit =
@@ -236,6 +237,8 @@ export interface BuildTarget
     unavailable: string; //why this computer can't build the target; empty when it can.
     devices: TargetDevice[]; //for a platform that runs on a device (Android). Where Run can start the app. Empty otherwise
     device: string;          //the chosen device's id, "" for none
+    runAsAdmin: boolean;     //Run starts the program with administrator rights (Windows). Off by default
+    adminRequired: boolean;  //the project's program needs administrator rights (Windows), so Run always starts it with them
 }
 
 export interface BuildState
@@ -284,7 +287,7 @@ export interface Methods
     "app.create": { params: Record<string, never>; result: ProjectSnapshot };
     "app.edit": { params: { edit: AppEdit }; result: EditAnswer };
     "build.load": { params: Record<string, never>; result: { state: BuildState; logs: Partial<Record<BuildStep, LogLine[]>> } };
-    "build.setTarget": { params: { platform: string; buildType: string; device?: string }; result: BuildState }; //lists the devices again
+    "build.setTarget": { params: { platform: string; buildType: string; device?: string; runAsAdmin?: boolean }; result: BuildState }; //lists the devices again
     "build.start": { params: { steps: BuildStep[] }; result: { isStarted: boolean; message: string } }; //runs on; events report it.
     "build.stop": { params: Record<string, never>; result: BuildState };
     "build.clean": { params: Record<string, never>; result: { state: BuildState; message: string } };

@@ -256,6 +256,10 @@ Rebuilt for other projects: none</pre>
                             <input id="project-cmake" value="3.16"/>
                             <span class="hint">For every platform. The chosen CMake (Setup) is 3.31.2.</span>
                         </div>
+                        <div class="field">
+                            <label><input type="checkbox" id="project-admin"/> Require administrator rights</label>
+                            <span class="hint">Windows only: the program asks for permission on every start and doesn't start without it.</span>
+                        </div>
                     </fieldset>
 
                     <fieldset>
@@ -481,6 +485,11 @@ Rebuilt for other projects: none</pre>
                             <select id="build-device"></select>
                             <button type="button" id="build-device-refresh">Refresh</button>
                             <span class="hint" id="build-device-hint"></span>
+                        </div>
+                        <div class="field" id="build-admin-field" hidden>
+                            <label><input type="checkbox" id="build-admin"/> Run as administrator</label>
+                            <span class="hint">Windows asks for permission on Run; the program's output shows in its own window, not here.</span>
+                            <span class="hint" id="build-admin-required" hidden>Always on: the project requires administrator rights (Project tab).</span>
                         </div>
                     </fieldset>
 

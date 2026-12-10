@@ -39,16 +39,23 @@ test("keeps the build target in Project.user.bechaml", async () =>
 
     try
     {
-        assert.deepEqual(await readBuildTarget(folder), { platform: "", buildType: "", device: "" });
+        assert.deepEqual(await readBuildTarget(folder), { platform: "", buildType: "", device: "", runAsAdmin: false });
         assert.equal(await writeBuildTarget(folder, "Windows", "Release"), "");
-        assert.deepEqual(await readBuildTarget(folder), { platform: "Windows", buildType: "Release", device: "" });
+        assert.deepEqual(await readBuildTarget(folder), { platform: "Windows", buildType: "Release", device: "", runAsAdmin: false });
         assert.equal(readFileSync(path.join(folder, "Project.user.bechaml"), "utf8"), "<ProjectUser>\n    <BuildType>\"Release\"</BuildType>\n    <ActivePlatform>\"Windows\"</ActivePlatform>\n</ProjectUser>\n");
 
         //An Android build's device is kept too, and stays when only the build type changes
         assert.equal(await writeBuildTarget(folder, "Android", "Debug", "avd:test"), "");
-        assert.deepEqual(await readBuildTarget(folder), { platform: "Android", buildType: "Debug", device: "avd:test" });
+        assert.deepEqual(await readBuildTarget(folder), { platform: "Android", buildType: "Debug", device: "avd:test", runAsAdmin: false });
         assert.equal(await writeBuildTarget(folder, "Android", "Release"), "");
         assert.equal((await readBuildTarget(folder)).device, "avd:test");
+
+        //The run-as-administrator choice is kept, and written as a bechaml boolean
+        assert.equal(await writeBuildTarget(folder, "Windows", "Debug", undefined, true), "");
+        assert.equal((await readBuildTarget(folder)).runAsAdmin, true);
+        assert.match(readFileSync(path.join(folder, "Project.user.bechaml"), "utf8"), /<RunAsAdministrator>True<\/RunAsAdministrator>/);
+        assert.equal(await writeBuildTarget(folder, "Windows", "Debug", undefined, false), "");
+        assert.equal((await readBuildTarget(folder)).runAsAdmin, false);
 
         writeFileSync(path.join(folder, "Project.user.bechaml"), "<ProjectUser>\n    <BuildType>Release</BuildType>\n</ProjectUser>\n");
         assert.match(await writeBuildTarget(folder, "Windows", "Debug"), /has errors, so it isn't written over/);

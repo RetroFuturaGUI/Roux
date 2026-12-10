@@ -224,6 +224,7 @@ function showProjectValues(values, relativePath)
         box.checked = values.features.includes(box.value);
 
     document.getElementById("project-codecs").checked = values.allowNonRoyaltyFreeCodecs;
+    document.getElementById("project-admin").checked = values.requireAdministrator;
     document.getElementById("project-removedslots").value = values.removedSlots;
     showEntries("project-authors", values.authors, "authors");
     showEntries("project-assets", values.assets, "assets");
@@ -463,6 +464,9 @@ function wireProjectForm()
 
     const codecs = document.getElementById("project-codecs");
     codecs.addEventListener("change", () => sendProjectEdit({ key: "allowNonRoyaltyFreeCodecs", value: codecs.checked }, codecs, false));
+
+    const admin = document.getElementById("project-admin");
+    admin.addEventListener("change", () => sendProjectEdit({ key: "requireAdministrator", value: admin.checked }, admin, false));
 
     const features = document.getElementById("project-features");
     features.addEventListener("change", () =>

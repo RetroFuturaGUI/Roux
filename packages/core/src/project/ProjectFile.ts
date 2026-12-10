@@ -41,7 +41,14 @@ function platformPath(platform: string): ElementPath
     return [{ name: platform, after: platformNames }];
 }
 
-const otherElements = ["AllowNonRoyaltyFreeCodecs"];
+const otherElements = ["AllowNonRoyaltyFreeCodecs", "RequireAdministrator"];
+
+//The settings that are a plain True or False
+const boolElements: Record<"allowNonRoyaltyFreeCodecs" | "requireAdministrator", string> =
+{
+    allowNonRoyaltyFreeCodecs: "AllowNonRoyaltyFreeCodecs",
+    requireAdministrator: "RequireAdministrator"
+};
 
 //An element at the top that's no setting and no platform, such as a misspelled <Windws>.
 function isUnknownElement(name: string): boolean
@@ -91,7 +98,8 @@ export function readProject(document: Document): { values: ProjectValues; proble
         cmakeVersion: text("cmakeVersion", "\"3.16\""),
         platforms: list("platforms", "{ \"Windows\" }"),
         platformSettings: platformSettings,
-        allowNonRoyaltyFreeCodecs: reader.bool(root && findChild(root, { name: "AllowNonRoyaltyFreeCodecs" })),
+        allowNonRoyaltyFreeCodecs: reader.bool(root && findChild(root, { name: boolElements.allowNonRoyaltyFreeCodecs })),
+        requireAdministrator: reader.bool(root && findChild(root, { name: boolElements.requireAdministrator })),
         features: list("features", "{ \"Video\" }"),
         appSettings: text("appSettings", "\"App/App.bechaml\""),
         startWindow: text("startWindow", "\"source/code/Windows/MainWindow.bechaml\""),
@@ -173,6 +181,7 @@ export function projectEditMistake(edit: ProjectEdit): string
             return undefined === twice ? "" : twice + " is listed twice.";
         }
         case "allowNonRoyaltyFreeCodecs":
+        case "requireAdministrator":
             return "";
         case "platform":
             return platformSettingsMistake(edit.platform, edit.value);
@@ -222,7 +231,7 @@ export function isProjectEdit(edit: unknown): edit is ProjectEdit
     if (Object.hasOwn(listElements, key))
         return isStringList(value);
 
-    if ("allowNonRoyaltyFreeCodecs" === key)
+    if (Object.hasOwn(boolElements, key))
         return "boolean" === typeof value;
 
     if ("platform" !== key || !("platform" in edit) || "string" !== typeof edit.platform)
@@ -261,7 +270,8 @@ export function editProject(document: Document, edit: ProjectEdit): { text: stri
             editor.setValue([{ name: listElements[edit.key] }], formatList(edit.value.map(formatString)));
             break;
         case "allowNonRoyaltyFreeCodecs":
-            editor.setValue([{ name: "AllowNonRoyaltyFreeCodecs" }], formatBool(edit.value));
+        case "requireAdministrator":
+            editor.setValue([{ name: boolElements[edit.key] }], formatBool(edit.value));
             break;
         case "platform":
             writePlatformSettings(editor, edit.platform, edit.value);
@@ -313,6 +323,7 @@ export function newProjectText(folderName: string, platform: string, removedSlot
         "        <Compiler>" + formatString(settings.compiler) + "</Compiler>",
         "    </" + platform + ">",
         "    <AllowNonRoyaltyFreeCodecs>False</AllowNonRoyaltyFreeCodecs>",
+        "    <RequireAdministrator>False</RequireAdministrator>",
         "    <Features>{ }</Features>",
         "    <AppSettings>" + formatString(defaultAppSettingsPath) + "</AppSettings>",
         "    <StartWindow>\"\"</StartWindow>",

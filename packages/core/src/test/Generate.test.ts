@@ -181,7 +181,7 @@ test("generates Project.cmake and CMakeLists.txt from Project.bechaml, then leav
         writeFileSync(path.join(folder, "source", "generated", ".hidden", "Old.cpp"), "");
 
         const result = await generateProject(folder);
-        assert.deepEqual(result.problems.map(problem => problem.severity + " " + problem.line + ": " + problem.message), ["warning 16: The asset folder Missing doesn't exist, so the build copies nothing from it."]);
+        assert.deepEqual(result.problems.map(problem => problem.severity + " " + problem.line + ": " + problem.message), ["warning 17: The asset folder Missing doesn't exist, so the build copies nothing from it."]);
         assert.deepEqual(result.written.map(written => path.relative(folder, written).split(path.sep).join("/")), ["source/generated/Project.cmake", "CMakeLists.txt"]);
 
         const projectCMake = readFileSync(path.join(folder, "source", "generated", "Project.cmake"), "utf8");
@@ -252,6 +252,24 @@ test("writes the ticked compiler flags for MSVC-like and GCC-like compilers, and
     const regions = cmakeRegions(values, files);
     assert.ok(regions.find(region => "target" === region.name)?.lines.includes("target_compile_options(\"App\" PRIVATE ${ROUX_COMPILE_OPTIONS})"));
     assert.deepEqual(regions.find(region => "library" === region.name)?.lines.slice(1, 3), ["add_compile_options(${ROUX_COMPILE_OPTIONS})", "add_subdirectory(\"${CMAKE_CURRENT_SOURCE_DIR}/RetroFuturaGUI\")"]);
+});
+
+test("asks Windows for administrator rights through the program's manifest, only when the project requires them", () =>
+{
+    const values = readProject(parseBechaml(newProjectText("App", "Windows"))).values;
+    const files = { sources: [], includeDirectories: [], assetFolders: [] };
+
+    assert.equal(values.requireAdministrator, false);
+    assert.ok(projectCMakeText(values, files).includes("set(ROUX_REQUIRE_ADMINISTRATOR OFF)"));
+    assert.ok(projectCMakeText({ ...values, requireAdministrator: true }, files).includes("set(ROUX_REQUIRE_ADMINISTRATOR ON)"));
+
+    //For the program only, not a library. MSVC's linker writes it, other compilers get a manifest resource
+    const lines = cmakeRegions(values, files).find(region => "target" === region.name)?.lines ?? [];
+    const start = lines.indexOf("    if(WIN32 AND ROUX_REQUIRE_ADMINISTRATOR)");
+    assert.ok(lines.indexOf("    add_executable(\"App\" ${ROUX_SOURCES})") < start);
+    assert.equal(lines[start + 2], "            target_link_options(\"App\" PRIVATE \"/MANIFESTUAC:level='requireAdministrator'\")");
+    assert.ok(lines.includes("        <requestedExecutionLevel level='requireAdministrator' uiAccess='false'/>"));
+    assert.ok(lines.includes("            target_sources(\"App\" PRIVATE \"${CMAKE_CURRENT_BINARY_DIR}/RequireAdministrator.rc\")"));
 });
 
 test("copies the assets in a target of their own, on every build after the program, not only when the program links", () =>
