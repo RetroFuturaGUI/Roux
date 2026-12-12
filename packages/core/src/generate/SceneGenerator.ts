@@ -1425,6 +1425,12 @@ export class SceneGenerator extends MarkupGenerator
         const consumed = new Set<Attribute>([...widget.element.attributes.filter(attribute => "Name" === attribute.name || "ExcludeOn" === attribute.name), ...(this._takenByParent.get(widget) ?? [])]);
         const placement = items ? "" : this.placementArgument(widget, consumed);
 
+        if (widget.prefab && !items && "" === placement)
+        {
+            this.error(widget.element, "A prefab is built into a container that places it, such as a Lasagna, not into a " + parent.type + " yet.");
+            return [];
+        }
+
         if (widget.prefab)
             return container && undefined !== placement ? this.prefabInstanceStatements(widget, widget.prefab, placement, consumed) : [];
 
@@ -1660,11 +1666,26 @@ export class SceneGenerator extends MarkupGenerator
         return statements;
     }
 
-    //Where the widget goes in its container: a Lasagna's CellPlacement, or a MenuBar's index.
+    //Where the widget goes in its container: a Lasagna's CellPlacement, or a MenuBar's index. "" in a ScrollView.
     protected placementArgument(widget: WidgetNode, consumed: Set<Attribute>): string | undefined
     {
         const parent = widget.parent as WidgetNode;
-        const placement = parent.schemaClass.container?.placement ?? "";
+        const container = parent.schemaClass.container;
+        const placement = container?.placement ?? "";
+
+        //A ScrollView stacks its widgets in the order they're written, so nothing places them in it
+        if (container && "" === placement)
+        {
+            const placementFields = Object.keys(this._schema.classes["CellPlacement"]?.fields ?? {});
+
+            for (const attribute of widget.element.attributes.filter(candidate => placementFields.includes(candidate.name) && !widget.schemaClass.setters[candidate.name]))
+            {
+                consumed.add(attribute);
+                this.error(attribute, "A " + parent.type + " stacks its widgets in the order they're written: " + attribute.name + " places nothing in it.");
+            }
+
+            return "";
+        }
 
         if (this._schema.classes[placement])
             return this.structLiteral(placement, widget.element, consumed);

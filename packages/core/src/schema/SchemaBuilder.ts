@@ -594,10 +594,15 @@ function toSchemaClass(raw: RawClass, role: SchemaRole, methods: RawMethod[], cl
             continue;
         }
 
-        //AddWidget<T>(name, placement, args…), or a Tab's AddPage<T>(name, title, args…), which places a page by its title
+        //AddWidget<T>(name, placement, args…), or a Tab's AddPage<T>(name, title, args…), which places a page by its title.
+        //A ScrollView's AddWidget<T>(name, args…) takes no place, its placement is "". It stacks its widgets in order
         if (("AddWidget" === method.name || "AddPage" === method.name) && method.template && method.params[1])
         {
-            container = { add: method.name, placement: baseName(method.params[1].type) };
+            const isPlaced = !/\.\.\.$/.test(method.params[1].type);
+
+            if (isPlaced || !container)
+                container = { add: method.name, placement: isPlaced ? baseName(method.params[1].type) : "" };
+
             continue;
         }
 

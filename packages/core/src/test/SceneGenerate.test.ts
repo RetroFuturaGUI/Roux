@@ -50,6 +50,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
             Lasagna: schemaClass("Lasagna", "Widgets/Containers/Lasagna.hpp", "widget", { constructorArgs: [{ name: "axisDefinition", type: "AxisDefinition" }], container: { add: "AddWidget", placement: "CellPlacement" } }),
             MenuBar: schemaClass("MenuBar", "Widgets/Containers/MenuBar.hpp", "widget", { container: { add: "AddWidget", placement: "uSize", children: { call: "SetFlexDefinition", type: "MenuBar::FlexDefinition" } } }),
             Tab: schemaClass("Tab", "Widgets/Containers/Tab.hpp", "widget", { container: { add: "AddPage", placement: "string_view" } }),
+            ScrollView: schemaClass("ScrollView", "Widgets/Containers/ScrollView.hpp", "widget", { container: { add: "AddWidget", placement: "" } }),
             Button: schemaClass("Button", "Widgets/Button.hpp", "widget",
             {
                 parts: { Text: { getter: "GetText", type: "WidgetText" }, Background: { getter: "GetBackground", type: "Background" } },
@@ -1078,6 +1079,47 @@ test("adds a RadioButtonGroup's buttons to its cells, styles their labels as par
 
         writeFileSync(markup, group("", "Rows=0"));
         assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message), ["This takes at least one track."]);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("stacks a ScrollView's widgets in order without a place, and points out a place written on one", async () =>
+{
+    const folder = await sceneProject();
+
+    try
+    {
+        const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+        const list = (inside: string) => menuScene.replace("    </Lasagna>", "        <ScrollView Name=\"List\" Row=0 Column=1>\n" + inside + "        </ScrollView>\n    </Lasagna>");
+        writeFileSync(markup, list(
+            "            <Button Name=\"First\" OnClick={ Slots.LoadScene(Scenes.OtherScene), Slots.UnloadScene(Scenes.MenuScene) }>\n" +
+            "                <Text String=\"First\"/>\n" +
+            "            </Button>\n" +
+            "            <if TargetPlatform not \"Android\">\n" +
+            "                <Button Name=\"Second\"/>\n" +
+            "            <endif>\n" +
+            "            <Label Name=\"Third\"/>\n"));
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+
+        const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        const first = setup.indexOf("_first = list.AddWidget<RetroFuturaGUI::Button>(\"First\");");
+        const second = setup.indexOf("_second = list.AddWidget<RetroFuturaGUI::Button>(\"Second\");");
+        const third = setup.indexOf("_third = list.AddWidget<RetroFuturaGUI::Label>(\"Third\");");
+        assert.ok(0 <= first && 0 <= second && 0 <= third, "each takes no place");
+        assert.ok(first < second && second < third, "in the order they're written, a condition's widget included");
+        assert.ok(setup.includes("_list = rootLasagna.AddWidget<RetroFuturaGUI::ScrollView>(\"List\", RetroFuturaGUI::CellPlacement { ._Row = 0, ._Column = 1"), "the ScrollView itself is placed");
+        assert.ok(setup.includes("first->GetText().SetString(\"First\", false);"));
+
+        writeFileSync(markup, list("            <Button Name=\"Placed\" Row=1 SizingMode=\"FIXED\"/>\n"));
+        assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message),
+        [
+            "A ScrollView stacks its widgets in the order they're written: Row places nothing in it.",
+            "A ScrollView stacks its widgets in the order they're written: SizingMode places nothing in it."
+        ]);
     }
     finally
     {

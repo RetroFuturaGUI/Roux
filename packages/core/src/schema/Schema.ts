@@ -2,7 +2,7 @@
 //headers. Names are the C++ ones within namespace RetroFuturaGUI; types are written as the headers write them, without a
 //parameter's top-level const and reference
 
-export const schemaVersion = 2;
+export const schemaVersion = 3;
 
 export interface SchemaParameter
 {
@@ -73,7 +73,8 @@ export interface SchemaClass
     slots: Record<string, SchemaSlot>; //likewise
     fields: Record<string, SchemaField>; //a struct's fields by .bechaml name: CellPlacement's Row
     constructorArgs: SchemaParameter[]; //a widget's after the parent window: an Image's path, a Lasagna's AxisDefinition
-    //A widget that builds widgets inside it: Lasagna's AddWidget and CellPlacement; a MenuBar's AddWidget takes an index
+    //A widget that builds widgets inside it: Lasagna's AddWidget and CellPlacement; a MenuBar's AddWidget takes an index. A
+    //ScrollView's takes no place, its placement is ""
     container?: { add: string; placement: string; children?: SchemaChildren; widget?: string }; //widget: the one type a container adds through its own @bechaml add function, AddRadioButton
     popupScopes?: string[]; //@bechaml popup: the StyleScope values a popup type styles under
     namedPart?: { getter: string; type: string }; //@bechaml named: Model's GetMesh(name), which <@Reel_Left> goes through

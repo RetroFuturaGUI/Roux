@@ -32,7 +32,7 @@ const library: AstNode[] =
     {
         kind: "NamespaceDecl", name: "RetroFuturaGUI", loc: { file: file("OpenGlHelpers/IncludeHelper.hpp") }, inner:
         [
-            { kind: "EnumDecl", name: "WidgetTypeID", inner: ["None", "Lasagna", "Button"].map(value => ({ kind: "EnumConstantDecl", name: value })) },
+            { kind: "EnumDecl", name: "WidgetTypeID", inner: ["None", "Lasagna", "Button", "ScrollView"].map(value => ({ kind: "EnumConstantDecl", name: value })) },
             { kind: "EnumDecl", name: "ColorState", inner: ["Enabled", "Hover"].map(value => ({ kind: "EnumConstantDecl", name: value })) }
         ]
     },
@@ -91,6 +91,13 @@ const library: AstNode[] =
                     { kind: "FunctionTemplateDecl", name: "AddWidget", inner: [{ kind: "TemplateTypeParmDecl", name: "T" }, { kind: "TemplateTypeParmDecl", name: "Args" }, method("AddWidget", "T *(std::string_view, Args &&...)", [["name", "std::string_view"], ["args", "Args &&..."]], comment("items Button"))] }
                 ]
             },
+            {
+                kind: "CXXRecordDecl", name: "ScrollView", tagUsed: "class", completeDefinition: true, bases: [{ access: "public", type: { qualType: "IWidget" } }], inner:
+                [
+                    isPublic,
+                    { kind: "FunctionTemplateDecl", name: "AddWidget", inner: [{ kind: "TemplateTypeParmDecl", name: "T" }, { kind: "TemplateTypeParmDecl", name: "Args" }, method("AddWidget", "T *(std::string_view, Args &&...)", [["name", "std::string_view"], ["args", "Args &&..."]])] }
+                ]
+            },
             { kind: "CXXRecordDecl", name: "Unused", tagUsed: "class", completeDefinition: true, inner: [isPublic, method("SetValue", "void (int)", [["value", "int"]])] },
             { kind: "CXXRecordDecl", name: "MessagePopup", tagUsed: "class", completeDefinition: true, inner: [comment("popup Message Warning Error")] },
             {
@@ -136,7 +143,7 @@ test("keeps what the generator may call: widgets with what they inherit, their p
 {
     const { classes, enums, problems } = buildSchema(library, source);
 
-    assert.deepEqual(Object.keys(classes), ["AudioPlayback", "Background", "Button", "CellPlacement", "Lasagna", "MessagePopup"], "Unused is reached by nothing");
+    assert.deepEqual(Object.keys(classes), ["AudioPlayback", "Background", "Button", "CellPlacement", "Lasagna", "MessagePopup", "ScrollView"], "Unused is reached by nothing");
     assert.deepEqual(enums["PlatformBridge::Fonts::Slant"], { cpp: "PlatformBridge::Fonts::Slant", header: "../PlatformBridge/Fonts.hpp", values: ["Roman"] });
     assert.equal(enums["ColorState"]?.cpp, "RetroFuturaGUI::ColorState");
 
@@ -159,6 +166,7 @@ test("keeps what the generator may call: widgets with what they inherit, their p
 
     assert.deepEqual(classes["Lasagna"]?.container, { add: "AddWidget", placement: "CellPlacement" }, "the overload for items doesn't take the placed one's place");
     assert.deepEqual(classes["Lasagna"]?.items, { add: "AddWidget", base: "Button" });
+    assert.deepEqual(classes["ScrollView"]?.container, { add: "AddWidget", placement: "" }, "an AddWidget taking only the constructor's values places nothing");
     assert.deepEqual(classes["CellPlacement"], { cpp: "RetroFuturaGUI::CellPlacement", header: "Widgets/Button.hpp", role: "placement", bases: [], parts: {}, setters: {}, signals: {}, slots: {}, fields: { Row: { member: "_Row", type: "uSize" } }, constructorArgs: [] });
     assert.deepEqual(classes["MessagePopup"]?.popupScopes, ["Message", "Warning", "Error"]);
 
