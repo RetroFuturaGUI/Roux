@@ -10,6 +10,7 @@
         <script src="project.js" defer></script>
         <script src="build.js" defer></script>
         <script src="assets.js" defer></script>
+        <script src="fonts.js" defer></script>
         <title>Roux</title>
     </head>
     <body>
@@ -517,15 +518,56 @@ Rebuilt for other projects: none</pre>
 
             <div id="Assets" class="tabcontent">
                 <h3>Assets</h3>
-                <!-- Served by Roux: the pictures in the project's asset folders and RetroFuturaGUI's premade Resources (assets.js). -->
-                <div class="build-actions">
-                    <button type="button" class="primary" id="assets-add">Add images…</button>
-                    <button type="button" id="assets-refresh">Refresh</button>
-                    <input type="file" id="assets-picker" multiple hidden/>
+                <div class="assets-views">
+                    <button type="button" class="assets-view active" data-view="assets-pictures">Pictures</button>
+                    <button type="button" class="assets-view" data-view="assets-fonts">Fonts</button>
                 </div>
-                <span class="hint" id="assets-hint">Opened as a file, the page has no project to show. Served by Roux, this tab shows the project's asset folders.</span>
-                <div class="file-status" id="assets-status" hidden></div>
-                <div id="assets-sections"></div>
+
+                <!-- Served by Roux: the pictures in the project's asset folders and RetroFuturaGUI's premade Resources (assets.js) -->
+                <div id="assets-pictures">
+                    <div class="build-actions">
+                        <button type="button" class="primary" id="assets-add">Add images…</button>
+                        <button type="button" id="assets-refresh">Refresh</button>
+                        <input type="file" id="assets-picker" multiple hidden/>
+                    </div>
+                    <span class="hint" id="assets-hint">Opened as a file, the page has no project to show. Served by Roux, this tab shows the project's asset folders.</span>
+                    <div class="file-status" id="assets-status" hidden></div>
+                    <div id="assets-sections"></div>
+                </div>
+
+                <!-- Served by Roux: the project's font files, the installed fonts and Google Fonts (fonts.js) -->
+                <div id="assets-fonts" hidden>
+                    <div class="build-actions">
+                        <div class="fonts-sources">
+                            <button type="button" class="fonts-source" data-source="installed">Installed</button>
+                            <button type="button" class="fonts-source" data-source="google">Google Fonts</button>
+                            <button type="button" class="fonts-source" data-source="project">Project</button>
+                        </div>
+                        <input type="search" id="fonts-search" placeholder="Search families" aria-label="Search families"/>
+                        <input type="search" id="fonts-covers" list="fonts-block-names" placeholder="Covers: Thai, Lao" aria-label="Unicode blocks the fonts cover" title="Unicode blocks, separated by commas: only the families drawing at least half of each stay"/>
+                        <datalist id="fonts-block-names"></datalist>
+                        <button type="button" id="fonts-refresh">Refresh</button>
+                    </div>
+                    <span class="hint" id="fonts-hint">Opened as a file, the page has no fonts to show. Served by Roux, this view lists the installed fonts, Google Fonts and the project's own.</span>
+                    <div class="file-status" id="fonts-status" hidden></div>
+                    <div class="fonts-loading" id="fonts-loading" role="status" aria-live="polite" hidden>
+                        <span class="spinner" aria-hidden="true"></span>
+                        <span id="fonts-loading-text"></span>
+                    </div>
+                    <ul class="font-list" id="fonts-list"></ul>
+                    <div class="build-actions">
+                        <button type="button" id="fonts-more" hidden>Show more</button>
+                    </div>
+                </div>
+
+                <dialog id="fonts-license">
+                    <p id="fonts-license-text"></p>
+                    <dl class="font-license" id="fonts-license-details"></dl>
+                    <div class="build-actions">
+                        <button type="button" value="export">Export anyway</button>
+                        <button type="button" value="cancel" class="primary">Cancel</button>
+                    </div>
+                </dialog>
 
                 <dialog id="assets-clash">
                     <p id="assets-clash-text"></p>

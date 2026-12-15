@@ -832,3 +832,315 @@ body
 {
     background-color: rgba(0, 0, 0, 0.5);
 }
+
+.assets-views,
+.fonts-sources
+{
+    display: flex;
+    gap: 0;
+    margin-bottom: 12px;
+}
+
+.fonts-sources
+{
+    margin-bottom: 0;
+}
+
+.assets-view,
+.build-actions .fonts-source
+{
+    background-color: var(--roux-field);
+    color: #ddd;
+    border: 1px solid var(--roux-border);
+    border-radius: 0;
+    padding: 6px 12px;
+    cursor: pointer;
+}
+
+.assets-view:first-child,
+.build-actions .fonts-source:first-child
+{
+    border-radius: 3px 0 0 3px;
+}
+
+.assets-view:last-child,
+.build-actions .fonts-source:last-child
+{
+    border-radius: 0 3px 3px 0;
+}
+
+.assets-view.active,
+.build-actions .fonts-source.active
+{
+    border-color: var(--roux-accent-border);
+    background-color: var(--roux-tab-active);
+}
+
+#fonts-search,
+#fonts-covers
+{
+    flex: 1 1 180px;
+    min-width: 0;
+    background-color: var(--roux-field);
+    color: #ddd;
+    border: 1px solid var(--roux-border);
+    border-radius: 3px;
+    padding: 4px 8px;
+}
+
+.fonts-loading
+{
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 12px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--roux-accent-border);
+    border-radius: 3px;
+    background-color: var(--roux-tab-active);
+}
+
+.fonts-loading[hidden]
+{
+    display: none;
+}
+
+.spinner
+{
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--roux-border);
+    border-top-color: var(--roux-accent);
+    border-radius: 50%;
+    animation: spin 800ms linear infinite;
+}
+
+@keyframes spin
+{
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce)
+{
+    .spinner
+    {
+        animation-duration: 3s;
+    }
+}
+
+.font-list
+{
+    list-style: none;
+    margin: 12px 0 0 0;
+    padding: 0;
+}
+
+.font-row
+{
+    display: grid;
+    grid-template-columns: minmax(120px, 180px) minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: start;
+    padding: 10px 6px;
+    border-bottom: 1px solid var(--roux-border);
+}
+
+.font-sample
+{
+    font-size: 30px;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+}
+
+.font-name
+{
+    font-weight: bold;
+    overflow-wrap: anywhere;
+}
+
+.font-detail
+{
+    margin-left: 8px;
+    color: var(--roux-muted);
+    font-weight: normal;
+    font-size: 0.9em;
+}
+
+.font-badge
+{
+    margin-left: 8px;
+    padding: 0 6px;
+    border: 1px solid var(--roux-accent-border);
+    border-radius: 8px;
+    color: var(--roux-accent-hover);
+    font-weight: normal;
+    font-size: 0.8em;
+}
+
+.font-badge.license-free
+{
+    border-color: var(--roux-ok);
+    color: var(--roux-ok);
+}
+
+.font-badge.license-unclear
+{
+    border-color: var(--roux-warning);
+    color: var(--roux-warning);
+}
+
+.font-badge.covers
+{
+    border-color: var(--roux-ok);
+    color: var(--roux-ok);
+}
+
+.font-styles
+{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    list-style: none;
+    margin: 6px 0;
+    padding: 0;
+}
+
+.font-styles li
+{
+    padding: 1px 6px;
+    border: 1px solid var(--roux-border);
+    border-radius: 3px;
+    background-color: var(--roux-field);
+    font-size: 0.85em;
+}
+
+.font-styles code
+{
+    margin-left: 6px;
+    color: var(--roux-muted);
+    font-family: Consolas, "DejaVu Sans Mono", monospace;
+}
+
+.font-blocks summary,
+.font-license-terms summary
+{
+    color: var(--roux-muted);
+    font-size: 0.9em;
+    cursor: pointer;
+}
+
+.font-block-list
+{
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 3px 8px;
+    list-style: none;
+    margin: 6px 0 0 0;
+    padding: 0;
+    font-size: 0.85em;
+}
+
+/* The bar under a block shows how much of it the font draws */
+.font-block-list li
+{
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 1px 4px 3px 4px;
+    background: linear-gradient(var(--roux-ok), var(--roux-ok)) no-repeat left bottom / var(--coverage) 2px, var(--roux-field);
+    border-radius: 2px;
+}
+
+.font-block-list li.partial
+{
+    background: linear-gradient(var(--roux-warning), var(--roux-warning)) no-repeat left bottom / var(--coverage) 2px, var(--roux-field);
+}
+
+.font-block-amount
+{
+    color: var(--roux-muted);
+    white-space: nowrap;
+}
+
+.font-actions
+{
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.font-actions button
+{
+    background-color: var(--roux-field);
+    color: #ddd;
+    border: 1px solid var(--roux-border);
+    border-radius: 3px;
+    padding: 3px 8px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.font-actions button:disabled
+{
+    color: var(--roux-muted);
+    cursor: default;
+}
+
+#fonts-license
+{
+    max-width: 640px;
+    background-color: var(--roux-field);
+    color: #ddd;
+    border: 1px solid var(--roux-border);
+    border-radius: 3px;
+}
+
+#fonts-license::backdrop
+{
+    background-color: rgba(0, 0, 0, 0.5);
+}
+
+.font-license
+{
+    max-height: 280px;
+    overflow: auto;
+    font-size: 0.9em;
+}
+
+.font-license-terms .font-license
+{
+    margin: 6px 0 0 0;
+    padding: 6px 8px;
+    border: 1px solid var(--roux-border);
+    border-radius: 3px;
+    background-color: var(--roux-field);
+}
+
+.font-license dt
+{
+    color: var(--roux-muted);
+}
+
+.font-license dd
+{
+    margin: 0 0 8px 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px)
+{
+    .font-row
+    {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .font-actions
+    {
+        flex-direction: row;
+        flex-wrap: wrap;
+    }
+}

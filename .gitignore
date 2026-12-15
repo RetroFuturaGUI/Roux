@@ -3,3 +3,4 @@ out/
 *.tsbuildinfo
 Plan.md
 dist/
+PlatformBridge/build/

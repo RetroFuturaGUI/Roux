@@ -105,7 +105,7 @@ export class AssetSession
             throw new InvalidParamsError(name + " isn't a picture the library loads: " + pictureExtensions.join(", ") + ".");
 
         await mkdir(path.join(this._folder, destination), { recursive: true });
-        const savedName = "replace" === onClash ? name : await this.freeName(destination, name);
+        const savedName = "replace" === onClash ? name : await freeName(path.join(this._folder, destination), name);
         const uploadId = randomUUID();
         const temporaryFile = path.join(os.tmpdir(), "roux-upload-" + uploadId);
         await writeFile(temporaryFile, Buffer.alloc(0));
@@ -152,21 +152,6 @@ export class AssetSession
     {
         const first = (await this._assetFolders())[0];
         return first ? first.replace(/\\/g, "/").replace(/\/+$/, "") + "/Images" : "";
-    }
-
-    //Logo.png, else Logo 2.png, Logo 3.png and on: the first name not taken.
-    private async freeName(destination: string, name: string): Promise<string>
-    {
-        const extension = path.extname(name);
-        const stem = name.slice(0, name.length - extension.length);
-
-        for (let number = 1; ; ++number)
-        {
-            const candidate = 1 === number ? name : stem + " " + number + extension;
-
-            if (!(await isFile(path.join(this._folder, destination, candidate))))
-                return candidate;
-        }
     }
 
     //Every picture in the folder and the folders inside it, with the reference markup names it by
@@ -248,7 +233,22 @@ export function reference(root: string, relative: string): string
     return 0 < dot && parts.every(isName) ? [root, ...parts].join(".") : JSON.stringify(relative);
 }
 
-async function isFile(file: string): Promise<boolean>
+//Logo.png, else Logo 2.png, Logo 3.png and so on. The first name not taken in the folder
+export async function freeName(folder: string, name: string): Promise<string>
+{
+    const extension = path.extname(name);
+    const stem = name.slice(0, name.length - extension.length);
+
+    for (let number = 1; ; ++number)
+    {
+        const candidate = 1 === number ? name : stem + " " + number + extension;
+
+        if (!(await isFile(path.join(folder, candidate))))
+            return candidate;
+    }
+}
+
+export async function isFile(file: string): Promise<boolean>
 {
     return (await stat(file).catch(() => undefined))?.isFile() ?? false;
 }

@@ -2,7 +2,8 @@
 rem Builds everything of Roux: the core, the CLI and the web version (npm run build), the VS Code extension's .vsix and
 rem the JetBrains plugin's .zip, both copied to dist\. The web version needs nothing more: roux serve serves the UI as it is.
 rem The JetBrains plugin needs an installed JetBrains IDE named in hosts\jetbrains\local.properties (rouxIde=<its folder>);
-rem without one it is skipped. Java comes from JAVA_HOME, else from that IDE's own runtime.
+rem without one it is skipped. It's built with that IDE's own runtime (its jbr), the Java it runs on. A JAVA_HOME
+rem naming another Java (an older JDK) can't compile it, so it's set to the IDE's for this script only
 setlocal
 cd /d "%~dp0" || goto failed
 
@@ -28,7 +29,7 @@ if not defined ROUX_IDE (
     echo Skipped: name an installed JetBrains IDE in hosts\jetbrains\local.properties, as rouxIde=^<its folder^>
     goto done
 )
-if not defined JAVA_HOME set "JAVA_HOME=%ROUX_IDE%\jbr"
+set "JAVA_HOME=%ROUX_IDE%\jbr"
 pushd hosts\jetbrains
 call .\gradlew.bat buildPlugin --no-daemon -q || (popd & goto failed)
 popd

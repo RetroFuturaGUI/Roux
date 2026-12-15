@@ -1,4 +1,8 @@
+import type { FontClash, FontSource } from "@retrofuturagui/roux-protocol";
 import { BuildSession, buildSteps, type BuildContext } from "./build/BuildSession.js";
+import { FontSession } from "./fonts/FontSession.js";
+import { GoogleFonts } from "./fonts/GoogleFonts.js";
+import { InstalledFonts, rouxFolder } from "./fonts/InstalledFonts.js";
 import { InvalidParamsError, JsonRpcServer } from "./JsonRpcServer.js";
 import { isAppEdit } from "./project/AppSettingsFile.js";
 import { AssetSession } from "./project/Assets.js";
@@ -18,7 +22,11 @@ export interface CoreOptions
     projectFolder?: string;
     machineFile?: string; //Machine.bechaml. The user's profile by default
     fixRunner?: FixRunner; //What runs fixes. Tests pass one that installs nothing
+    rouxFolder?: string; //where PlatformBridge is built to list the installed fonts. Roux's own folder by default
 }
+
+const fontSources: readonly string[] = ["project", "installed", "google"] satisfies FontSource[];
+const fontClashes: readonly string[] = ["replace", "keepBoth", "skip"] satisfies FontClash[];
 
 //Every method the UI can call, behind one JSON-RPC server. Hosts only carry its messages
 export class Core
@@ -27,6 +35,7 @@ export class Core
     private readonly _environment: MachineEnvironment;
     private readonly _project: ProjectSession | undefined;
     private readonly _assets: AssetSession | undefined;
+    private readonly _fonts: FontSession | undefined;
     private readonly _setup: SetupChecks;
     private readonly _build: BuildSession;
 
@@ -39,7 +48,11 @@ export class Core
         {
             const project = new ProjectSession(options.projectFolder, hostPlatform(environment.platform), snapshot => this.server.emit("project.changed", snapshot));
             this._project = project;
-            this._assets = new AssetSession(options.projectFolder, async () => (await project.load()).project.values?.assets ?? []);
+            const assetFolders = async () => (await project.load()).project.values?.assets ?? [];
+            this._assets = new AssetSession(options.projectFolder, assetFolders);
+            const installed = new InstalledFonts(environment, options.rouxFolder ?? rouxFolder, options.projectFolder, async () => this._setup.chosenTools(await this.setupContext(), ["CMake", "Ninja", "Compiler"]),
+                text => this.server.emit("fonts.progress", { source: "installed", text: text }));
+            this._fonts = new FontSession(options.projectFolder, assetFolders, environment, installed, new GoogleFonts());
         }
 
         const machine = new MachineSettings(options.machineFile ?? machineFilePath(environment));
@@ -151,6 +164,75 @@ export class Core
 
             return this.assets().uploadEnd(params.uploadId);
         });
+
+        this.server.register("fonts.list", params =>
+        {
+            if (!fontSources.includes(params?.source))
+                throw new InvalidParamsError("fonts.list needs a source: " + fontSources.join(", ") + ".");
+
+            return this.fonts().list(params.source);
+        });
+
+        this.server.register("fonts.sample", params =>
+        {
+            if (!fontSources.includes(params?.source) || "string" !== typeof params.family)
+                throw new InvalidParamsError("fonts.sample needs a source and a family.");
+
+            return this.fonts().sample(params.source, params.family);
+        });
+
+        this.server.register("fonts.coverage", params =>
+        {
+            if (!fontSources.includes(params?.source) || "string" !== typeof params.family)
+                throw new InvalidParamsError("fonts.coverage needs a source and a family.");
+
+            return this.fonts().coverage(params.source, params.family);
+        });
+
+        this.server.register("fonts.license", params =>
+        {
+            if (!fontSources.includes(params?.source) || "string" !== typeof params.family)
+                throw new InvalidParamsError("fonts.license needs a source and a family.");
+
+            return this.fonts().license(params.source, params.family);
+        });
+
+        this.server.register("fonts.blocks", async () => this.fonts().blocks());
+
+        this.server.register("fonts.covering", params =>
+        {
+            if (!fontSources.includes(params?.source) || !Array.isArray(params.blocks) || !params.blocks.every(block => "string" === typeof block))
+                throw new InvalidParamsError("fonts.covering needs a source and the names of Unicode blocks.");
+
+            return this.fonts().covering(params.source, params.blocks);
+        });
+
+        this.server.register("fonts.prepareExport", params =>
+        {
+            if (!fontSources.includes(params?.source) || "string" !== typeof params.family)
+                throw new InvalidParamsError("fonts.prepareExport needs a source and a family.");
+
+            return this.fonts().prepareExport(params.source, params.family);
+        });
+
+        this.server.register("fonts.export", params =>
+        {
+            const clashes = params?.clashes;
+            const isClashes = "object" === typeof clashes && null !== clashes && Object.values(clashes).every(choice => fontClashes.includes(choice));
+
+            if (!fontSources.includes(params?.source) || "string" !== typeof params.family || !isClashes)
+                throw new InvalidParamsError("fonts.export needs a source, a family and clashes: replace, keepBoth or skip by file name.");
+
+            return this.fonts().export(params.source, params.family, clashes);
+        });
+
+        this.server.register("fonts.install", params =>
+        {
+            if ("string" !== typeof params?.family)
+                throw new InvalidParamsError("fonts.install needs a family.");
+
+            return this.fonts().install(params.family);
+        });
     }
 
     //Stops watching the project's files, and removes uploads that never ended
@@ -174,6 +256,14 @@ export class Core
             throw new InvalidParamsError("Roux was started without a project folder.");
 
         return this._assets;
+    }
+
+    private fonts(): FontSession
+    {
+        if (!this._fonts)
+            throw new InvalidParamsError("Roux was started without a project folder.");
+
+        return this._fonts;
     }
 
     private async buildContext(): Promise<BuildContext>

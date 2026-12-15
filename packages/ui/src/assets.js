@@ -160,7 +160,8 @@ function showAssetPreview(picture, dataUrl)
     picture.replaceChildren(image);
 }
 
-async function copyAssetReference(reference, button)
+//label: the button's text again after "Copied".
+async function copyAssetReference(reference, button, label = "Copy reference")
 {
     try
     {
@@ -178,7 +179,7 @@ async function copyAssetReference(reference, button)
     }
 
     button.textContent = "Copied";
-    setTimeout(() => button.textContent = "Copy reference", 1500);
+    setTimeout(() => button.textContent = label, 1500);
 }
 
 //Adds the picked files one after another. Those whose name is taken ask first, and what isn't a picture the library
@@ -255,7 +256,7 @@ async function uploadAsset(file, onClash)
     return (await HostBridge.request("assets.uploadEnd", { uploadId: uploadId })).savedAs;
 }
 
-//Resolves with replace, keepBoth or skip. Escape skips.
+//Resolves with replace, keepBoth or skip. Escape skips. The fonts view asks through it too
 function askAssetClash(name)
 {
     const dialog = document.getElementById("assets-clash");
@@ -284,9 +285,10 @@ function askAssetClash(name)
     });
 }
 
-function showAssetsStatus(lines, isOk)
+//statusId: the view's status box, the pictures' or the fonts' (fonts-status)
+function showAssetsStatus(lines, isOk, statusId = "assets-status")
 {
-    const status = document.getElementById("assets-status");
+    const status = document.getElementById(statusId);
     status.hidden = 0 === lines.length;
     status.classList.toggle("ok", isOk);
     const list = document.createElement("ul");

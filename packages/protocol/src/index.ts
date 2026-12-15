@@ -275,6 +275,84 @@ export interface AssetList
 //What happens to an added file whose name is taken: it replaces the one there, or is saved under a free name ("Logo 2.png")
 export type AssetClash = "replace" | "keepBoth";
 
+//Where a font family the Assets tab lists comes from. The project's asset folders, this computer or Google Fonts
+export type FontSource = "project" | "installed" | "google";
+
+//A face's slant, as CSS's font-style names it.
+export type FontSlant = "normal" | "italic" | "oblique";
+
+//What a font's vendor lets documents embed (OpenType's fsType). Restricted forbids it
+export type FontEmbedding = "installable" | "editable" | "preview" | "restricted";
+
+//One style of a family
+export interface FontStyle
+{
+    name: string;   //as the font names it: "Bold Italic"
+    weight: string; //as a CSS value: "700", or "100 900" for a variable font's range
+    slant: FontSlant;
+}
+
+export interface FontFamily
+{
+    family: string;
+    styles: FontStyle[];
+    category?: string;  //Google Fonts' only: "Sans Serif", "Display"
+    subsets?: string[]; //Google Fonts' only: the subsets it's served in ("latin", "cyrillic"), until its blocks are read
+    designers?: string[];   //Google Fonts' only
+    isOpenLicense?: boolean; //Google Fonts' only: under an open license (all of them so far)
+    isBrandFont?: boolean;   //Google Fonts' only: a company's own typeface (Google Sans, IBM Plex), whose name is its trademark
+    folder?: string;    //the project's only: where its files are, relative to the project: "Resources/Fonts/Roboto"
+}
+
+export interface FontList
+{
+    source: FontSource;
+    families: FontFamily[];
+    problem: string;
+}
+
+//How much of a Unicode block a font draws. drawable counts the block's characters any font can draw (no controls)
+export interface BlockCoverage
+{
+    block: string;
+    covered: number;
+    drawable: number;
+}
+
+//A family a coverage search found: how much of each asked block it draws, or for Google Fonts, whose files aren't read
+//for a search, the subsets it's served in that hold them
+export interface FontCoverageMatch
+{
+    family: string;
+    blocks: BlockCoverage[];
+    subsets?: string[];
+}
+
+//What a font's own file says about its license
+export interface FontLicense
+{
+    name: string;         //the license Roux recognized in it ("SIL Open Font License"), "" for none
+    isBundlable: boolean; //that license allows shipping the font with a program
+    description: string;  //the font's license description
+    url: string;          //the font's license address
+    vendor: string;
+    designer: string;
+    copyright: string;
+    trademark: string;
+    embedding: FontEmbedding;
+}
+
+//What exporting or downloading a family into the project would write, before anything is
+export interface FontExportPlan
+{
+    destination: string; //relative to the project ("Resources/Fonts/Roboto"). Empty while the project names no asset folder
+    files: { name: string; isTaken: boolean }[];
+    license: FontLicense;
+}
+
+//What happens to an exported file whose name is taken: replaced, saved under a free name, or not written
+export type FontClash = AssetClash | "skip";
+
 //Requests from the UI: method name, its parameters and its result.
 export interface Methods
 {
@@ -297,6 +375,19 @@ export interface Methods
     "assets.uploadStart": { params: { name: string; onClash: AssetClash }; result: { uploadId: string; savedAs: string } };
     "assets.uploadChunk": { params: { uploadId: string; data: string }; result: { received: number } }; //data in base64
     "assets.uploadEnd": { params: { uploadId: string }; result: { savedAs: string } }; //savedAs relative to the project
+    "fonts.list": { params: { source: FontSource }; result: FontList };
+    //A font file drawing the family's regular style, in base64. Google's holds only the letters of "Sample". "" when
+    //Roux can't send one (a file too big to send for a preview), so the page draws the family by its name
+    "fonts.sample": { params: { source: FontSource; family: string }; result: { data: string; weight: string; slant: FontSlant } };
+    "fonts.coverage": { params: { source: FontSource; family: string }; result: { blocks: BlockCoverage[] } };
+    "fonts.license": { params: { source: FontSource; family: string }; result: FontLicense }; //Google's from its license file
+    "fonts.blocks": { params: Record<string, never>; result: { blocks: string[] } }; //the Unicode blocks a font can draw, by name
+    //The families drawing at least half of every block named. The first search of a source reads every family's file
+    "fonts.covering": { params: { source: FontSource; blocks: string[] }; result: { matches: FontCoverageMatch[] } };
+    "fonts.prepareExport": { params: { source: FontSource; family: string }; result: FontExportPlan }; //installed or google
+    //Writes the plan's files; a taken name not in clashes is saved under a free one. saved relative to the project
+    "fonts.export": { params: { source: FontSource; family: string; clashes: Record<string, FontClash> }; result: { saved: string[] } };
+    "fonts.install": { params: { family: string }; result: { installed: string[] } }; //a Google font, for this computer's user
 }
 
 //Events from the core: name and parameters.
@@ -307,6 +398,7 @@ export interface Events
     "project.changed": ProjectSnapshot; //Project.bechaml or the App Settings file changed on disk, not through the tabs.
     "build.changed": BuildState; //a step started, ended or changed its summary.
     "build.log": { step: BuildStep; lines: LogLine[] }; //new output, a few times a second at most.
+    "fonts.progress": { source: FontSource; text: string }; //what a list of fonts waits for: "Building PlatformBridge… [12/40]"
 }
 
 export type MethodName = keyof Methods;
