@@ -1,4 +1,4 @@
-import type { FontClash, FontSource } from "@retrofuturagui/roux-protocol";
+import type { AssetView, FontClash, FontSource } from "@retrofuturagui/roux-protocol";
 import { BuildSession, buildSteps, type BuildContext } from "./build/BuildSession.js";
 import { FontSession } from "./fonts/FontSession.js";
 import { GoogleFonts } from "./fonts/GoogleFonts.js";
@@ -27,6 +27,8 @@ export interface CoreOptions
 
 const fontSources: readonly string[] = ["project", "installed", "google"] satisfies FontSource[];
 const fontClashes: readonly string[] = ["replace", "keepBoth", "skip"] satisfies FontClash[];
+const assetViews: readonly string[] = ["pictures", "audio"] satisfies AssetView[];
+const isAssetView = (view: unknown): view is AssetView | undefined => undefined === view || assetViews.includes(view as string);
 
 //Every method the UI can call, behind one JSON-RPC server. Hosts only carry its messages
 export class Core
@@ -49,7 +51,12 @@ export class Core
             const project = new ProjectSession(options.projectFolder, hostPlatform(environment.platform), snapshot => this.server.emit("project.changed", snapshot));
             this._project = project;
             const assetFolders = async () => (await project.load()).project.values?.assets ?? [];
-            this._assets = new AssetSession(options.projectFolder, assetFolders);
+            const audioSettings = async () =>
+            {
+                const values = (await project.load()).project.values;
+                return { hasTrackerModules: values ? values.features.includes("TrackerModules") : true, allowsNonRoyaltyFreeCodecs: values?.allowNonRoyaltyFreeCodecs ?? false };
+            };
+            this._assets = new AssetSession(options.projectFolder, assetFolders, audioSettings);
             const installed = new InstalledFonts(environment, options.rouxFolder ?? rouxFolder, options.projectFolder, async () => this._setup.chosenTools(await this.setupContext(), ["CMake", "Ninja", "Compiler"]),
                 text => this.server.emit("fonts.progress", { source: "installed", text: text }));
             this._fonts = new FontSession(options.projectFolder, assetFolders, environment, installed, new GoogleFonts());
@@ -123,7 +130,13 @@ export class Core
             return this.project().editApp(params.edit);
         });
 
-        this.server.register("assets.list", () => this.assets().list());
+        this.server.register("assets.list", params =>
+        {
+            if (!isAssetView(params?.view))
+                throw new InvalidParamsError("assets.list takes a view: " + assetViews.join(", ") + ".");
+
+            return this.assets().list(params?.view);
+        });
 
         this.server.register("assets.preview", params =>
         {
@@ -133,20 +146,36 @@ export class Core
             return this.assets().preview(params.folder, params.path);
         });
 
+        this.server.register("assets.audioInfo", params =>
+        {
+            if ("string" !== typeof params?.folder || "string" !== typeof params.path)
+                throw new InvalidParamsError("assets.audioInfo needs a folder and a path.");
+
+            return this.assets().audioInfo(params.folder, params.path);
+        });
+
+        this.server.register("assets.read", params =>
+        {
+            if ("string" !== typeof params?.folder || "string" !== typeof params.path || "number" !== typeof params.offset)
+                throw new InvalidParamsError("assets.read needs a folder, a path and an offset.");
+
+            return this.assets().read(params.folder, params.path, params.offset);
+        });
+
         this.server.register("assets.clashes", params =>
         {
-            if (!Array.isArray(params?.names) || !params.names.every(name => "string" === typeof name))
-                throw new InvalidParamsError("assets.clashes needs names.");
+            if (!Array.isArray(params?.names) || !params.names.every(name => "string" === typeof name) || !isAssetView(params.view))
+                throw new InvalidParamsError("assets.clashes needs names, and takes a view.");
 
-            return this.assets().clashes(params.names);
+            return this.assets().clashes(params.names, params.view);
         });
 
         this.server.register("assets.uploadStart", params =>
         {
-            if ("string" !== typeof params?.name || ("replace" !== params.onClash && "keepBoth" !== params.onClash))
-                throw new InvalidParamsError("assets.uploadStart needs a name and onClash, replace or keepBoth.");
+            if ("string" !== typeof params?.name || ("replace" !== params.onClash && "keepBoth" !== params.onClash) || !isAssetView(params.view))
+                throw new InvalidParamsError("assets.uploadStart needs a name and onClash, replace or keepBoth, and takes a view.");
 
-            return this.assets().uploadStart(params.name, params.onClash);
+            return this.assets().uploadStart(params.name, params.onClash, params.view);
         });
 
         this.server.register("assets.uploadChunk", params =>

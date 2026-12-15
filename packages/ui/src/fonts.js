@@ -29,10 +29,13 @@ const fontsWaitHints =
 function showAssetsView(view)
 {
     for (const button of document.querySelectorAll(".assets-view"))
+    {
         button.classList.toggle("active", button.dataset.view === view);
+        document.getElementById(button.dataset.view).hidden = button.dataset.view !== view;
+    }
 
-    document.getElementById("assets-pictures").hidden = "assets-pictures" !== view;
-    document.getElementById("assets-fonts").hidden = "assets-fonts" !== view;
+    if ("assets-audio" === view && HostBridge.isAvailable && !audioList)
+        loadAudio();
 
     if ("assets-fonts" === view && HostBridge.isAvailable && !fontsLists.has(fontsSource))
         loadFonts(fontsSource, false);

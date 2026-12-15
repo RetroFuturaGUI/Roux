@@ -275,6 +275,44 @@ export interface AssetList
 //What happens to an added file whose name is taken: it replaces the one there, or is saved under a free name ("Logo 2.png")
 export type AssetClash = "replace" | "keepBoth";
 
+//Which of the Assets tab's views a list or an upload is for. Pictures go to Images/, audio to Audio/
+export type AssetView = "pictures" | "audio";
+
+//How a codec's patents stand, as the library's DecodingPolicy.hpp lists them: royalty-free (or expired), needing a paid
+//patent licence to ship a decoder (AAC), or neither list
+export type AudioCodecLicense = "free" | "patented" | "other";
+
+//A loop the file itself marks, in samples. The end is exclusive. The first sample after the loop
+export interface AudioLoopPoints
+{
+    start: number;
+    end: number;
+    source: string; //where it was found: "WAV smpl chunk", "LOOPSTART/LOOPLENGTH tags"
+}
+
+//What an audio file says about itself, read from its headers by Roux
+export interface AudioInfo
+{
+    format: string;        //"MP3", "Ogg Vorbis", "Tracker module". "" when Roux doesn't know the file
+    codec: string;         //"MP3", "Vorbis", "AAC LC", "PCM 16-bit", "Impulse Tracker"
+    codecLicense: AudioCodecLicense;
+    seconds: number;       //0 when the header doesn't say (a tracker module plays as long as its patterns do)
+    isEstimate: boolean;   //worked out from the bit rate, as for an MP3 without a Xing header
+    sampleRate: number;    //0 for a tracker module, mixed at the device's rate
+    channels: number;
+    bitsPerSample: number; //0 for lossy codecs
+    bitRate: number;       //bits per second, 0 when unknown
+    title: string;
+    artist: string;
+    album: string;
+    loop: AudioLoopPoints | null;
+    cover: string;         //the embedded picture as a data: URL, "" without one
+    details: { name: string; value: string }[]; //what only this format carries: "Encoder", "LAME3.100"
+    plays: boolean;        //whether the project's build plays it
+    playNote: string;      //why not, or what it takes: "AAC needs a patent licence…"
+    previewType: string;   //the MIME type a page may play it as, "" when no browser does (ADX, a tracker module)
+}
+
 //Where a font family the Assets tab lists comes from. The project's asset folders, this computer or Google Fonts
 export type FontSource = "project" | "installed" | "google";
 
@@ -369,10 +407,13 @@ export interface Methods
     "build.start": { params: { steps: BuildStep[] }; result: { isStarted: boolean; message: string } }; //runs on; events report it.
     "build.stop": { params: Record<string, never>; result: BuildState };
     "build.clean": { params: Record<string, never>; result: { state: BuildState; message: string } };
-    "assets.list": { params: Record<string, never>; result: AssetList };
+    "assets.list": { params: { view?: AssetView }; result: AssetList }; //pictures without a view
     "assets.preview": { params: { folder: string; path: string }; result: { dataUrl: string } }; //"" for a file a page can't show
-    "assets.clashes": { params: { names: string[] }; result: { clashes: string[] } }; //the names taken in the destination
-    "assets.uploadStart": { params: { name: string; onClash: AssetClash }; result: { uploadId: string; savedAs: string } };
+    "assets.audioInfo": { params: { folder: string; path: string }; result: AudioInfo };
+    //A piece of a listed audio file in base64, for the page to play. size is the whole file's
+    "assets.read": { params: { folder: string; path: string; offset: number }; result: { data: string; size: number } };
+    "assets.clashes": { params: { names: string[]; view?: AssetView }; result: { clashes: string[] } }; //the names taken in the destination
+    "assets.uploadStart": { params: { name: string; onClash: AssetClash; view?: AssetView }; result: { uploadId: string; savedAs: string } };
     "assets.uploadChunk": { params: { uploadId: string; data: string }; result: { received: number } }; //data in base64
     "assets.uploadEnd": { params: { uploadId: string }; result: { savedAs: string } }; //savedAs relative to the project
     "fonts.list": { params: { source: FontSource }; result: FontList };

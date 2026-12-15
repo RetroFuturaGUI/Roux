@@ -182,24 +182,32 @@ async function copyAssetReference(reference, button, label = "Copy reference")
     setTimeout(() => button.textContent = label, 1500);
 }
 
-//Adds the picked files one after another. Those whose name is taken ask first, and what isn't a picture the library
-//loads is left out and named
-async function addAssets(files)
+//What each view adds. Its list, add button, status box, what it calls a file and how it shows the folder again
+const assetsViews =
 {
-    const extensions = assetsList?.extensions ?? [];
-    const isPicture = file => extensions.includes(file.name.slice(file.name.lastIndexOf(".")).toLowerCase());
-    const pictures = files.filter(isPicture);
-    const lines = files.filter(file => !isPicture(file)).map(file => "Left out " + file.name + ": not a picture the library loads (" + extensions.join(", ") + ").");
+    pictures: { list: () => assetsList, add: "assets-add", status: "assets-status", noun: "a picture", load: () => loadAssets() },
+    audio: { list: () => audioList, add: "audio-add", status: "audio-status", noun: "an audio file", load: () => loadAudio() }
+};
+
+//Adds the picked files one after another. Those whose name is taken ask first, and what isn't a file of the view's
+//kinds is left out and named
+async function addAssets(files, view = "pictures")
+{
+    const { list, add, status, noun, load } = assetsViews[view];
+    const extensions = list()?.extensions ?? [];
+    const fits = file => extensions.includes(file.name.slice(file.name.lastIndexOf(".")).toLowerCase());
+    const fitting = files.filter(fits);
+    const lines = files.filter(file => !fits(file)).map(file => "Left out " + file.name + ": not " + noun + " the library loads (" + extensions.join(", ") + ").");
     let hasFailed = 0 < lines.length;
 
     isAddingAssets = true;
-    document.getElementById("assets-add").disabled = true;
+    document.getElementById(add).disabled = true;
 
     try
     {
-        const { clashes } = await HostBridge.request("assets.clashes", { names: pictures.map(file => file.name) });
+        const { clashes } = await HostBridge.request("assets.clashes", { names: fitting.map(file => file.name), view: view });
 
-        for (const file of pictures)
+        for (const file of fitting)
         {
             let onClash = "keepBoth"; //also when the name is taken after the check. Nothing is overwritten unasked
 
@@ -216,11 +224,11 @@ async function addAssets(files)
                 onClash = choice;
             }
 
-            showAssetsStatus(lines.concat("Adding " + file.name + "…"), !hasFailed);
+            showAssetsStatus(lines.concat("Adding " + file.name + "…"), !hasFailed, status);
 
             try
             {
-                lines.push("Added " + await uploadAsset(file, onClash) + ".");
+                lines.push("Added " + await uploadAsset(file, onClash, view) + ".");
             }
             catch (error)
             {
@@ -239,13 +247,13 @@ async function addAssets(files)
         isAddingAssets = false;
     }
 
-    showAssetsStatus(lines, !hasFailed);
-    await loadAssets();
+    showAssetsStatus(lines, !hasFailed, status);
+    await load();
 }
 
-async function uploadAsset(file, onClash)
+async function uploadAsset(file, onClash, view)
 {
-    const { uploadId } = await HostBridge.request("assets.uploadStart", { name: file.name, onClash: onClash });
+    const { uploadId } = await HostBridge.request("assets.uploadStart", { name: file.name, onClash: onClash, view: view });
 
     for (let offset = 0; offset < file.size; offset += assetsChunkBytes)
     {

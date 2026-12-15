@@ -10,6 +10,7 @@
         <script src="project.js" defer></script>
         <script src="build.js" defer></script>
         <script src="assets.js" defer></script>
+        <script src="audio.js" defer></script>
         <script src="fonts.js" defer></script>
         <title>Roux</title>
     </head>
@@ -519,11 +520,12 @@ Rebuilt for other projects: none</pre>
             <div id="Assets" class="tabcontent">
                 <h3>Assets</h3>
                 <div class="assets-views">
-                    <button type="button" class="assets-view active" data-view="assets-pictures">Pictures</button>
+                    <button type="button" class="assets-view active" data-view="assets-pictures">Images</button>
+                    <button type="button" class="assets-view" data-view="assets-audio">Audio</button>
                     <button type="button" class="assets-view" data-view="assets-fonts">Fonts</button>
                 </div>
 
-                <!-- Served by Roux: the pictures in the project's asset folders and RetroFuturaGUI's premade Resources (assets.js) -->
+                <!-- Served by Roux. The images in the project's asset folders and RetroFuturaGUI's premade Resources (assets.js) -->
                 <div id="assets-pictures">
                     <div class="build-actions">
                         <button type="button" class="primary" id="assets-add">Add images…</button>
@@ -535,7 +537,19 @@ Rebuilt for other projects: none</pre>
                     <div id="assets-sections"></div>
                 </div>
 
-                <!-- Served by Roux: the project's font files, the installed fonts and Google Fonts (fonts.js) -->
+                <!-- Served by Roux. The audio files in the project's asset folders and RetroFuturaGUI's premade Resources (audio.js) -->
+                <div id="assets-audio" hidden>
+                    <div class="build-actions">
+                        <button type="button" class="primary" id="audio-add">Add audio…</button>
+                        <button type="button" id="audio-refresh">Refresh</button>
+                        <input type="file" id="audio-picker" multiple hidden/>
+                    </div>
+                    <span class="hint" id="audio-hint">Opened as a file, the page has no project to show. Served by Roux, this view lists the audio files in the project's asset folders.</span>
+                    <div class="file-status" id="audio-status" hidden></div>
+                    <div id="audio-sections"></div>
+                </div>
+
+                <!-- Served by Roux. The project's font files, the installed fonts and Google Fonts (fonts.js) -->
                 <div id="assets-fonts" hidden>
                     <div class="build-actions">
                         <div class="fonts-sources">
