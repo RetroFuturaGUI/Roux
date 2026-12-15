@@ -114,7 +114,7 @@ class RouxHost
     private static pageHtml(webview: vscode.Webview, uiFolder: string): string
     {
         const source = webview.cspSource;
-        const policy = "default-src 'none'; script-src " + source + "; style-src " + source + " 'unsafe-inline'; img-src " + source + " data:; media-src blob:; font-src " + source;
+        const policy = "default-src 'none'; script-src " + source + "; style-src " + source + " 'unsafe-inline'; img-src " + source + " data: blob:; media-src blob:; connect-src blob:; font-src " + source;
 
         return readFileSync(path.join(uiFolder, "index.html"), "utf8")
             .replace(/(href|src)="(?![a-z-]+:|#)([^"]+)"/g, (_match, attribute: string, file: string) =>

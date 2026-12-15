@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import { appendFile, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { AssetClash, AssetFile, AssetList, AssetSection, AssetView, AudioInfo } from "@retrofuturagui/roux-protocol";
+import type { AssetClash, AssetFile, AssetList, AssetSection, AssetView, AudioInfo, ModelInfo } from "@retrofuturagui/roux-protocol";
 import { audioExtensions, audioVerdict, readAudioHeader, type AudioBuildSettings } from "../audio/AudioFile.js";
 import { withFileBytes } from "../audio/AudioTags.js";
 import { InvalidParamsError } from "../JsonRpcServer.js";
+import { modelExtensions, modelFormats, modelPartExtensions, modelParts, readMeshNames } from "../models/ModelFile.js";
 
-//The Assets tab (Roux plan, section 12): the pictures and audio files in the project's asset folders and in
+//The Assets tab (Roux plan, section 12): the pictures, audio files and models in the project's asset folders and in
 //RetroFuturaGUI's premade Resources, and files added to the project's
 
 //What SceneLoader::AddAsset loads a file as, by its extension. A file of another kind (a video, a sound) loads when its
@@ -25,15 +26,20 @@ const libraryFolder = "RetroFuturaGUI/Resources";
 const maximumPreviewBytes = 4 * 1024 * 1024; //a bigger picture shows its extension, so a page isn't sent megabytes per tile
 const maximumChunkBytes = 768 * 1024; //a piece of an upload, decoded; the UI sends 512 KiB, which stays under roux serve's 1 MiB per request
 const maximumUploadBytes = 256 * 1024 * 1024;
-const maximumReadBytes = 1024 * 1024; //a piece of an audio file sent to the page to play
+const maximumReadBytes = 1024 * 1024; //a piece of an audio file or a model sent to the page to play or draw
 const isName = (text: string) => /^[A-Za-z_]\w*$/.test(text);
 
-//What each view lists and takes, what it calls such a file (with its article), and the folder in the first asset folder added files go to
-const views: Readonly<Record<AssetView, { extensions: readonly string[]; noun: string; folder: string }>> =
+//What each view lists and what it takes, with what it calls them (with their article), and the folder in the first
+//asset folder added files go to. The models view takes a model's materials and textures along with it
+const views: Readonly<Record<AssetView, { extensions: readonly string[]; noun: string; takes: readonly string[]; takesNoun: string; folder: string }>> =
 {
-    pictures: { extensions: pictureExtensions, noun: "a picture", folder: "Images" },
-    audio: { extensions: audioExtensions, noun: "an audio file", folder: "Audio" }
+    pictures: { extensions: pictureExtensions, noun: "a picture", takes: pictureExtensions, takesNoun: "a picture", folder: "Images" },
+    audio: { extensions: audioExtensions, noun: "an audio file", takes: audioExtensions, takesNoun: "an audio file", folder: "Audio" },
+    models: { extensions: modelExtensions, noun: "a model", takes: [...modelExtensions, ...modelPartExtensions], takesNoun: "a model, material or texture", folder: "Models" }
 };
+
+//What a page may read in pieces: audio to play, models and what they load to draw.
+const readableExtensions: readonly string[] = [...audioExtensions, ...modelExtensions, ...modelPartExtensions];
 
 interface Upload
 {
@@ -70,13 +76,13 @@ export class AssetSession
         if (await isDirectory(path.join(this._folder, libraryFolder)))
             sections.push({ folder: libraryFolder, isReadOnly: true, files: await this.files(libraryFolder, "RetroFuturaGUI", extensions) });
 
-        return { sections: sections, destination: await this.destination(view), extensions: [...extensions] };
+        return { sections: sections, destination: await this.destination(view), extensions: [...views[view].takes] };
     }
 
     //The picture as a data: URL, or "" when a page can't show it (a .tga) or it's too big to send for a tile
     async preview(folder: string, file: string): Promise<{ dataUrl: string }>
     {
-        const absolute = await this.listedFile(folder, file, "pictures");
+        const absolute = await this.listedFile(folder, file, pictureExtensions, "a picture");
         const type = previewTypes[path.extname(absolute).toLowerCase()];
 
         if (!type || maximumPreviewBytes < (await stat(absolute)).size)
@@ -88,16 +94,30 @@ export class AssetSession
     //What the audio file says about itself, and whether the project's build plays it
     async audioInfo(folder: string, file: string): Promise<AudioInfo>
     {
-        const absolute = await this.listedFile(folder, file, "audio");
+        const absolute = await this.listedFile(folder, file, audioExtensions, "an audio file");
         const header = await withFileBytes(absolute, readAudioHeader);
         const { isModule: _isModule, problem: _problem, ...info } = header;
         return { ...info, ...audioVerdict(header, await this._audioSettings()) };
     }
 
-    //A piece of a listed audio file from the offset, for the page to play it
+    //The files the model loads besides itself, and its meshes' names where Roux can read them, as markup checks them
+    async modelInfo(folder: string, file: string): Promise<ModelInfo>
+    {
+        const absolute = await this.listedFile(folder, file, modelExtensions, "a model");
+        const root = path.join(this._folder, folder);
+        const extension = path.extname(absolute).toLowerCase();
+        const modelFolder = path.posix.dirname(file.replace(/\\/g, "/"));
+        const parts = await Promise.all((await modelParts(absolute, root)).map(async part => part.absolute
+            ? { path: path.relative(root, part.absolute).split(path.sep).join("/"), size: (await stat(part.absolute)).size, isMissing: false }
+            : { path: path.posix.join(modelFolder, part.named), size: 0, isMissing: true }));
+        const meshNames = readMeshNames(absolute);
+        return { format: modelFormats[extension] ?? extension, parts: parts, meshNames: meshNames ? [...meshNames] : null, canPreview: ".blend" !== extension };
+    }
+
+    //A piece of an audio file, a model or a file a model loads, from the offset, for the page to play or draw it
     async read(folder: string, file: string, offset: number): Promise<{ data: string; size: number }>
     {
-        const absolute = await this.listedFile(folder, file, "audio");
+        const absolute = await this.listedFile(folder, file, readableExtensions, "an audio file, a model or a file a model loads");
 
         if (!Number.isSafeInteger(offset) || 0 > offset)
             throw new InvalidParamsError("An offset is a whole number of bytes from 0.");
@@ -106,9 +126,9 @@ export class AssetSession
     }
 
     //The names already taken in the destination, so the UI can ask before sending a file
-    async clashes(names: readonly string[], view: AssetView = "pictures"): Promise<{ clashes: string[] }>
+    async clashes(names: readonly string[], view: AssetView = "pictures", subfolder?: string): Promise<{ clashes: string[] }>
     {
-        const destination = await this.destination(view);
+        const destination = await this.destination(view, subfolder);
 
         if (!destination)
             return { clashes: [] };
@@ -124,10 +144,11 @@ export class AssetSession
         return { clashes: taken };
     }
 
-    async uploadStart(name: string, onClash: AssetClash, view: AssetView = "pictures"): Promise<{ uploadId: string; savedAs: string }>
+    //subfolder: a folder of its own inside the view's, which a model takes with its texture (Models/Cassette)
+    async uploadStart(name: string, onClash: AssetClash, view: AssetView = "pictures", subfolder?: string): Promise<{ uploadId: string; savedAs: string }>
     {
-        const destination = await this.destination(view);
-        const { extensions, noun } = views[view];
+        const destination = await this.destination(view, subfolder);
+        const { takes, takesNoun } = views[view];
 
         if (!destination)
             throw new InvalidParamsError("The project names no asset folder: add one in the Project tab first.");
@@ -135,8 +156,8 @@ export class AssetSession
         if (name !== path.basename(name) || name.startsWith(".") || /[\\/:*?"<>|]/.test(name))
             throw new InvalidParamsError(name + " isn't a file name.");
 
-        if (!extensions.includes(path.extname(name).toLowerCase()))
-            throw new InvalidParamsError(name + " isn't " + noun + " the library loads: " + extensions.join(", ") + ".");
+        if (!takes.includes(path.extname(name).toLowerCase()))
+            throw new InvalidParamsError(name + " isn't " + takesNoun + " the library loads: " + takes.join(", ") + ".");
 
         await mkdir(path.join(this._folder, destination), { recursive: true });
         const savedName = "replace" === onClash ? name : await freeName(path.join(this._folder, destination), name);
@@ -181,11 +202,15 @@ export class AssetSession
         await Promise.all([...this._uploads.keys()].map(uploadId => this.abandon(uploadId)));
     }
 
-    //Where added files go: Images/ or Audio/ in the project's first asset folder, as the .bechaml plan lays asset folders out
-    private async destination(view: AssetView): Promise<string>
+    //Where added files go: Images/, Audio/ or Models/ in the project's first asset folder, as the .bechaml plan lays asset
+    //folders out, and the subfolder in it
+    private async destination(view: AssetView, subfolder?: string): Promise<string>
     {
+        if (undefined !== subfolder && (!subfolder || subfolder !== path.basename(subfolder) || subfolder.startsWith(".") || /[\\/:*?"<>|]/.test(subfolder)))
+            throw new InvalidParamsError(subfolder + " isn't a folder name.");
+
         const first = (await this._assetFolders())[0];
-        return first ? first.replace(/\\/g, "/").replace(/\/+$/, "") + "/" + views[view].folder : "";
+        return first ? first.replace(/\\/g, "/").replace(/\/+$/, "") + "/" + views[view].folder + (subfolder ? "/" + subfolder : "") : "";
     }
 
     //Every file of the view's kinds in the folder and the folders inside it, with the reference markup names it by
@@ -221,7 +246,7 @@ export class AssetSession
     }
 
     //A file the list shows, by its folder and path there. Anything else is refused, so a request can't read the computer
-    private async listedFile(folder: string, file: string, view: AssetView): Promise<string>
+    private async listedFile(folder: string, file: string, extensions: readonly string[], noun: string): Promise<string>
     {
         const folders = [...(await this._assetFolders()), libraryFolder];
 
@@ -229,7 +254,6 @@ export class AssetSession
             throw new InvalidParamsError(folder + "/" + file + " isn't in an asset folder.");
 
         const absolute = path.join(this._folder, folder, file);
-        const { extensions, noun } = views[view];
 
         if (!extensions.includes(path.extname(absolute).toLowerCase()) || !(await isFile(absolute)))
             throw new InvalidParamsError(folder + "/" + file + " isn't " + noun + " in an asset folder.");

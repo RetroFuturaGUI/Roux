@@ -37,6 +37,9 @@ function showAssetsView(view)
     if ("assets-audio" === view && HostBridge.isAvailable && !audioList)
         loadAudio();
 
+    if ("assets-models" === view && HostBridge.isAvailable && !modelsList)
+        loadModels();
+
     if ("assets-fonts" === view && HostBridge.isAvailable && !fontsLists.has(fontsSource))
         loadFonts(fontsSource, false);
 

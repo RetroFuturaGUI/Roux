@@ -275,20 +275,7 @@ async function playAudio(row, button)
 
     try
     {
-        const pieces = [];
-
-        for (let offset = 0, size = Infinity; offset < size;)
-        {
-            const piece = await HostBridge.request("assets.read", { folder: row.dataset.folder, path: row.dataset.path, offset: offset });
-            const bytes = Uint8Array.from(atob(piece.data), character => character.charCodeAt(0));
-            size = piece.size;
-
-            if (0 === bytes.length)
-                break;
-
-            pieces.push(bytes);
-            offset += bytes.length;
-        }
+        const pieces = await readAssetPieces(row.dataset.folder, row.dataset.path);
 
         if (request !== audioRequest)
             return;

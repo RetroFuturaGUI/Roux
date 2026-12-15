@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { splitSegments } from "../bechaml/Parser.js";
 import type { Attribute, Branch, Condition, Document, Element, Guard, Operand, Value } from "../bechaml/Syntax.js";
@@ -8,10 +7,11 @@ import type { GenerateProblem } from "./Generator.js";
 import type { PrefabChild, PrefabModel } from "./PrefabGenerator.js";
 import { builtInArguments, ConversionError, cppKeywords, CppWriter, generatedMark, headerName, integerTypes, lowerFirst, MarkupGenerator, trueValue, upperFirst, type SlotDeclaration, type Statement } from "./MarkupGenerator.js";
 import type { ConditionPlatforms, PlatformTarget } from "./ConditionCode.js";
+import { readMeshNames } from "../models/ModelFile.js";
 
-//Generate's scenes (Roux plan, 6.1 and 6.2.1): a <Scene> file and Schema.json become the scene's base class
+//Generate's scenes (Roux plan, 6.1 and 6.2.1). A <Scene> file and Schema.json become the scene's base class
 //(<Name>_p.hpp and _setup.cpp in source/generated/impl/Scenes/), and the user's class next to the .bechaml, made once and
-//then only given the slots it lacks.
+//then only given the slots it lacks
 
 export const generatedScenesFolder = "source/generated/impl/Scenes";
 
@@ -2184,35 +2184,4 @@ export class SceneGenerator extends MarkupGenerator
 
         return writer.text();
     }
-}
-
-//The names a model file gives its meshes, as Assimp hands them to Model::GetMesh: an OBJ's objects and groups, a glTF's or
-//GLB's nodes. Undefined for another format or a file that can't be read.
-function readMeshNames(file: string): readonly string[] | undefined
-{
-    const extension = path.extname(file).toLowerCase();
-
-    try
-    {
-        if (".obj" === extension)
-        {
-            const names = readFileSync(file, "utf8").split(/\r?\n/).map(line => /^[og]\s+(.+?)\s*$/.exec(line)?.[1]).filter((name): name is string => undefined !== name);
-            return [...new Set(names)];
-        }
-
-        if (".gltf" === extension || ".glb" === extension)
-        {
-            const bytes = readFileSync(file);
-            //A GLB is a 12-byte header, then its JSON chunk: its length, its type, then the JSON
-            const json = ".glb" === extension ? bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString("utf8") : bytes.toString("utf8");
-            const nodes = (JSON.parse(json) as { nodes?: { name?: unknown }[] }).nodes ?? [];
-            return [...new Set(nodes.map(node => node.name).filter((name): name is string => "string" === typeof name))];
-        }
-    }
-    catch
-    {
-        return undefined;
-    }
-
-    return undefined;
 }

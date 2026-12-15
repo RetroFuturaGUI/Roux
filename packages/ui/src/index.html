@@ -11,6 +11,7 @@
         <script src="build.js" defer></script>
         <script src="assets.js" defer></script>
         <script src="audio.js" defer></script>
+        <script src="models.js" defer></script>
         <script src="fonts.js" defer></script>
         <title>Roux</title>
     </head>
@@ -522,6 +523,7 @@ Rebuilt for other projects: none</pre>
                 <div class="assets-views">
                     <button type="button" class="assets-view active" data-view="assets-pictures">Images</button>
                     <button type="button" class="assets-view" data-view="assets-audio">Audio</button>
+                    <button type="button" class="assets-view" data-view="assets-models">Models</button>
                     <button type="button" class="assets-view" data-view="assets-fonts">Fonts</button>
                 </div>
 
@@ -547,6 +549,18 @@ Rebuilt for other projects: none</pre>
                     <span class="hint" id="audio-hint">Opened as a file, the page has no project to show. Served by Roux, this view lists the audio files in the project's asset folders.</span>
                     <div class="file-status" id="audio-status" hidden></div>
                     <div id="audio-sections"></div>
+                </div>
+
+                <!-- Served by Roux. The 3D models in the project's asset folders and RetroFuturaGUI's premade Resources, drawn with three.js (models.js) -->
+                <div id="assets-models" hidden>
+                    <div class="build-actions">
+                        <button type="button" class="primary" id="models-add">Add model…</button>
+                        <button type="button" id="models-refresh">Refresh</button>
+                        <input type="file" id="models-picker" multiple hidden/>
+                    </div>
+                    <span class="hint" id="models-hint">Opened as a file, the page has no project to show. Served by Roux, this view lists the 3D models in the project's asset folders.</span>
+                    <div class="file-status" id="models-status" hidden></div>
+                    <div id="models-sections"></div>
                 </div>
 
                 <!-- Served by Roux. The project's font files, the installed fonts and Google Fonts (fonts.js) -->

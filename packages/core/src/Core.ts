@@ -27,8 +27,9 @@ export interface CoreOptions
 
 const fontSources: readonly string[] = ["project", "installed", "google"] satisfies FontSource[];
 const fontClashes: readonly string[] = ["replace", "keepBoth", "skip"] satisfies FontClash[];
-const assetViews: readonly string[] = ["pictures", "audio"] satisfies AssetView[];
+const assetViews: readonly string[] = ["pictures", "audio", "models"] satisfies AssetView[];
 const isAssetView = (view: unknown): view is AssetView | undefined => undefined === view || assetViews.includes(view as string);
+const isSubfolder = (subfolder: unknown): subfolder is string | undefined => undefined === subfolder || "string" === typeof subfolder;
 
 //Every method the UI can call, behind one JSON-RPC server. Hosts only carry its messages
 export class Core
@@ -154,6 +155,14 @@ export class Core
             return this.assets().audioInfo(params.folder, params.path);
         });
 
+        this.server.register("assets.modelInfo", params =>
+        {
+            if ("string" !== typeof params?.folder || "string" !== typeof params.path)
+                throw new InvalidParamsError("assets.modelInfo needs a folder and a path.");
+
+            return this.assets().modelInfo(params.folder, params.path);
+        });
+
         this.server.register("assets.read", params =>
         {
             if ("string" !== typeof params?.folder || "string" !== typeof params.path || "number" !== typeof params.offset)
@@ -164,18 +173,18 @@ export class Core
 
         this.server.register("assets.clashes", params =>
         {
-            if (!Array.isArray(params?.names) || !params.names.every(name => "string" === typeof name) || !isAssetView(params.view))
-                throw new InvalidParamsError("assets.clashes needs names, and takes a view.");
+            if (!Array.isArray(params?.names) || !params.names.every(name => "string" === typeof name) || !isAssetView(params.view) || !isSubfolder(params.subfolder))
+                throw new InvalidParamsError("assets.clashes needs names, and takes a view and a subfolder.");
 
-            return this.assets().clashes(params.names, params.view);
+            return this.assets().clashes(params.names, params.view, params.subfolder);
         });
 
         this.server.register("assets.uploadStart", params =>
         {
-            if ("string" !== typeof params?.name || ("replace" !== params.onClash && "keepBoth" !== params.onClash) || !isAssetView(params.view))
-                throw new InvalidParamsError("assets.uploadStart needs a name and onClash, replace or keepBoth, and takes a view.");
+            if ("string" !== typeof params?.name || ("replace" !== params.onClash && "keepBoth" !== params.onClash) || !isAssetView(params.view) || !isSubfolder(params.subfolder))
+                throw new InvalidParamsError("assets.uploadStart needs a name and onClash, replace or keepBoth, and takes a view and a subfolder.");
 
-            return this.assets().uploadStart(params.name, params.onClash, params.view);
+            return this.assets().uploadStart(params.name, params.onClash, params.view, params.subfolder);
         });
 
         this.server.register("assets.uploadChunk", params =>

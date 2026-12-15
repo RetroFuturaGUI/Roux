@@ -37,7 +37,7 @@ const contentTypes: Record<string, string> =
 function contentSecurityPolicy(forVSCode: boolean): string
 {
     const frameAncestors = forVSCode ? "'self' vscode-webview: vscode-file:" : "'none'";
-    return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors " + frameAncestors;
+    return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; frame-ancestors " + frameAncestors;
 }
 
 function cookieAttributes(forVSCode: boolean): string

@@ -186,26 +186,36 @@ async function copyAssetReference(reference, button, label = "Copy reference")
 const assetsViews =
 {
     pictures: { list: () => assetsList, add: "assets-add", status: "assets-status", noun: "a picture", load: () => loadAssets() },
-    audio: { list: () => audioList, add: "audio-add", status: "audio-status", noun: "an audio file", load: () => loadAudio() }
+    audio: { list: () => audioList, add: "audio-add", status: "audio-status", noun: "an audio file", load: () => loadAudio() },
+    models: { list: () => modelsList, add: "models-add", status: "models-status", noun: "a model, material or texture", load: () => loadModels(), subfolder: files => modelsFolderOf(files) }
 };
 
 //Adds the picked files one after another. Those whose name is taken ask first, and what isn't a file of the view's
 //kinds is left out and named
 async function addAssets(files, view = "pictures")
 {
-    const { list, add, status, noun, load } = assetsViews[view];
+    const { list, add, status, noun, load, subfolder: subfolderOf } = assetsViews[view];
     const extensions = list()?.extensions ?? [];
     const fits = file => extensions.includes(file.name.slice(file.name.lastIndexOf(".")).toLowerCase());
     const fitting = files.filter(fits);
     const lines = files.filter(file => !fits(file)).map(file => "Left out " + file.name + ": not " + noun + " the library loads (" + extensions.join(", ") + ").");
     let hasFailed = 0 < lines.length;
 
+    //A model goes into a folder of its own with its textures. Without a model among the files there's none to name it after
+    const subfolder = subfolderOf?.(fitting);
+
+    if ("" === subfolder)
+    {
+        showAssetsStatus(lines.concat("Pick the model file along with its materials and textures: they go into a folder named after it."), false, status);
+        return;
+    }
+
     isAddingAssets = true;
     document.getElementById(add).disabled = true;
 
     try
     {
-        const { clashes } = await HostBridge.request("assets.clashes", { names: fitting.map(file => file.name), view: view });
+        const { clashes } = await HostBridge.request("assets.clashes", { names: fitting.map(file => file.name), view: view, subfolder: subfolder });
 
         for (const file of fitting)
         {
@@ -228,7 +238,7 @@ async function addAssets(files, view = "pictures")
 
             try
             {
-                lines.push("Added " + await uploadAsset(file, onClash, view) + ".");
+                lines.push("Added " + await uploadAsset(file, onClash, view, subfolder) + ".");
             }
             catch (error)
             {
@@ -251,9 +261,30 @@ async function addAssets(files, view = "pictures")
     await load();
 }
 
-async function uploadAsset(file, onClash, view)
+//A file from an asset folder, in the pieces the core sends it in: audio to play, a model and its textures to draw
+async function readAssetPieces(folder, path)
 {
-    const { uploadId } = await HostBridge.request("assets.uploadStart", { name: file.name, onClash: onClash, view: view });
+    const pieces = [];
+
+    for (let offset = 0, size = Infinity; offset < size;)
+    {
+        const piece = await HostBridge.request("assets.read", { folder: folder, path: path, offset: offset });
+        const bytes = Uint8Array.from(atob(piece.data), character => character.charCodeAt(0));
+        size = piece.size;
+
+        if (0 === bytes.length)
+            break;
+
+        pieces.push(bytes);
+        offset += bytes.length;
+    }
+
+    return pieces;
+}
+
+async function uploadAsset(file, onClash, view, subfolder)
+{
+    const { uploadId } = await HostBridge.request("assets.uploadStart", { name: file.name, onClash: onClash, view: view, subfolder: subfolder });
 
     for (let offset = 0; offset < file.size; offset += assetsChunkBytes)
     {

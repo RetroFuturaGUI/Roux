@@ -269,14 +269,32 @@ export interface AssetList
 {
     sections: AssetSection[];
     destination: string;  //where added files go, relative to the project: "Resources/Images". Empty while the project names no asset folder
-    extensions: string[]; //the kinds of file the tab shows and takes: ".png", ".svg"
+    extensions: string[]; //the kinds of file the view takes: ".png", ".svg"; the models view also a model's ".mtl", ".bin" and textures
 }
 
 //What happens to an added file whose name is taken: it replaces the one there, or is saved under a free name ("Logo 2.png")
 export type AssetClash = "replace" | "keepBoth";
 
-//Which of the Assets tab's views a list or an upload is for. Pictures go to Images/, audio to Audio/
-export type AssetView = "pictures" | "audio";
+//Which of the Assets tab's views a list or an upload is for. Pictures go to Images/, audio to Audio/, a model and its
+//textures to Models/<its name>/
+export type AssetView = "pictures" | "audio" | "models";
+
+//A file a model loads besides itself. Its MTL, a glTF's buffer, a texture
+export interface ModelPart
+{
+    path: string;       //relative to the asset folder, with /: "Models/Cube/Cube.mtl". For a missing one, as the model names it
+    size: number;
+    isMissing: boolean; //the model names it, but it isn't there
+}
+
+//What Roux reads from a model file. The page draws it, and counts its vertices, with three.js
+export interface ModelInfo
+{
+    format: string;            //"Wavefront OBJ", "glTF binary"
+    parts: ModelPart[];
+    meshNames: string[] | null; //as Assimp names them, which markup's <@Name> is checked against. An OBJ's and a glTF's. null for other formats
+    canPreview: boolean;       //false for a Blender file, which three.js doesn't read
+}
 
 //How a codec's patents stand, as the library's DecodingPolicy.hpp lists them: royalty-free (or expired), needing a paid
 //patent licence to ship a decoder (AAC), or neither list
@@ -410,10 +428,12 @@ export interface Methods
     "assets.list": { params: { view?: AssetView }; result: AssetList }; //pictures without a view
     "assets.preview": { params: { folder: string; path: string }; result: { dataUrl: string } }; //"" for a file a page can't show
     "assets.audioInfo": { params: { folder: string; path: string }; result: AudioInfo };
-    //A piece of a listed audio file in base64, for the page to play. size is the whole file's
+    "assets.modelInfo": { params: { folder: string; path: string }; result: ModelInfo };
+    //A piece of an audio file, a model or a model's part in base64, for the page to play or draw it. size is the whole file's
     "assets.read": { params: { folder: string; path: string; offset: number }; result: { data: string; size: number } };
-    "assets.clashes": { params: { names: string[]; view?: AssetView }; result: { clashes: string[] } }; //the names taken in the destination
-    "assets.uploadStart": { params: { name: string; onClash: AssetClash; view?: AssetView }; result: { uploadId: string; savedAs: string } };
+    //The names taken in the destination. For models, subfolder is the model's own folder in Models/
+    "assets.clashes": { params: { names: string[]; view?: AssetView; subfolder?: string }; result: { clashes: string[] } };
+    "assets.uploadStart": { params: { name: string; onClash: AssetClash; view?: AssetView; subfolder?: string }; result: { uploadId: string; savedAs: string } };
     "assets.uploadChunk": { params: { uploadId: string; data: string }; result: { received: number } }; //data in base64
     "assets.uploadEnd": { params: { uploadId: string }; result: { savedAs: string } }; //savedAs relative to the project
     "fonts.list": { params: { source: FontSource }; result: FontList };
