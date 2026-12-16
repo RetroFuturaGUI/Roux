@@ -48,7 +48,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                 setters: { Title: [{ call: "SetWindowTitle", params: [{ name: "title", type: "std::string_view" }] }] },
                 slots: { Maximize: { call: "ToggleMaximize", params: [] } }
             }),
-            Scene: schemaClass("Scene", "Scenes/Scene.hpp", "scene", { parts: { Background: { getter: "GetBackground", type: "Background" } }, signals: { OnUpdate: { connect: "Connect_OnUpdate", slot: "typename Signal<>::Slot" } } }),
+            Scene: schemaClass("Scene", "Scenes/Scene.hpp", "scene", { parts: { Background: { getter: "GetBackground", type: "Background" }, FishtankVR: { getter: "GetFishtankVR", type: "FishtankVR" } }, signals: { OnUpdate: { connect: "Connect_OnUpdate", slot: "typename Signal<>::Slot" } } }),
             Lasagna: schemaClass("Lasagna", "Widgets/Containers/Lasagna.hpp", "widget", { constructorArgs: [{ name: "axisDefinition", type: "AxisDefinition" }], container: { add: "AddWidget", placement: "CellPlacement" } }),
             MenuBar: schemaClass("MenuBar", "Widgets/Containers/MenuBar.hpp", "widget", { container: { add: "AddWidget", placement: "uSize", children: { call: "SetFlexDefinition", type: "MenuBar::FlexDefinition" } } }),
             Tab: schemaClass("Tab", "Widgets/Containers/Tab.hpp", "widget", { container: { add: "AddPage", placement: "string_view" } }),
@@ -176,6 +176,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                 }
             }),
             Background: schemaClass("Background", "Widgets/Parts/Background.hpp", "part", { parts: { Glow: { getter: "GetGlow", type: "Glow" } }, setters: { GlassNoise: [{ call: "SetGlassNoise", params: [{ name: "noise", type: "GlassNoise" }] }], Gaps: [{ call: "SetGaps", params: [{ name: "gaps", type: "std::span<const BorderGap>" }] }], PathFill: [{ call: "SetImagePathFill", params: [{ name: "name", type: "std::string_view" }, { name: "fill", type: "SvgPathFill" }] }], Colors: [colors], CornerRadii: [{ call: "SetCornerRadii", params: [{ name: "radii", type: "glm::vec4" }] }], Image: [{ call: "SetImage", params: [{ name: "imagePath", type: "std::string_view" }] }] } }),
+            FishtankVR: schemaClass("FishtankVR", "FishtankVR/FishtankVR.hpp", "part", { setters: { EyeLimit: [{ call: "SetEyeLimit", params: [{ name: "limit", type: "f32" }] }] } }),
             Flavor: schemaClass("Flavor", "Styling/Flavor.hpp", "flavor",
             {
                 parts: { Background: { getter: "GetBackground", type: "FlavorPart" }, Text: { getter: "GetText", type: "FlavorPart" } },
@@ -1938,6 +1939,30 @@ test("writes a scene's own background, which goes on <Scene> beside its root Las
         assert.ok(setup.includes("_scene->GetBackground().SetColors(std::array { glm::vec4(0.247059f, 0.356863f, 1.0f, 1.0f) }, RetroFuturaGUI::ColorState::Enabled);"));
         assert.ok(setup.includes("_scene->GetBackground().SetCornerRadii(glm::vec4(0.0f, 0.0f, 12.0f, 12.0f));"));
         assert.ok(setup.indexOf("_scene->GetBackground()") < setup.indexOf("= _scene->GetRootContainer<RetroFuturaGUI::Lasagna>();"), "set on the scene before its widgets");
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("writes a scene's <FishtankVR> only for a project with the FishtankVR feature", async () =>
+{
+    const folder = await sceneProject();
+    const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+    const project = path.join(folder, "Project.bechaml");
+
+    try
+    {
+        writeFileSync(markup, menuScene.replace("    <Slot Async>void Save()</Slot>\n", "    <Slot Async>void Save()</Slot>\n    <FishtankVR EyeLimit=3.0/>\n"));
+        const without = await generateProject(folder);
+        assert.deepEqual(without.problems.map(problem => problem.message), ["<FishtankVR> needs the project's FishtankVR feature: add \"FishtankVR\" to <Features> in Project.bechaml, on Roux's Project tab under Media and features."]);
+
+        writeFileSync(project, readFileSync(project, "utf8").replace("<Features>{ }</Features>", "<Features>{ \"FishtankVR\" }</Features>"));
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+        assert.ok(read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp").includes("_scene->GetFishtankVR().SetEyeLimit(3.0f);"));
+        assert.ok(read(folder, "source/generated/Project.cmake").includes("set(RETROFUTURAGUI_FISHTANK_VR ON)"));
     }
     finally
     {

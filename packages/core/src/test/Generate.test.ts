@@ -186,7 +186,7 @@ test("generates Project.cmake and CMakeLists.txt from Project.bechaml, then leav
 
         const projectCMake = readFileSync(path.join(folder, "source", "generated", "Project.cmake"), "utf8");
         assert.ok(projectCMake.includes("if(ROUX_PLATFORM STREQUAL \"Windows\")\n    set(ROUX_LANGUAGE \"C++\")\n    set(ROUX_LANGUAGE_STANDARD \"23\")\n    set(ROUX_DYNLIB OFF)"));
-        assert.ok(projectCMake.includes("set(RETROFUTURAGUI_TRACKER_MODULES ON)\nset(RETROFUTURAGUI_ROYALTY_FREE_CODECS_ONLY ON)"));
+        assert.ok(projectCMake.includes("set(RETROFUTURAGUI_TRACKER_MODULES ON)\nset(RETROFUTURAGUI_ROYALTY_FREE_CODECS_ONLY ON)\nset(RETROFUTURAGUI_FISHTANK_VR OFF)"));
         assert.ok(projectCMake.includes("set(ROUX_SOURCES\n    \"${PROJECT_SOURCE_DIR}/source/generated/impl/Scenes/MainScene_setup.cpp\"\n    \"${PROJECT_SOURCE_DIR}/source/generated/main.cpp\"\n    ${ROUX_CODE_SOURCES}\n)"), "Roux's sources by name, without hidden folders; the user's by CMake's glob");
         assert.ok(projectCMake.includes("\"${PROJECT_SOURCE_DIR}/source/generated/impl/Scenes\"\n)"), "folders with headers are include directories");
         assert.ok(projectCMake.includes("list(FILTER ROUX_CODE_SOURCES EXCLUDE REGEX \"(^|/)(\\\\.[^/]*|bin|obj|out|build|target|node_modules|__pycache__)/\")"));

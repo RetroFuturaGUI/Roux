@@ -8,6 +8,7 @@ import type { PrefabChild, PrefabModel } from "./PrefabGenerator.js";
 import { builtInArguments, ConversionError, cppKeywords, CppWriter, generatedMark, headerName, integerTypes, lowerFirst, MarkupGenerator, trueValue, upperFirst, type SlotDeclaration, type Statement } from "./MarkupGenerator.js";
 import type { ConditionPlatforms, PlatformTarget } from "./ConditionCode.js";
 import { readMeshNames } from "../models/ModelFile.js";
+import { featureSceneParts } from "../project/Catalog.js";
 
 //Generate's scenes (Roux plan, 6.1 and 6.2.1). A <Scene> file and Schema.json become the scene's base class
 //(<Name>_p.hpp and _setup.cpp in source/generated/impl/Scenes/), and the user's class next to the .bechaml, made once and
@@ -35,6 +36,7 @@ export interface SceneProject
     readonly prefabs: ReadonlyMap<string, PrefabModel>; //Every prefab a scene may place, RetroFuturaGUI's and the project's, by name
     readonly aestheticNames?: ReadonlySet<string>; //Every Aesthetic the project's files define, for Aesthetic=; left out, none are checked
     readonly flavorNames?: ReadonlySet<string>; //Every flavor the project's Flavors files define, for Flavors.X; left out, none are checked
+    readonly features?: readonly string[]; //Project.bechaml's, for the parts only a feature compiles in; left out, none are checked
     readonly conditionPlatforms?: ConditionPlatforms; //What its conditions are worked out against; left out, every platform
 }
 
@@ -391,6 +393,7 @@ export class SceneGenerator extends MarkupGenerator
     protected _usesForward = false;
     private readonly _loads = new Set<string>(); //The scenes its Slots.LoadScene(Scenes.X) load.
     private readonly _sceneParts: Element[] = []; //The scene's own parts written on <Scene>, such as its <Background>
+    private readonly _partsWithoutFeature = new Set<string>(); //<FishtankVR> and the like, left out for a missing feature
     private readonly _sources: SourceNode[] = []; //<Audio Name="Music"> and the like, the scene's own objects beside its widgets
     private readonly _stateOverrides: StateOverride[] = []; //<@Name …> in the branches of conditions on the app's state
     private readonly _stateFunctions: StateFunction[] = [];
@@ -526,6 +529,23 @@ export class SceneGenerator extends MarkupGenerator
             if ("Layout" === child.name)
             {
                 this.error(child, "<Layout> is replaced by conditions: set the widgets with <@Name …> in a branch, such as <if TargetPlatform is \"Android\">.");
+                continue;
+            }
+
+            //A part only a feature of the project compiles in, such as <FishtankVR>. Checked before the schema, which a build without the feature leaves it out of
+            const feature = featureSceneParts[child.name];
+
+            if (feature && this._project.features && !this._project.features.includes(feature))
+            {
+                this.error(child, "<" + child.name + "> needs the project's " + feature + " feature: add \"" + feature + "\" to <Features> in Project.bechaml, on Roux's Project tab under Media and features.");
+                this._partsWithoutFeature.add(child.name);
+                continue;
+            }
+
+            if (feature && !this._schema.classes["Scene"]?.parts[child.name])
+            {
+                this.error(child, "Schema.json was read from a build without " + feature + ": configure the project again with it, then run roux schema.");
+                this._partsWithoutFeature.add(child.name);
                 continue;
             }
 
@@ -1896,8 +1916,12 @@ export class SceneGenerator extends MarkupGenerator
             return { lambda: ignoring + " { " + source.member + "." + slot.call + "(" + callArguments.join(", ") + "); }", isAsync: false };
         }
 
+        //A part its missing feature left out was reported at its element already
+        if (kind?.startsWith("@") && this._partsWithoutFeature.has(kind.slice(1)))
+            return undefined;
+
         //@FishtankVR.OpenSettings: a function of one of the scene's own parts written on <Scene>, reached by the part's getter
-        const part = kind?.startsWith("@") && name ? this._sceneParts.find(candidate => kind.slice(1) === candidate.name) : undefined;
+        const part =kind?.startsWith("@") && name ? this._sceneParts.find(candidate => kind.slice(1) === candidate.name) : undefined;
         const partEntry = part ? this._schema.classes["Scene"]?.parts[part.name] : undefined;
         const partClass = partEntry ? this._schema.classes[partEntry.type] : undefined;
 

@@ -55,7 +55,7 @@ const libraryFolderName = "RetroFuturaGUI";
 const codeFolder = "source/code";
 
 //Raised whenever Roux writes other text from the same files, so a newer Roux generates again.
-const generatorRevision = 3;
+const generatorRevision = 4;
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -101,7 +101,7 @@ async function markupFiles(folder: string): Promise<string[]>
 //The scenes' and windows' files and the start function (Roux plan, 6.2.1): every .bechaml in source/code/ whose root is
 //<Scene> or <Window>, generated with Schema.json, and Start.cpp when Project.bechaml names a start window. Files with
 //another root are other kinds, read by later steps. startWindow is reported at <StartWindow>.
-async function markupOutputs(folder: string, namespace: string, startWindow: string, platformStartWindows: ReadonlyMap<string, string>, assetFolders: readonly string[], conditionPlatforms: ConditionPlatforms, startWindowMistake: (message: string) => void, problems: GenerateProblem[]): Promise<Map<string, string>>
+async function markupOutputs(folder: string, namespace: string, startWindow: string, platformStartWindows: ReadonlyMap<string, string>, assetFolders: readonly string[], features: readonly string[], conditionPlatforms: ConditionPlatforms, startWindowMistake: (message: string) => void, problems: GenerateProblem[]): Promise<Map<string, string>>
 {
     const outputs = new Map<string, string>();
     const scenes: { file: string; text: string; document: Document }[] = [];
@@ -203,7 +203,7 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
         if (!user)
             continue;
 
-        const result = generateScene(scene, { folder: folder, namespace: namespace, schema: schema, sceneNames: new Set(names.keys()), windowNames: openableWindows, assetFolders: assetFolders, prefabs: prefabs, flavorNames: new Set(flavorNames.keys()), aestheticNames: new Set(aestheticNames.keys()), conditionPlatforms: conditionPlatforms, ...user });
+        const result = generateScene(scene, { folder: folder, namespace: namespace, schema: schema, sceneNames: new Set(names.keys()), windowNames: openableWindows, assetFolders: assetFolders, prefabs: prefabs, flavorNames: new Set(flavorNames.keys()), aestheticNames: new Set(aestheticNames.keys()), features: features, conditionPlatforms: conditionPlatforms, ...user });
         problems.push(...result.problems);
         result.outputs.forEach((text, file) => outputs.set(file, text));
 
@@ -607,7 +607,7 @@ export async function generateProject(folder: string): Promise<GenerateResult>
 
     //A platform's own <StartWindow> stands in for the project's on that platform
     const platformStartWindows = new Map(values.platforms.flatMap(platform => values.platformSettings[platform]?.startWindow ? [[platform, values.platformSettings[platform]?.startWindow ?? ""] as [string, string]] : []));
-    const outputs = await markupOutputs(folder, values.name, values.startWindow, platformStartWindows, values.assets, projectConditionPlatforms(values), message => at(elementOffset(document, "StartWindow"), "error", message), problems);
+    const outputs = await markupOutputs(folder, values.name, values.startWindow, platformStartWindows, values.assets, values.features, projectConditionPlatforms(values), message => at(elementOffset(document, "StartWindow"), "error", message), problems);
     const stale = await staleFiles(folder, outputs);
     const files = await projectFiles(folder, values, [...outputs.keys()], stale);
 

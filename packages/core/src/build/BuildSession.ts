@@ -435,6 +435,7 @@ export class BuildSession
         {
             args.push("-DRETROFUTURAGUI_TRACKER_MODULES=" + (values.features.includes("TrackerModules") ? "ON" : "OFF"));
             args.push("-DRETROFUTURAGUI_ROYALTY_FREE_CODECS_ONLY=" + (values.allowNonRoyaltyFreeCodecs ? "OFF" : "ON"));
+            args.push("-DRETROFUTURAGUI_FISHTANK_VR=" + (values.features.includes("FishtankVR") ? "ON" : "OFF"));
 
             const language = languageOptions[values.platformSettings[target.platform]?.language ?? ""];
 

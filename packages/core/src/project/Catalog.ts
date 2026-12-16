@@ -79,7 +79,10 @@ export const compilerFlags: Record<string, { readonly msvc: readonly string[]; r
 //The languages CMake compiles, so the only ones compiler flags are for. C#, Python, Rust and Goose leave them out
 export const flagLanguages = ["C++", "C"];
 
-export const featureNames =["Video", "Audio", "TrackerModules", "Models"];
+export const featureNames =["Video", "Audio", "TrackerModules", "Models", "FishtankVR"];
+
+//The scene parts only a feature compiles into RetroFuturaGUI, by their element: <FishtankVR> needs FishtankVR
+export const featureSceneParts: Readonly<Record<string, string>> = { FishtankVR: "FishtankVR" };
 
 export const capabilityNames = ["MultiWindow", "FileSystem", "Mouse", "Keyboard", "Touch", "Gamepad"];
 

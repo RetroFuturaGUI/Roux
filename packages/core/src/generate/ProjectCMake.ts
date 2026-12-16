@@ -138,6 +138,7 @@ export function projectCMakeText(values: ProjectValues, files: ProjectFiles): st
         "# RetroFuturaGUI's options. Plain variables win over the options' defaults and over values cached by earlier configures.",
         "set(RETROFUTURAGUI_TRACKER_MODULES " + (values.features.includes("TrackerModules") ? "ON" : "OFF") + ")",
         "set(RETROFUTURAGUI_ROYALTY_FREE_CODECS_ONLY " + (values.allowNonRoyaltyFreeCodecs ? "OFF" : "ON") + ")",
+        "set(RETROFUTURAGUI_FISHTANK_VR " + (values.features.includes("FishtankVR") ? "ON" : "OFF") + ")",
         //Feature names are from a fixed list, so the ; between them stays a list separator.
         "set(ROUX_FEATURES \"" + values.features.join(";") + "\")",
         "# The C++ Roux generates for RetroFuturaGUI, its prefabs' and its own styles', kept in the project and compiled by the",
