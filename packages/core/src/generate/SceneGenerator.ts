@@ -1896,6 +1896,26 @@ export class SceneGenerator extends MarkupGenerator
             return { lambda: ignoring + " { " + source.member + "." + slot.call + "(" + callArguments.join(", ") + "); }", isAsync: false };
         }
 
+        //@FishtankVR.OpenSettings: a function of one of the scene's own parts written on <Scene>, reached by the part's getter
+        const part = kind?.startsWith("@") && name ? this._sceneParts.find(candidate => kind.slice(1) === candidate.name) : undefined;
+        const partEntry = part ? this._schema.classes["Scene"]?.parts[part.name] : undefined;
+        const partClass = partEntry ? this._schema.classes[partEntry.type] : undefined;
+
+        if (part && name && partEntry && partClass)
+        {
+            const slot = partClass.slots[name];
+            const callArguments = slot ? builtInArguments(slot.params) : undefined;
+
+            if (!slot || !callArguments)
+            {
+                const names = Object.entries(partClass.slots).filter(([, entry]) => builtInArguments(entry.params)).map(([slotName]) => slotName);
+                this.error(value, "<" + part.name + "> has no function " + name + (names.length ? ": " + names.join(", ") + "." : "."));
+                return undefined;
+            }
+
+            return { lambda: ignoring + " { _scene->" + partEntry.getter + "()." + slot.call + "(" + callArguments.join(", ") + "); }", isAsync: false };
+        }
+
         //@Bars.StepUp: a function of one of the scene's widgets, a library method tagged @bechaml slot.
         if (kind?.startsWith("@") && name)
         {

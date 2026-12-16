@@ -1315,6 +1315,10 @@ export abstract class MarkupGenerator
     //value). It's checked where the element is, since the mistake is the library's.
     private convertText(text: string, type: string, owner: string, at: Span, isBareWordEnum = false, parameterName?: string): string
     {
+        //An empty text the library starts with, such as a name to look at: C++'s own empty braces
+        if (("std::string" === type || "std::string_view" === type) && "{}" === text.replace(/\s/g, ""))
+            return "{ }";
+
         const value = isBareWordEnum && /^[A-Za-z_]\w*$/.test(text) && this.findEnum(type, owner) ? JSON.stringify(text) : text;
         const parsed = parseBechamlValue(value);
 

@@ -31,6 +31,8 @@ async function testSchema(libraryFolder: string): Promise<Schema>
             JitterModes: { cpp: "RetroFuturaGUI::JitterModes", header: "OpenGlHelpers/IncludeHelper.hpp", values: ["None", "Move", "Scale", "Rotate"], isMask: true },
             TransitionProperty: { cpp: "RetroFuturaGUI::TransitionProperty", header: "Animation/Transition.hpp", values: ["Colors", "CornerRadii", "Size"], isMask: true },
             Easing: { cpp: "RetroFuturaGUI::Easing", header: "Animation/Transition.hpp", values: ["Linear", "EaseOut", "EaseInOut"] },
+            LookAtKind: { cpp: "RetroFuturaGUI::LookAtKind", header: "Animation/Motion.hpp", values: ["Widget", "Camera"] },
+            LookAtInversionMask: { cpp: "RetroFuturaGUI::LookAtInversionMask", header: "Animation/Motion.hpp", values: ["None", "X", "Y", "Z"], isMask: true },
             BorderEdge: { cpp: "RetroFuturaGUI::BorderEdge", header: "Rectangles/Frame.hpp", values: ["Top", "Bottom"] },
             WidgetTypeID: { cpp: "RetroFuturaGUI::WidgetTypeID", header: "OpenGlHelpers/IncludeHelper.hpp", values: ["None", "Lasagna", "Button", "Slider"] },
             StyleScope: { cpp: "RetroFuturaGUI::StyleScope", header: "Styling/StylingManager.hpp", values: ["None", "Popup", "File"] },
@@ -61,6 +63,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                     RotateZ: [{ call: "RotateZ", params: [{ name: "run", type: "MotionRun" }] }, { call: "RotateZ", params: [{ name: "run", type: "MotionRun" }, { name: "state", type: "ColorState", isState: true }] }],
                     MoveZ: [{ call: "MoveZ", params: [{ name: "run", type: "MotionRun" }] }],
                     Follow: [{ call: "Follow", params: [{ name: "follow", type: "WidgetFollow" }] }],
+                    LookAt: [{ call: "LookAt", params: [{ name: "target", type: "LookAtTarget" }, { name: "inversion", type: "LookAtInversionMask", hasDefault: true }] }],
                     Rotation: [{ call: "SetRotation", params: [{ name: "rotation", type: "glm::vec3" }] }]
                 },
                 signals: { OnClick: signal, OnFilesDropped: { connect: "Connect_OnFilesDropped", slot: "typename Signal<std::vector<std::string>, glm::vec2>::Slot" } },
@@ -202,6 +205,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
             FlavorEffect: schemaClass("FlavorEffect", "Styling/Flavor.hpp", "part", { parts: { Flash: { getter: "GetFlash", type: "Flash" } }, setters: { Width: [{ call: "SetWidth", params: [{ name: "value", type: "f32" }] }] } }),
             MotionRun: schemaClass("MotionRun", "Animation/Motion.hpp", "struct", { fields: { From: { member: "_From", type: "f32", default: "0.0" }, To: { member: "_To", type: "f32", default: "0.0" }, Speed: { member: "_Speed", type: "f32", default: "0.0" }, Repeat: { member: "_RepeatCount", type: "uSize", default: "0" }, Easing: { member: "_Easing", type: "Easing", default: "\"Linear\"" }, Alternate: { member: "_Alternate", type: "bool", default: "False" } } }),
             WidgetFollow: schemaClass("WidgetFollow", "Animation/Motion.hpp", "struct", { fields: { Widget: { member: "_Widget", type: "std::string", default: "{ }" }, Offset: { member: "_Offset", type: "glm::vec3", default: "0.0" } } }),
+            LookAtTarget: schemaClass("LookAtTarget", "Animation/Motion.hpp", "struct", { fields: { Kind: { member: "_Kind", type: "LookAtKind", default: "\"Widget\"" }, Widget: { member: "_Widget", type: "std::string", default: "{ }" } } }),
             Transition: schemaClass("Transition", "Animation/Transition.hpp", "struct", { fields: { Duration: { member: "_Duration", type: "std::chrono::milliseconds" }, Easing: { member: "_Easing", type: "Easing", default: "\"EaseInOut\"" } } }),
             GlassNoise: schemaClass("GlassNoise", "Shaders/Noise.hpp", "struct", { fields: { CellSize: { member: "_CellSize", type: "f32", default: "128.0" }, Distortion: { member: "_Distortion", type: "f32", default: "12.0" } } }),
             BorderGap: schemaClass("BorderGap", "Rectangles/Frame.hpp", "struct", { fields: { Edge: { member: "_Edge", type: "BorderEdge", default: "\"Top\"" }, Length: { member: "_Length", type: "f32", default: "0.0" }, Repeat: { member: "_Repeat", type: "i32", default: "1" }, CutsBackground: { member: "_CutsBackground", type: "bool", default: "False" } } }),
@@ -787,7 +791,8 @@ test("writes a widget's motions, those of a state too, and the widget it follows
     {
         writeFileSync(markup, menuScene
             .replace(background, background + "\n            <RotateZ From=0.0 To=360.0 Speed=20.0/>\n            <RotateZ:Hover From=0.0 To=-8.0 Speed=40.0 Alternate/>\n            <MoveZ From=0.19 To=0.29 Speed=0.025 Easing=\"EaseInOut\" Alternate/>")
-            .replace(fixed, "<Button Name=\"Fixed\" Enabled=False OnClick=@OkButton.StopMotions>\n                <Follow Widget=@OkButton Offset={ 0.0, 0.0, 0.01 }/>\n            </Button>"));
+            .replace(background, background + "\n            <LookAt Kind=\"Camera\" Inversion={ \"X\", \"Y\" }/>")
+            .replace(fixed, "<Button Name=\"Fixed\" Enabled=False OnClick=@OkButton.StopMotions>\n                <Follow Widget=@OkButton Offset={ 0.0, 0.0, 0.01 }/>\n                <LookAt Widget=@OkButton/>\n            </Button>"));
         const result = await generateProject(folder);
         assert.deepEqual(result.problems, []);
 
@@ -797,6 +802,8 @@ test("writes a widget's motions, those of a state too, and the widget it follows
         assert.ok(setup.includes("okButton->MoveZ(RetroFuturaGUI::MotionRun { ._From = 0.19f, ._To = 0.29f, ._Speed = 0.025f, ._RepeatCount = 0, ._Easing = RetroFuturaGUI::Easing::EaseInOut, ._Alternate = true });"));
         assert.ok(setup.includes("fixed->Follow(RetroFuturaGUI::WidgetFollow { ._Widget = \"OkButton\", ._Offset = glm::vec3(0.0f, 0.0f, 0.01f) });"), "@OkButton is the widget's name");
         assert.ok(setup.includes("if(!_okButton) return; _okButton->StopMotions();"), "a signal pauses another widget's motions");
+        assert.ok(setup.includes("okButton->LookAt(RetroFuturaGUI::LookAtTarget { ._Kind = RetroFuturaGUI::LookAtKind::Camera, ._Widget = { } }, RetroFuturaGUI::LookAtInversionMask::X | RetroFuturaGUI::LookAtInversionMask::Y);"), "the inversion is the call's own value beside the target's fields");
+        assert.ok(setup.includes("fixed->LookAt(RetroFuturaGUI::LookAtTarget { ._Kind = RetroFuturaGUI::LookAtKind::Widget, ._Widget = \"OkButton\" });"), "a widget target by default, the inversion left to its default");
 
         writeFileSync(markup, menuScene.replace(fixed, "<Button Name=\"Fixed\" Enabled=False>\n                <Follow Widget=@Nobody/>\n            </Button>"));
         assert.deepEqual((await generateProject(folder)).problems.map(problem => problem.message), ["No widget is named Nobody."]);
