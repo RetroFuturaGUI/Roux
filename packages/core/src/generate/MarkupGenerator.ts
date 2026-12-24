@@ -856,9 +856,9 @@ export abstract class MarkupGenerator
             statements.push(...this.flavorStatements(schemaClass, attribute, target));
         }
 
-        //RotateX, RotateY and RotateZ, in degrees, are one rotation: SetRotation(glm::vec3(x, y, z)), 0 for an axis left out.
+        //RotateX, RotateY and RotateZ, in degrees, are one rotation: SetRotation(Vector3(x, y, z)), 0 for an axis left out
         const rotateAttributes = attributes.filter(candidate => /^Rotate[XYZ]$/.test(candidate.name));
-        const rotation = schemaClass.setters["Rotation"]?.find(overload => 1 === overload.params.length && "glm::vec3" === overload.params[0]?.type);
+        const rotation = schemaClass.setters["Rotation"]?.find(overload => 1 === overload.params.length && 3 === vectorTypeOf(overload.params[0]?.type)?.size);
 
         if (0 < rotateAttributes.length)
         {
@@ -995,7 +995,8 @@ export abstract class MarkupGenerator
             degrees.push(value);
         }
 
-        return [{ text: target + call + "(glm::vec3(" + degrees.join(", ") + "));", line: this.lineOf(attributes[0] as Attribute) }];
+        const vector = vectorTypeOf(schemaClass.setters["Rotation"]?.find(overload => call === overload.call && 1 === overload.params.length)?.params[0]?.type);
+        return [{ text: target + call + "(" + (vector?.cpp ?? "glm::vec3") + "(" + degrees.join(", ") + "));", line: this.lineOf(attributes[0] as Attribute) }];
     }
 
     //The first overload the values fit, as a call: SetColors(std::array { … }, RetroFuturaGUI::ColorState::Hover).
@@ -1405,14 +1406,14 @@ export abstract class MarkupGenerator
             return "std::chrono::milliseconds(" + value.value + ")";
         }
 
-        const vector = /^glm::vec([234])$/.exec(type);
+        const vector = vectorTypeOf(type);
 
-        if (vector?.[1])
-            return vectorText(value, Number(vector[1]));
+        if (vector)
+            return vectorText(value, vector);
 
         if ("std::span<const glm::vec4>" === type || "std::vector<glm::vec4>" === type)
         {
-            const colors = colorList(value).map(color => vectorText(color, 4));
+            const colors = colorList(value).map(color => vectorText(color, { cpp: "glm::vec4", size: 4 }));
             this._headers.add("<array>");
             return "std::span<const glm::vec4>" === type ? "std::array { " + colors.join(", ") + " }" : "{ " + colors.join(", ") + " }";
         }
@@ -1627,17 +1628,37 @@ function floatText(value: number, isSingle: boolean): string
     return text + (isSingle ? "f" : "");
 }
 
-//glm::vec4(…) from a list of numbers, one number for every component, or for a vec4 a color.
-function vectorText(value: Value, size: number): string
+//A vector type. How many numbers it holds, and its name in the generated code
+interface VectorType
 {
+    cpp: string;
+    size: number;
+}
+
+//glm's vectors, or RetroFuturaGUI's own Vector2, Vector3 and Vector4. Undefined for any other type
+function vectorTypeOf(type: string | undefined): VectorType | undefined
+{
+    const match = /^(glm::vec|Vector)([234])$/.exec(type ?? "");
+
+    if (!match)
+        return undefined;
+
+    return { cpp: ("Vector" === match[1] ? "RetroFuturaGUI::" : "") + match[0], size: Number(match[2]) };
+}
+
+//Vector4(…) from a list of numbers, one number for every component, or for four components a color
+function vectorText(value: Value, vector: VectorType): string
+{
+    const { cpp, size } = vector;
+
     if (4 === size && ("Color" === value.kind || ("List" === value.kind && isColorList(value))))
-        return "glm::vec4(" + colorComponents(value).map(component => floatText(component, true)).join(", ") + ")";
+        return cpp + "(" + colorComponents(value).map(component => floatText(component, true)).join(", ") + ")";
 
     if ("Integer" === value.kind || "Float" === value.kind)
-        return "glm::vec" + size + "(" + floatText(value.value, true) + ")";
+        return cpp + "(" + floatText(value.value, true) + ")";
 
     if ("List" === value.kind && size === value.items.length)
-        return "glm::vec" + size + "(" + value.items.map(item => floatText(numberOf(item), true)).join(", ") + ")";
+        return cpp + "(" + value.items.map(item => floatText(numberOf(item), true)).join(", ") + ")";
 
     throw new ConversionError(value, "This takes " + size + " numbers: { " + Array.from({ length: size }, () => "0.0").join(", ") + " }.");
 }

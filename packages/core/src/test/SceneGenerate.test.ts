@@ -64,7 +64,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                     MoveZ: [{ call: "MoveZ", params: [{ name: "run", type: "MotionRun" }] }],
                     Follow: [{ call: "Follow", params: [{ name: "follow", type: "WidgetFollow" }] }],
                     LookAt: [{ call: "LookAt", params: [{ name: "target", type: "LookAtTarget" }, { name: "inversion", type: "LookAtInversionMask", hasDefault: true }] }],
-                    Rotation: [{ call: "SetRotation", params: [{ name: "rotation", type: "glm::vec3" }] }]
+                    Rotation: [{ call: "SetRotation", params: [{ name: "rotation", type: "Vector3" }] }]
                 },
                 signals: { OnClick: signal, OnFilesDropped: { connect: "Connect_OnFilesDropped", slot: "typename Signal<std::vector<std::string>, glm::vec2>::Slot" } },
                 slots: { Press: { call: "Press", params: [] }, StopMotions: { call: "StopMotions", params: [] } }
@@ -106,7 +106,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                 setters:
                 {
                     Shown: [{ call: "Show", params: [{ name: "show", type: "bool" }] }],
-                    Position: [{ call: "SetPosition", params: [{ name: "position", type: "glm::vec3" }] }],
+                    Position: [{ call: "SetPosition", params: [{ name: "position", type: "Vector3" }] }],
                     MotionsStopped: [{ call: "SetMotionsStopped", params: [{ name: "stopped", type: "bool" }] }],
                     RotateZ: [{ call: "RotateZ", params: [{ name: "run", type: "MotionRun" }] }, { call: "RotateZ", params: [{ name: "run", type: "MotionRun" }, { name: "state", type: "ColorState", isState: true }] }]
                 },
@@ -324,7 +324,7 @@ test("generates a scene's base class, its setup with #line back to the markup, a
         assert.ok(setup.includes("bar->SetFlexDefinition(barChildren);"));
         assert.ok(setup.includes("_grow = bar.AddWidget<RetroFuturaGUI::Button>(\"Grow\", 0);"), "a MenuBar's child goes by its index");
         assert.ok(setup.includes("grow->Connect_OnClick([this]() { callWindowSlot(&RetroFuturaGUI::Window::ToggleMaximize); }, false);"));
-        assert.ok(setup.includes("grow->SetRotation(glm::vec3(0.0f, -12.0f, 2.0f));"), "RotateY and RotateZ are one rotation, the axis left out 0");
+        assert.ok(setup.includes("grow->SetRotation(RetroFuturaGUI::Vector3(0.0f, -12.0f, 2.0f));"), "RotateY and RotateZ are one rotation, the axis left out 0");
         assert.ok(setup.includes("fixed->SetEnabled(false, false);"));
         assert.equal(directiveBefore("okButton->GetText().SetString"), "#line 6 \"" + markup + "\"");
 
@@ -1789,7 +1789,7 @@ test("sets a model's meshes by name with <@Name>, quoted where the name isn't a 
         assert.match(setup, /boxLid->RotateZ\(RetroFuturaGUI::MotionRun \{ ._From = 0.0f, ._To = 360.0f, ._Speed = 90.0f/);
         assert.match(setup, /boxLid->RotateZ\(RetroFuturaGUI::MotionRun \{[^}]*\}, RetroFuturaGUI::ColorState::Hover\);/);
         assert.match(setup, /boxLid->GetWireframe\(\)\.SetColors\(/);
-        assert.match(setup, /boxCube001->SetPosition\(glm::vec3\(0.0f, 1.0f, 0.0f\)\);/);
+        assert.match(setup, /boxCube001->SetPosition\(RetroFuturaGUI::Vector3\(0.0f, 1.0f, 0.0f\)\);/);
         assert.match(setup, /if\(!_boxLid\) return; _boxLid->StartMotions\(\);/);
         assert.match(setup, /if\(!_boxCube001\) return; _boxCube001->StopMotions\(\);/);
 
