@@ -144,6 +144,10 @@ async function loadFonts(source, isRefresh)
     if (source === fontsSource)
         showFonts();
 
+    //The project's bitmap fonts are listed among its fonts. extras.js keeps them and shows them here once they're read
+    if ("project" === source)
+        loadBitmapFonts();
+
     const loading = (async () =>
     {
         try
@@ -207,15 +211,22 @@ function showFonts()
 
     const search = document.getElementById("fonts-search").value.trim().toLowerCase();
     const families = list.families.filter(family => (!search || family.family.toLowerCase().includes(search) || (family.category ?? "").toLowerCase().includes(search)) && (!covering || covering.has(family.family)));
-    const shown = families.slice(0, fontsShown);
+    const bitmaps = "project" === fontsSource ? bitmapFonts.filter(font => (!search || font.name.toLowerCase().includes(search)) && fontsCovers.every(block => isHalfDrawn(font, block))) : [];
+    const found = [...families.map(family => ({ name: family.family, family: family })), ...bitmaps.map(font => ({ name: font.name, bitmap: font }))];
 
-    const counts = (families.length === list.families.length ? list.families.length + " families" : families.length + " of " + list.families.length + " families")
+    if (0 < bitmaps.length)
+        found.sort((first, second) => first.name.localeCompare(second.name));
+
+    const shown = found.slice(0, fontsShown);
+
+    const counts = (families.length === list.families.length ? "" : families.length + " of ") + list.families.length + (1 === list.families.length ? " family" : " families")
+        + ("project" === fontsSource ? " and " + (bitmaps.length === bitmapFonts.length ? "" : bitmaps.length + " of ") + bitmapFonts.length + (1 === bitmapFonts.length ? " bitmap font" : " bitmap fonts") : "")
         + (covering ? " drawing at least half of " + fontsCovers.join(" and ") + ("google" === fontsSource ? ", by Google's subsets" : "") : "");
     const notes =
     {
         installed: "Export copies a family's files into the project's Resources/Fonts. Copy name gives the FontFamily value.",
         google: "Download puts a family's fonts and license into the project's Resources/Fonts; Install installs it for you on this computer.",
-        project: "The font files in the project's asset folders."
+        project: "The font files in the project's asset folders, and the bitmap fonts the Extras tab creates."
     };
     hint.textContent = [list.problem, fontsCoversProblem, counts + ". " + notes[fontsSource]].filter(Boolean).join(" ");
 
@@ -228,15 +239,123 @@ function showFonts()
         }
     }, { rootMargin: "200px" });
 
-    for (const family of shown)
+    for (const { family, bitmap } of shown)
     {
-        const row = fontRow(family, covering?.get(family.family));
+        const row = bitmap ? bitmapFontRow(bitmap) : fontRow(family, covering?.get(family.family));
         rows.append(row);
         fontsRows.observe(row);
     }
 
-    more.hidden = shown.length >= families.length;
-    more.textContent = "Show more (" + (families.length - shown.length) + " left)";
+    more.hidden = shown.length >= found.length;
+    more.textContent = "Show more (" + (found.length - shown.length) + " left)";
+}
+
+//Called by extras.js when the bitmap fonts changed
+function showProjectFonts()
+{
+    if ("project" === fontsSource && fontsLists.has("project"))
+        showFonts();
+}
+
+function isHalfDrawn(font, block)
+{
+    const coverage = font.table?.blocks.find(entry => entry.block === block);
+    return undefined !== coverage && coverage.covered * 2 >= coverage.drawable;
+}
+
+//A bitmap font of the project (BitmapFontInfo), its sample drawn from its own pixels
+function bitmapFontRow(font)
+{
+    const row = document.createElement("li");
+    row.className = "font-row";
+    row.dataset.bitmap = font.name;
+
+    const sample = document.createElement("div");
+    sample.className = "font-sample";
+
+    const info = document.createElement("div");
+    info.className = "font-info";
+
+    const name = document.createElement("div");
+    name.className = "font-name";
+    name.textContent = font.name;
+    const table = font.table;
+    const details = [font.folder, table && table.glyphCount + (1 === table.glyphCount ? " glyph" : " glyphs"), table && table.pageCount + (1 === table.pageCount ? " page" : " pages")].filter(Boolean);
+    name.append(Object.assign(document.createElement("span"), { className: "font-detail", textContent: details.join(" · ") }), fontBadge("Bitmap font"));
+
+    if (0 < fontsCovers.length)
+        name.append(...coverBadges({ blocks: fontsCovers.map(block => table.blocks.find(entry => entry.block === block)) }));
+
+    const styles = document.createElement("ul");
+    styles.className = "font-styles";
+    const baked = table ?? font.recipe;
+
+    if (baked)
+        styles.append(...[baked.size + " px", encodingName(baked.encoding), bitmapFormatName(baked)].map(text => Object.assign(document.createElement("li"), { textContent: text })));
+
+    const blocks = document.createElement("details");
+    blocks.className = "font-blocks";
+    blocks.append(document.createElement("summary"));
+    blocks.hidden = !table;
+    showBlockCoverage(blocks, table?.blocks ?? []);
+
+    const problems = document.createElement("ul");
+    problems.className = "warnings";
+    problems.append(...bitmapFontProblems(font).map(problem => Object.assign(document.createElement("li"), { className: problem.severity, textContent: problem.text })));
+    info.append(name, styles, blocks, problems);
+
+    const actions = document.createElement("div");
+    actions.className = "font-actions";
+    actions.append(fontButton("Copy name", button => copyAssetReference(font.name, button, "Copy name")), fontButton("Open in Extras", () => openBitmapFont(font.name)));
+
+    row.append(sample, info, actions);
+    return row;
+}
+
+//The glyphs one after another on a canvas, in the page's text color, a pixel of theirs a pixel of the page
+async function drawBitmapSample(sample, name)
+{
+    try
+    {
+        const { ascender, lineHeight, glyphs, pages } = await HostBridge.request("bitmapFonts.sample", { name: name });
+        const images = {};
+
+        for (const [page, url] of Object.entries(pages))
+        {
+            images[page] = Object.assign(new Image(), { src: url });
+            await images[page].decode();
+        }
+
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, glyphs.reduce((width, glyph) => width + glyph.advance, 0));
+        canvas.height = Math.max(1, lineHeight);
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", "Sample of " + name);
+        const context = canvas.getContext("2d");
+        let x = 0;
+
+        for (const glyph of glyphs)
+        {
+            if (0 < glyph.width && 0 < glyph.height)
+                context.drawImage(images[glyph.page], glyph.x, glyph.y, glyph.width, glyph.height, x + glyph.bearingX, ascender - glyph.bearingY, glyph.width, glyph.height);
+
+            x += glyph.advance;
+        }
+
+        //The pages are white on black: how white a pixel is says how much of the text's color it gets.
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+        const [red, green, blue] = getComputedStyle(sample).color.match(/\d+/g).map(Number);
+
+        for (let at = 0; at < pixels.data.length; at += 4)
+            pixels.data.set([red, green, blue, 0 < pixels.data[at + 3] ? pixels.data[at] : 0], at);
+
+        context.putImageData(pixels, 0, 0);
+        sample.replaceChildren(canvas);
+    }
+    catch (error)
+    {
+        sample.title = "No sample: " + error.message;
+    }
 }
 
 //match! What the family covers of a coverage search's blocks. Undefined without one
@@ -368,6 +487,12 @@ function fontLicense(source, family)
 
 async function loadFontRow(row)
 {
+    if (row.dataset.bitmap)
+    {
+        drawBitmapSample(row.querySelector(".font-sample"), row.dataset.bitmap);
+        return;
+    }
+
     const { source, family } = row.dataset;
     loadFontSample(row.querySelector(".font-sample"), source, family);
 
@@ -506,28 +631,7 @@ async function loadFontBlocks(blocks, source, family)
     try
     {
         const { blocks: coverage } = await HostBridge.request("fonts.coverage", { source: source, family: family });
-        const names = coverage.slice(0, 3).map(block => block.block);
-        summary.textContent = coverage.length + " Unicode " + (1 === coverage.length ? "block" : "blocks") + (names.length ? ": " + names.join(", ") + (3 < coverage.length ? ", …" : "") : "");
-        const list = document.createElement("ul");
-        list.className = "font-block-list";
-
-        for (const block of coverage)
-        {
-            const item = document.createElement("li");
-            const share = block.covered / block.drawable;
-            item.classList.toggle("partial", 1 > share);
-            item.style.setProperty("--coverage", (100 * share).toFixed(1) + "%");
-            item.title = block.covered + " of " + block.drawable + " characters";
-            const name = document.createElement("span");
-            name.textContent = block.block;
-            const amount = document.createElement("span");
-            amount.className = "font-block-amount";
-            amount.textContent = 1 <= share ? "all " + block.drawable : block.covered + " / " + block.drawable;
-            item.append(name, amount);
-            list.append(item);
-        }
-
-        blocks.append(list);
+        showBlockCoverage(blocks, coverage);
         blocks.dataset.loaded = "yes";
     }
     catch (error)
@@ -535,6 +639,33 @@ async function loadFontBlocks(blocks, source, family)
         summary.textContent = "Unicode blocks: " + error.message;
         delete blocks.dataset.loaded;
     }
+}
+
+//Fills the unfolding list of blocks: each one's name and how much of it is drawn
+function showBlockCoverage(blocks, coverage)
+{
+    const names = coverage.slice(0, 3).map(block => block.block);
+    blocks.querySelector("summary").textContent = coverage.length + " Unicode " + (1 === coverage.length ? "block" : "blocks") + (names.length ? ": " + names.join(", ") + (3 < coverage.length ? ", …" : "") : "");
+    const list = document.createElement("ul");
+    list.className = "font-block-list";
+
+    for (const block of coverage)
+    {
+        const item = document.createElement("li");
+        const share = block.covered / block.drawable;
+        item.classList.toggle("partial", 1 > share);
+        item.style.setProperty("--coverage", (100 * share).toFixed(1) + "%");
+        item.title = block.covered + " of " + block.drawable + " characters";
+        const name = document.createElement("span");
+        name.textContent = block.block;
+        const amount = document.createElement("span");
+        amount.className = "font-block-amount";
+        amount.textContent = 1 <= share ? "all " + block.drawable : block.covered + " / " + block.drawable;
+        item.append(name, amount);
+        list.append(item);
+    }
+
+    blocks.append(list);
 }
 
 // Exports an installed family or downloads a Google Font into the project's Resources/Fonts/<Family>. A license that
@@ -710,6 +841,13 @@ if (HostBridge.isAvailable)
 
         if (source === fontsSource)
             showFontsLoading(text);
+    });
+
+    //The bitmap fonts may have been generated or edited since
+    document.querySelector(".tablinks[data-tab='Assets']").addEventListener("click", () =>
+    {
+        if (!document.getElementById("assets-fonts").hidden && "project" === fontsSource)
+            loadBitmapFonts();
     });
 
     //A change to Project.bechaml may name other asset folders

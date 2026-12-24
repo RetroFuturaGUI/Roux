@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { blockCoverage, bufferSource, readCodePoints, readFontFaces, recognizedLicense, singleFace } from "../fonts/FontFile.js";
+import { encodingCoverage } from "../fonts/Encodings.js";
 import { FontSession } from "../fonts/FontSession.js";
 import { subsetsOfBlock, type GoogleFonts } from "../fonts/GoogleFonts.js";
 import type { InstalledFace, InstalledFonts } from "../fonts/InstalledFonts.js";
@@ -222,6 +223,45 @@ test("finds the families drawing at least half of every block searched for", asy
     }
 });
 
+test("offers font set blocks the project's files and the installed styles, and tells how much of its block each draws", async () =>
+{
+    const { folder, session } = fontProject();
+
+    try
+    {
+        const file = "Fonts/Roux Test/RouxTest-Regular.ttf";
+        assert.deepEqual((await session.faces("project")).faces, [{ family: "Roux Test", style: "Regular", face: 0, file: file }], "relative to the asset folder");
+        assert.deepEqual((await session.faces("installed")).faces, [{ family: "Other Face", style: "Bold", face: 0 }, { family: "Other Face", style: "Oblique", face: 0 }], "by family and style, not by path");
+
+        assert.deepEqual(await session.blockCoverage({ block: "Basic Latin", file: file }), { block: "Basic Latin", covered: 95, drawable: 95 });
+        assert.equal((await session.blockCoverage({ block: "Hiragana", file: file })).covered, 0, "a block the font doesn't reach");
+        assert.equal((await session.blockCoverage({ block: "Basic Latin", family: "other face", style: "bold" })).block, "Basic Latin", "names match without case");
+
+        //The license of the very font a bitmap font is baked from
+        const licenses = await Promise.all([{ file: file }, { family: "Other Face", style: "Bold" }].map(font => session.sourceLicense(font)));
+        assert.deepEqual(licenses.map(license => [license.name, license.isBundlable, license.embedding]), [["SIL Open Font License", true, "installable"], ["", false, "restricted"]]);
+        await assert.rejects(session.sourceLicense({ family: "Missing Face" }), /is neither installed/);
+
+        await assert.rejects(session.blockCoverage({ block: "Basic Latin", file: "../System/other.ttf" }), /isn't in an asset folder/);
+        assert.deepEqual(await session.blockCoverage({ block: "Basic Latin", family: "Roux Test" }), { block: "Basic Latin", covered: 95, drawable: 95 }, "a character set's project family, by its name.");
+
+        //A block's font and the set's fallbacks together, a character two of them draw counted once
+        writeFileSync(path.join(folder, "Resources", "Fonts", "low.ttf"), fontFile({ ...regular, family: "Low", ranges: [[0x20, 0x4F]] }));
+        writeFileSync(path.join(folder, "Resources", "Fonts", "middle.ttf"), fontFile({ ...regular, family: "Middle", ranges: [[0x30, 0x5F]] }));
+        assert.equal((await session.blockCoverage({ block: "Basic Latin", file: "Fonts/low.ttf" })).covered, 48);
+        assert.equal((await session.blockCoverage({ block: "Basic Latin", file: "Fonts/low.ttf" }, [{}, { file: "Fonts/middle.ttf" }])).covered, 64, "a fallback waiting for its font draws nothing.");
+        await assert.rejects(session.blockCoverage({ block: "Basic Latin", file: "Fonts/low.ttf" }, [{ family: "Missing Face" }]), /Missing Face is neither installed/);
+        await assert.rejects(session.blockCoverage({ block: "Basic Latin", family: "Missing Face" }), /is neither installed on this computer nor in the project/);
+        await assert.rejects(session.blockCoverage({ block: "Basic Latin", family: "Other Face", style: "Italic" }), /Other Face Italic is neither installed/);
+        await assert.rejects(session.blockCoverage({ block: "Basic Latin" }), /has no font yet/);
+        await assert.rejects(session.blockCoverage({ block: "Klingon", file: file }), /no Unicode block named Klingon/);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
 test("names the Google Fonts subsets holding a block", () =>
 {
     assert.deepEqual(subsetsOfBlock("Thai"), ["thai"]);
@@ -263,4 +303,25 @@ test("exports an installed family with its license into Resources/Fonts/<Family>
     {
         rmSync(folder, { recursive: true, force: true });
     }
+});
+test("tells how much of each Unicode block a bitmap platform's encoding stores", () =>
+{
+    const coverage = (encoding: string, block: string) => encodingCoverage(encoding).find(entry => entry.block === block);
+
+    assert.deepEqual(coverage("ASCII", "Basic Latin"), { block: "Basic Latin", covered: 95, drawable: 95 });
+    assert.equal(coverage("ASCII", "Latin-1 Supplement")?.covered, 0);
+    assert.equal(coverage("Latin1", "Latin-1 Supplement")?.covered, 96); //0x80-0x9F are controls
+
+    //JIS X 0208 moves \ to 0x815F and has no ~, and adds the yen sign and the overline as single bytes
+    assert.equal(coverage("ShiftJIS-CP932", "Basic Latin")?.covered, 95);
+    assert.equal(coverage("ShiftJIS-X0208", "Basic Latin")?.covered, 94);
+    assert.equal(coverage("ShiftJIS-CP932", "Latin-1 Supplement")?.covered, 8);
+    assert.equal(coverage("ShiftJIS-X0208", "Latin-1 Supplement")?.covered, 12);
+
+    //All of the hiragana but vu, the small ka and ke, the two combining sound marks and the digraph yori. CP932's
+    //user-defined area is the private use area
+    assert.equal(coverage("ShiftJIS-CP932", "Hiragana")?.covered, 87);
+    assert.equal(coverage("ShiftJIS-CP932", "Private Use Area")?.covered, 1880);
+    assert.equal(coverage("ShiftJIS-X0208", "Private Use Area")?.covered, 0);
+    assert.equal(coverage("ShiftJIS-X0208", "CJK Unified Ideographs")?.covered, 6356);
 });

@@ -11,6 +11,19 @@ export const platformGroups: Record<string, readonly string[]> =
     "Nintendo": ["GameCube", "Wii", "WiiU", "Nintendo3DS", "Switch"]
 };
 
+//Platforms without font files at run time. Each font they show is one of the project's bitmap fonts, baked ahead of time
+//(.bechaml plan 4.1). Their RAM is small, so a bitmap holds only what its use needs
+export const bitmapFontPlatforms: readonly string[] = ["GameCube", "Wii", "Dreamcast"];
+
+//What a bitmap platform's <Encoding> may name. How its text is stored, so which characters its bitmaps can hold at all.
+//The names come from FontCartographer. ASCII (the first) is what a platform without <Encoding> stores
+export const bitmapEncodings: readonly string[] = ["ASCII", "Latin1", "ShiftJIS-CP932", "ShiftJIS-X0208"];
+
+//What a bitmap font's pages may be by FontCartographer's names with the bits per pixel each can have (first by default).
+//I4 is what the GameCube's and Wii's graphics chip reads, so nothing has to convert it there. PNG is what a recipe or a
+//glyph table without a format means
+export const bitmapFormats: Readonly<Record<string, readonly number[]>> = { "PNG": [8, 4, 2, 1], "I4": [4] };
+
 //Every standard of each language, oldest first. Old ones stay, for legacy projects
 export const languageStandards: Record<string, readonly string[]> =
 {

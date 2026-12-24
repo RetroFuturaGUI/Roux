@@ -185,6 +185,37 @@ test("renames a character set along with its fonts, adds one and removes one", (
     assert.deepEqual(editAppSettings(document, values, { kind: "charset", index: 1, charset: { name: "Emoji", blocks: [] } }), { message: "There's a character set named Emoji already." });
 });
 
+test("keeps a bitmap platform's encoding in its block, and refuses it anywhere else", () =>
+{
+    const document = parseBechaml("<AppSettings>\n    <GameCube>\n        <Encoding>\"ShiftJIS-CP932\"</Encoding>\n    </GameCube>\n</AppSettings>\n");
+    const { values, problems } = readAppSettings(document, "App.bechaml");
+
+    assert.deepEqual(problems, []);
+    assert.equal(values.scopes.GameCube?.encoding, "ShiftJIS-CP932");
+
+    const changed = editAppSettings(document, values, { kind: "set", scope: "GameCube", key: "encoding", value: "ShiftJIS-X0208" });
+    assert.ok("text" in changed);
+    assert.ok(changed.text.includes("<Encoding>\"ShiftJIS-X0208\"</Encoding>"));
+
+    //Reset takes the emptied <GameCube> along
+    const reset = editAppSettings(document, values, { kind: "reset", scope: "GameCube", keys: ["encoding"] });
+    assert.ok("text" in reset);
+    assert.ok(!reset.text.includes("GameCube"));
+
+    assert.deepEqual(editAppSettings(document, values, { kind: "set", scope: "GameCube", key: "encoding", value: "UTF-8" }), { message: "There's no encoding UTF-8. They are ASCII, Latin1, ShiftJIS-CP932, ShiftJIS-X0208." });
+    assert.deepEqual(editAppSettings(document, values, { kind: "set", scope: "Windows", key: "encoding", value: "ASCII" }), { message: "An encoding is for bitmap platforms only: GameCube, Wii, Dreamcast." });
+    assert.deepEqual(editAppSettings(document, values, { kind: "set", scope: "All", key: "encoding", value: "ASCII" }), { message: "An encoding is for bitmap platforms only: GameCube, Wii, Dreamcast." });
+
+    //Nor does a bitmap platform take a character set's font
+    const charsets = parseBechaml("<AppSettings>\n    <Charsets>\n        <Charset Name=\"Thai\">{ \"Thai\" }</Charset>\n    </Charsets>\n</AppSettings>\n");
+    const charsetValues = readAppSettings(charsets, "App.bechaml").values;
+    assert.deepEqual(editAppSettings(charsets, charsetValues, { kind: "set", scope: "GameCube", key: "font:Thai", value: "Tahoma" }), { message: "GameCube draws the project's bitmap fonts, not a character set's font." });
+    assert.ok("text" in editAppSettings(charsets, charsetValues, { kind: "set", scope: "Windows", key: "font:Thai", value: "Tahoma" }));
+
+    const misplaced = readAppSettings(parseBechaml("<AppSettings>\n    <Encoding>\"ASCII\"</Encoding>\n    <Wii>\n        <Encoding>\"ShiftJIS\"</Encoding>\n    </Wii>\n</AppSettings>\n"), "App.bechaml");
+    assert.deepEqual(misplaced.problems.map(problem => problem.message), ["<Encoding> is for bitmap platforms only: GameCube, Wii, Dreamcast. The others store UTF-8.", "There's no encoding ShiftJIS. They are ASCII, Latin1, ShiftJIS-CP932, ShiftJIS-X0208."]);
+});
+
 test("keeps a platform's compiler flags in its block, and refuses ones it doesn't know", () =>
 {
     const document = parseBechaml(fixture("Project.bechaml"));

@@ -82,17 +82,17 @@ const platforms =
     {
         languages: ["C++", "C", "C#", "Python", "Rust", "Goose"],
         compilers: [{ name: "Clang (Android NDK)", family: "Clang", installed: true }]
+    },
+    "GameCube":
+    {
+        staticOnly: true,
+        languages: ["C++", "C"/*, Goose*/],
+        compilers: [{ name: "devkitPPC (GCC, devkitPro)", family: "devkitPPC", installed: true }]
     }/*,
     "macOS":
     {
         languages: ["C++", "C", "C#", "Python", "Rust", "Goose"],
         compilers: [{ name: "Apple Clang (Xcode)", family: "Clang", elsewhere: "found when building on macOS" }]
-    },
-    "GameCube":
-    {
-        staticOnly: true,
-        languages: ["C++", "C"],
-        compilers: [{ name: "devkitPPC (GCC, devkitPro)", family: "GCC", installed: false }]
     },
     "Wii":
     {
@@ -157,6 +157,12 @@ const compilerSupport =
         "C": { missing: [], latest: [], latestSwitch: "" }
     },
     "GCC":
+    {
+        "C++": { missing: [], latest: ["26"], latestSwitch: "-std=c++26" },
+        "C": { missing: [], latest: [], latestSwitch: "" }
+    },
+    //devkitPPC is GCC
+    "devkitPPC":
     {
         "C++": { missing: [], latest: ["26"], latestSwitch: "-std=c++26" },
         "C": { missing: [], latest: [], latestSwitch: "" }

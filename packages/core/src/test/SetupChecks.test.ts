@@ -7,12 +7,15 @@ import type { CheckResult, JsonRpcFailure, JsonRpcSuccess } from "@retrofuturagu
 import { Core } from "../Core.js";
 import { hostPlatform } from "../project/Catalog.js";
 import { parseCompilerVersion } from "../setup/Compiler.js";
+import { checkLibogc, checkLibogcToolchain, devkitPpcCheck, findDevkitPro, libogcConsoles, mapMsysPath, nativeDevkitProPath, pacmanPackageVersion, parseDevkitPpcVersion, parseGdbVersion, parseLibogcVersion } from "../setup/DevkitPro.js";
+import { parseFileVersion } from "../setup/Dolphin.js";
 import type { MachineEnvironment } from "../setup/Environment.js";
-import { FixList } from "../setup/Fixes.js";
+import { commandLine, FixList } from "../setup/Fixes.js";
 import type { FixRunner } from "../setup/FixRunner.js";
 import { parseGitVersion, parseSubmoduleStatus, submoduleCheck } from "../setup/Git.js";
 import { MachineSettings, machineFilePath } from "../setup/Machine.js";
 import { parseNinjaVersion } from "../setup/Ninja.js";
+import { SetupChecks } from "../setup/SetupChecks.js";
 import { gooseCheck, parseDotnetSdks, parseGooseVersion, parsePyLauncher, pythonCheck } from "../setup/Toolchains.js";
 import { checkFfmpegLicensing, checkPorts, hostTriplet, parseVcpkgStatus, requiredPorts, vcpkgToolCheck } from "../setup/Vcpkg.js";
 
@@ -150,6 +153,129 @@ test("takes any goose, a release's or one built from source", () =>
     assert.equal(missing.result.status, "warning");
     assert.ok(0 < missing.result.fixes.length);
     assert.equal(gooseCheck({ ...windows, platform: "darwin" }, []).result.status, "warning");
+});
+
+test("reads devkitPro's versions and maps its MSYS2 path", () =>
+{
+    assert.deepEqual(parseDevkitPpcVersion("powerpc-eabi-gcc.exe (devkitPPC release 46.1) 14.2.0\nCopyright"), { release: "46.1", gcc: "14.2.0" });
+    assert.equal(parseDevkitPpcVersion("gcc (GCC) 14.2.0"), undefined);
+    assert.equal(parseGdbVersion("GNU gdb (GDB) 14.1\nCopyright"), "14.1");
+    assert.equal(parseLibogcVersion("#define _V_MAJOR_\t2\n#define _V_MINOR_\t10\n#define _V_PATCH_\t0\n#define _V_STRING \"libOGC Release 2.10.0\""), "2.10.0");
+    assert.equal(parseLibogcVersion("#define _V_MAJOR_\t@LIBOGC_MAJOR@"), undefined);
+
+    //devkitPro's installer sets DEVKITPRO=/opt/devkitPro, and its MSYS2 mounts c:\devkitPro on /opt/devkitpro
+    const fstab = "# comment\nnone / cygdrive binary,posix=0,noacl,user 0 0\n\nC:\\Users\t/home\n\nc:\\devkitPro\t/opt/devkitpro\n";
+    assert.equal(mapMsysPath("/opt/devkitPro", fstab), "C:\\devkitPro");
+    assert.equal(mapMsysPath("/opt/devkitpro/libogc", fstab), "C:\\devkitPro\\libogc");
+    assert.equal(mapMsysPath("/d/devkitPro", ""), "D:\\devkitPro");
+    assert.equal(mapMsysPath("/opt/elsewhere", fstab), "");
+
+    //VS_FIXEDFILEINFO: the signature, the structure's version, then 2512.0 and 0.0
+    const resource = Buffer.from([0x00, 0xBD, 0x04, 0xEF, 0xFE, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xD0, 0x09, 0x00, 0x00, 0x00, 0x00]);
+    assert.equal(parseFileVersion(resource), "2512.0");
+    assert.equal(parseFileVersion(Buffer.from("no resource")), "");
+});
+
+test("checks devkitPro's folder for GameCube builds, offering pacman's update", () =>
+{
+    const root = mkdtempSync(path.join(os.tmpdir(), "roux-devkitpro-"));
+    const gameCube = libogcConsoles["GameCube"];
+    assert.ok(gameCube);
+
+    try
+    {
+        //SystemDrive leads the default folder away from a real C:\devkitPro
+        const environment: MachineEnvironment = { platform: "win32", variables: { DEVKITPRO: root, SystemDrive: path.join(root, "nowhere") }, homeDirectory: root };
+        const pacmanDatabase = path.join(root, "msys2", "var", "lib", "pacman", "local");
+        mkdirSync(path.join(root, "msys2", "usr", "bin"), { recursive: true });
+        writeFileSync(path.join(root, "msys2", "usr", "bin", "bash.exe"), "");
+
+        const found = findDevkitPro(environment);
+        assert.equal(found.result.status, "ok");
+        assert.equal(found.result.installations[0]?.path, root);
+        assert.equal(found.result.installations[0]?.source, "DEVKITPRO");
+        assert.equal(findDevkitPro({ ...environment, variables: { ...environment.variables, DEVKITPRO: path.join(root, "missing") } }).result.status, "error");
+
+        //The installer's /opt/devkitPro, as is and as Git Bash hands it on, through the default folder's mount table
+        const defaultRoot = path.join(root, "nowhere") + "\\devkitPro";
+        mkdirSync(path.join(defaultRoot, "msys2", "etc"), { recursive: true });
+        writeFileSync(path.join(defaultRoot, "msys2", "etc", "fstab"), root + "\t/opt/devkitpro\n");
+        assert.equal(nativeDevkitProPath(environment, "/opt/devkitPro"), root);
+        assert.equal(nativeDevkitProPath(environment, "C:/Program Files/Git/opt/devkitPro"), root);
+        assert.equal(nativeDevkitProPath(environment, root), root);
+        assert.equal(findDevkitPro({ ...environment, variables: { ...environment.variables, DEVKITPRO: "/opt/devkitPro" } }).result.detail, "DEVKITPRO=/opt/devkitPro is " + root + " in devkitPro's MSYS2");
+
+        //Too old: an Update through devkitPro's own MSYS2
+        const shell = path.join(root, "msys2", "usr", "bin", "bash.exe");
+        const old = devkitPpcCheck(environment, root, gameCube, "gcc.exe", { release: "46.1", gcc: "14.2.0" });
+        assert.equal(old.result.status, "error");
+        assert.equal(old.result.detail, "r46.1 is older than r49, which libogc 3's std::thread needs");
+        assert.deepEqual(old.runs.get("update"), { kind: "terminal", commandLine: commandLine(shell, ["-lc", "pacman -Syu --needed gamecube-dev"]), cwd: undefined });
+        assert.match(old.result.fixes[0]?.command ?? "", /bash\.exe"? -lc "pacman -Syu --needed gamecube-dev"$/);
+        assert.equal(devkitPpcCheck(environment, root, gameCube, "gcc.exe", { release: "49", gcc: "15.1.0" }).result.status, "ok");
+        assert.match(devkitPpcCheck(environment, root, gameCube, "gcc.exe", undefined).result.detail, /^not installed in /);
+
+        //libogc's version from libversion.h, else from pacman's database
+        assert.equal(checkLibogc(environment, root, gameCube).result.detail, "not installed in " + root);
+        mkdirSync(path.join(pacmanDatabase, "libogc-3.2.1-1"), { recursive: true });
+        mkdirSync(path.join(pacmanDatabase, "devkitPPC-gdb-14.1-1"), { recursive: true });
+        assert.equal(pacmanPackageVersion(root, "libogc"), "3.2.1-1");
+        assert.equal(pacmanPackageVersion(root, "devkitPPC"), undefined, "devkitPPC-gdb isn't devkitPPC");
+        assert.equal(checkLibogc(environment, root, gameCube).result.status, "ok");
+
+        mkdirSync(path.join(root, "libogc", "include", "ogc"), { recursive: true });
+        writeFileSync(path.join(root, "libogc", "include", "ogc", "libversion.h"), "#define _V_MAJOR_ 2\n#define _V_MINOR_ 10\n#define _V_PATCH_ 0\n");
+        const oldLibogc = checkLibogc(environment, root, gameCube);
+        assert.equal(oldLibogc.result.detail, "2.10.0 is older than 3.0.0, the first with std::thread");
+        assert.deepEqual(oldLibogc.result.fixes.map(fix => fix.label), ["Update"]);
+
+        //The toolchain names what's missing, and is fine once all of it is there
+        const missing = checkLibogcToolchain(environment, root, gameCube);
+        assert.equal(missing.result.detail, "missing cmake/GameCube.cmake, cmake/Platform/libogc.cmake, powerpc-eabi-pkg-config, elf2dol");
+        assert.deepEqual(missing.result.fixes.map(fix => fix.label), ["Install"]);
+
+        mkdirSync(path.join(root, "cmake", "Platform"), { recursive: true });
+        mkdirSync(path.join(root, "portlibs", "gamecube", "bin"), { recursive: true });
+        mkdirSync(path.join(root, "tools", "bin"), { recursive: true });
+        writeFileSync(path.join(root, "cmake", "GameCube.cmake"), "");
+        writeFileSync(path.join(root, "cmake", "Platform", "libogc.cmake"), "function(ogc_create_dol target)\nendfunction()\n");
+        writeFileSync(path.join(root, "portlibs", "gamecube", "bin", "powerpc-eabi-pkg-config"), "");
+        writeFileSync(path.join(root, "tools", "bin", "elf2dol.exe"), "");
+        assert.equal(checkLibogcToolchain(environment, root, gameCube).result.status, "ok");
+    }
+    finally
+    {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("gives GameCube a devkitPro section", { timeout: 60000 }, async () =>
+{
+    const folder = mkdtempSync(path.join(os.tmpdir(), "roux-gamecube-"));
+    const runner: FixRunner =
+    {
+        terminal: async () => ({ isDone: true, output: "" }),
+        capture: async () => ({ isDone: true, output: "" }),
+        setEnvironment: async () => ({ isDone: true, output: "" })
+    };
+
+    try
+    {
+        const environment: MachineEnvironment = { platform: "win32", variables: { DEVKITPRO: path.join(folder, "nowhere"), SystemDrive: path.join(folder, "nowhere") }, homeDirectory: folder };
+        const checks = new SetupChecks(environment, new MachineSettings(path.join(folder, "Machine.bechaml")), runner, () => undefined);
+        const results = await checks.run({ requiredCMakeVersion: "3.16", hasTrackerModules: false, platforms: [{ name: "GameCube" }] });
+        const section = results.filter(result => "GameCube" === result.section);
+
+        assert.deepEqual(section.map(result => result.component), ["devkitPro", "GameCube/devkitPPC", "GameCube/libogc", "GameCube/Toolchain", "GameCube/Debugger", "Dolphin"]);
+        assert.deepEqual(section.slice(0, 5).map(result => result.status), ["error", "skipped", "skipped", "skipped", "skipped"]);
+        assert.notEqual(section[5]?.status, "error", "a missing Dolphin is a warning at most: no build needs it");
+        assert.deepEqual(section.map(result => result.optional ?? ""), ["", "", "", "", "plain", "recommended"]);
+        assert.deepEqual(section[0]?.fixes.map(fix => fix.label), ["Installer"]);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
 });
 
 test("saves choices in Machine.bechaml, keeping what else the file holds", async () =>

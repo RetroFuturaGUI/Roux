@@ -11,12 +11,10 @@ function reportAppEdit(edit)
         onAppEdit(edit);
 }
 
-//The blocks as the core keeps them: "Hiragana, Katakana" is { "Hiragana", "Katakana" }.
 function charsetEdit(index)
 {
     const charset = charsets[index];
-    const blocks = charset.blocks.split(",").map(block => block.trim()).filter(block => "" != block);
-    return { kind: "charset", index: index, charset: { name: charset.name, blocks: blocks } };
+    return { kind: "charset", index: index, charset: { name: charset.name, blocks: [...charset.blocks] } };
 }
 
 //Fake data from here to the functions.
@@ -33,10 +31,10 @@ const platformRenderers =
 {
     "Windows": ["OpenGL"/*, "DirectX", "Vulkan"*/],
     "Linux": ["OpenGL"/*, "Vulkan"*/],
-    "Android": ["OpenGL ES"]/*,
+    "Android": ["OpenGL ES"],
+    "GameCube": ["libogc"]/*,
     "macOS": ["OpenGL", "Vulkan"],
-    "GameCube": ["GX"],
-    "Wii": ["GX"],
+    "Wii": ["libogc"],
     "WiiU": ["GX2"],
     "Nintendo3DS": ["citro3d"],
     "Switch": ["deko3d"],
@@ -50,9 +48,9 @@ const platformCapabilities =
 {
     "Windows": ["MultiWindow", "FileSystem", "Mouse", "Keyboard", "Touch", "Gamepad"],
     "Linux": ["MultiWindow", "FileSystem", "Mouse", "Keyboard", "Touch", "Gamepad"],
-    "Android": ["FileSystem", "Keyboard", "Touch", "Gamepad"]/*,
+    "Android": ["FileSystem", "Keyboard", "Touch", "Gamepad"],
+    "GameCube": ["FileSystem", "Keyboard", "Gamepad"]/*,
     "macOS": ["MultiWindow", "FileSystem", "Mouse", "Keyboard", "Gamepad"],
-    "GameCube": ["FileSystem", "Keyboard", "Gamepad"],
     "Wii": ["FileSystem", "Keyboard", "Gamepad"],
     "WiiU": ["FileSystem", "Touch", "Gamepad"],
     "Nintendo3DS": ["FileSystem", "Touch", "Gamepad"],
@@ -82,14 +80,15 @@ const builtInSettings =
     transitions: "Off",
     layoutFile: "RetroFuturaGUI.ini",
     renderers: [],
-    requires: []
+    requires: [],
+    encoding: "ASCII" //bitmap platforms only!
 };
 
 //The character sets: their blocks hold for every platform, their fonts are settings ("font:<name>").
 const charsets =
 [
-    { name: "Japanese", blocks: "Hiragana, Katakana, CJK Symbols and Punctuation, CJK Unified Ideographs" },
-    { name: "Emoji", blocks: "Emoticons, Miscellaneous Symbols and Pictographs" }
+    { name: "Japanese", blocks: ["Hiragana", "Katakana", "CJK Symbols and Punctuation", "CJK Unified Ideographs"] },
+    { name: "Emoji", blocks: ["Emoticons", "Miscellaneous Symbols and Pictographs"] }
 ];
 
 //What the file sets, per scope: "All" is the top level, the rest are the platforms' and groups' blocks (<Windows>, <Desktop>).
@@ -121,12 +120,13 @@ const appSettings =
     },
     "GameCube":
     {
-        renderers: ["GX"],
-        layoutFile: ""
+        renderers: ["libogc"],
+        layoutFile: "",
+        encoding: "ShiftJIS-CP932"
     },
     "Wii":
     {
-        renderers: ["GX"],
+        renderers: ["libogc"],
         layoutFile: ""
     }
 };
@@ -280,60 +280,158 @@ function changeRenderers(action, index)
     setOwn("renderers", renderers);
 }
 
-//One row per character set: its name and blocks (edited for all platforms only) and its font, a setting like any other.
+//One card per character set: its name and its blocks, a drop-down each, edited for all platforms only, and its font, a
+//setting like any other, picked from the project's and the installed families. Each block shows how much of it the scope's font draws
 function showCharsets()
 {
-    const scope = currentScope();
-    const isAll = "All" == scope;
+    const isAll = "All" == currentScope();
     const container = document.getElementById("app-charsets");
-    container.replaceChildren();
 
-    charsets.forEach((charset, index) =>
-    {
-        const block = document.createElement("div");
-        block.className = "charset";
-        block.innerHTML =
-            '<div class="field">' +
-                '<label>Name</label>' +
-                '<input data-charset="' + index + '" data-part="name"/>' +
-            '</div>' +
-            '<div class="field">' +
-                '<label>Blocks</label>' +
-                '<input data-charset="' + index + '" data-part="blocks"/>' +
-            '</div>' +
-            '<div class="field setting">' +
-                '<label>Font</label>' +
-                '<div class="inline">' +
-                    '<input/>' +
-                    '<button type="button" class="reset">Reset</button>' +
-                '</div>' +
-                '<span class="source"></span>' +
-            '</div>' +
-            '<div class="field">' +
-                '<button type="button" class="add" data-charset-remove="' + index + '"></button>' +
-            '</div>';
+    container.replaceChildren(...charsets.map((charset, index) => charsetCard(charset, index, isAll)));
 
-        const [name, blocks] = block.querySelectorAll("[data-charset]");
-        name.value = charset.name;
-        blocks.value = charset.blocks;
-        name.readOnly = !isAll;
-        blocks.readOnly = !isAll;
-
-        //Like name and blocks, the set itself is edited for all platforms only.
-        const remove = block.querySelector("[data-charset-remove]");
-        remove.textContent = "Remove " + charset.name;
-        remove.hidden = !isAll;
-
-        const font = block.querySelector(".setting");
-        font.dataset.keys = "font:" + charset.name;
-        font.querySelector(".inline input").dataset.key = "font:" + charset.name;
-        font.querySelector(".inline input").setAttribute("aria-label", "Font for " + charset.name);
-
-        container.append(block);
+    for (const font of container.querySelectorAll(".setting"))
         showSetting(font);
-    });
 
+    showCharsetCoverage();
     document.getElementById("app-charset-add").hidden = !isAll;
+}
+
+function charsetCard(charset, index, isAll)
+{
+    const card = document.createElement("div");
+    card.className = "charset";
+    card.dataset.charset = String(index);
+
+    const name = labeledInput("Name", "name", charset.name, { "aria-label": "Character set name" });
+    name.querySelector("input").readOnly = !isAll;
+
+    const font = document.createElement("div");
+    font.className = "field setting";
+    font.dataset.keys = "font:" + charset.name;
+    font.innerHTML = '<label>Font</label><div class="inline"><select></select><button type="button" class="reset">Reset</button></div><span class="source"></span>';
+
+    const select = font.querySelector("select");
+    select.dataset.key = "font:" + charset.name;
+    select.setAttribute("aria-label", "Font for " + charset.name);
+    fillFamilyOptions(select, resolveSetting(currentScope(), "font:" + charset.name).value);
+
+    //The search starts with the set's blocks; the picked family becomes the scope's font for the set.
+    const key = "charset:" + index;
+    const find = fontFinderButton(key, "families", charset.blocks, family =>
+    {
+        setOwn("font:" + charset.name, family);
+        showScope();
+    }, showCharsets);
+
+    select.after(find);
+    const finder = fontFinderPanel(key);
+
+    const table = document.createElement("table");
+    table.className = "font-table";
+    table.innerHTML = "<thead><tr><th>Unicode block</th><th class=\"status\">Coverage</th>" + (isAll ? "<th class=\"action\"></th>" : "") + "</tr></thead>";
+
+    const body = document.createElement("tbody");
+    charset.blocks.forEach((block, blockIndex) => body.append(charsetBlockRow(block, blockIndex, isAll)));
+    table.append(body);
+
+    const content = finder ? [name, font, finder, table] : [name, font, table];
+
+    if (0 == charset.blocks.length)
+        content.push(Object.assign(document.createElement("p"), { className: "hint", textContent: "No blocks yet: the set holds no characters." }));
+
+    //Like its name and blocks, the set itself is edited for all platforms only
+    if (isAll)
+    {
+        const buttons = document.createElement("div");
+        buttons.className = "font-buttons";
+        buttons.append(button("+ Block", { charsetBlockAdd: "" }), button("Remove " + charset.name, { charsetRemove: String(index) }));
+        content.push(buttons);
+    }
+
+    card.append(...content);
+    return card;
+}
+
+function charsetBlockRow(block, blockIndex, isAll)
+{
+    const row = document.createElement("tr");
+    row.dataset.block = String(blockIndex);
+
+    const select = document.createElement("select");
+    select.dataset.part = "block";
+    select.setAttribute("aria-label", "Unicode block");
+    select.disabled = !isAll;
+    const names = fontBlockNames.includes(block) ? fontBlockNames : [block, ...fontBlockNames];
+    select.append(...names.map(name => new Option(name, name)));
+    select.value = block;
+
+    const coverage = document.createElement("span");
+    coverage.className = "coverage";
+
+    const cells = [select, coverage];
+
+    if (isAll)
+        cells.push(button("Remove", { charsetBlockRemove: "" }));
+
+    for (const content of cells)
+    {
+        const cell = document.createElement("td");
+        cell.append(content);
+        row.append(cell);
+    }
+
+    return row;
+}
+
+//How much of each block the scope's font for the set draws (fontchoices.js asks the core)
+function showCharsetCoverage()
+{
+    const scope = currentScope();
+
+    for (const card of document.querySelectorAll("#app-charsets .charset"))
+    {
+        const charset = charsets[Number(card.dataset.charset)];
+
+        if (!charset)
+            continue;
+
+        const family = resolveSetting(scope, "font:" + charset.name).value;
+
+        for (const row of card.querySelectorAll("tr[data-block]"))
+            showCoverageState(row.querySelector(".coverage"), charsetCoverageState(family, charset.blocks[Number(row.dataset.block)]));
+    }
+}
+
+function charsetCoverageState(family, block)
+{
+    if (!family)
+        return { kind: "warning", text: "No font yet" };
+
+    //Nothing is checked before the App tab first opens: checking lists the installed fonts, which can take a while.
+    if (HostBridge.isAvailable && !areFontChoicesAsked)
+        return { kind: "checking", text: "Checking…" };
+
+    return coverageState({ block: block, family: family });
+}
+
+//Called by showScope: the character sets, or only the encoding on a bitmap platform, whose fonts the Extras tab creates
+function showFontManagement()
+{
+    const scope = currentScope();
+    const isBitmap = isBitmapScope(scope);
+
+    document.getElementById("app-fonts-hint").textContent = isBitmap
+        ? scope + " draws text with the project's bitmap fonts. The Extras tab creates them; text names one by its name."
+        : "Character sets: the Unicode blocks are the same everywhere. The font that supplies them can differ per platform, since the fonts that ship differ.";
+
+    document.getElementById("app-charsets").hidden = isBitmap;
+    document.getElementById("app-encoding-row").hidden = !isBitmap;
+    document.getElementById("app-open-extras").hidden = !isBitmap;
+
+    if (isBitmap)
+        document.getElementById("app-charset-add").hidden = true;
+    else
+        showCharsets();
 }
 
 //Problems the settings cause on the scope's platforms.
@@ -358,10 +456,30 @@ function showWarnings()
                 warnings.push({ kind: "error", text: platform + " can't provide " + capabilityNames[need] + ", which the app needs." });
         }
 
+        //A bitmap platform's fonts are the project's bitmap fonts, not the character sets
+        if (isBitmapScope(platform))
+        {
+            warnings.push(...bitmapFontWarnings(platform));
+            continue;
+        }
+
         for (const charset of charsets)
         {
-            if (!resolveSetting(platform, "font:" + charset.name).value)
+            const family = resolveSetting(platform, "font:" + charset.name).value;
+
+            if (!family)
+            {
                 warnings.push({ kind: "warning", text: platform + ": no font for " + charset.name + "; its characters show as gaps." });
+                continue;
+            }
+
+            for (const block of charset.blocks)
+            {
+                const state = charsetCoverageState(family, block);
+
+                if ("warning" == state.kind)
+                    warnings.push({ kind: "warning", text: platform + ", " + charset.name + ", " + block + ": " + (state.title || state.text + ".") });
+            }
         }
     }
 
@@ -389,7 +507,7 @@ function showScope()
     for (const row of document.querySelectorAll("#app-form .setting[data-keys]"))
         showSetting(row);
 
-    showCharsets();
+    showFontManagement();
     showWarnings();
 }
 
@@ -422,32 +540,30 @@ function fillScopes()
 document.getElementById("app-form").addEventListener("input", event =>
 {
     const control = event.target;
+    const card = control.closest(".charset");
 
-    if (control.dataset.charset)
+    if (card && "name" == control.dataset.part)
     {
-        const charset = charsets[Number(control.dataset.charset)];
+        const charset = charsets[Number(card.dataset.charset)];
 
-        if ("name" == control.dataset.part)
+        //Renames the font settings along with the set
+        for (const values of Object.values(appSettings))
         {
-            //Renames the font settings along with the set.
-            for (const values of Object.values(appSettings))
+            if ("font:" + charset.name in values)
             {
-                if ("font:" + charset.name in values)
-                {
-                    values["font:" + control.value] = values["font:" + charset.name];
-                    delete values["font:" + charset.name];
-                }
+                values["font:" + control.value] = values["font:" + charset.name];
+                delete values["font:" + charset.name];
             }
         }
 
-        charset[control.dataset.part] = control.value;
-        reportAppEdit(charsetEdit(Number(control.dataset.charset)));
+        charset.name = control.value;
+        reportAppEdit(charsetEdit(Number(card.dataset.charset)));
 
         //The font field and the remove button follow the new name.
-        const font = control.closest(".charset").querySelector(".setting");
+        const font = card.querySelector(".setting");
         font.dataset.keys = "font:" + charset.name;
-        font.querySelector(".inline input").dataset.key = "font:" + charset.name;
-        control.closest(".charset").querySelector("[data-charset-remove]").textContent = "Remove " + charset.name;
+        font.querySelector("select").dataset.key = "font:" + charset.name;
+        card.querySelector("[data-charset-remove]").textContent = "Remove " + charset.name;
 
         showWarnings();
         return;
@@ -464,6 +580,7 @@ document.getElementById("app-form").addEventListener("input", event =>
     row.classList.remove("inherited");
     row.querySelector(".source").textContent = sourceText(currentScope(), currentScope());
     row.querySelector(".reset").hidden = false;
+    showCharsetCoverage();
     showWarnings();
 });
 
@@ -473,6 +590,18 @@ document.getElementById("app-form").addEventListener("change", event =>
     {
         setOwn("requires", [...document.querySelectorAll("#app-requires input:checked")].map(box => box.value));
         showScope();
+        return;
+    }
+
+    const card = event.target.closest(".charset");
+
+    if (card && "block" == event.target.dataset.part)
+    {
+        const index = Number(card.dataset.charset);
+        charsets[index].blocks[Number(event.target.closest("tr[data-block]").dataset.block)] = event.target.value;
+        reportAppEdit(charsetEdit(index));
+        showCharsetCoverage();
+        showWarnings();
     }
 });
 
@@ -508,8 +637,22 @@ document.getElementById("app-form").addEventListener("click", event =>
     }
     else if ("app-charset-add" == button.id)
     {
-        charsets.push({ name: "New set " + (charsets.length + 1), blocks: "" });
+        charsets.push({ name: "New set " + (charsets.length + 1), blocks: [] });
         reportAppEdit(charsetEdit(charsets.length - 1));
+        showScope();
+    }
+    else if (undefined !== button.dataset.charsetBlockAdd || undefined !== button.dataset.charsetBlockRemove)
+    {
+        const index = Number(button.closest(".charset").dataset.charset);
+        const blocks = charsets[index].blocks;
+
+        //A new block is the first the set doesn't hold yet
+        if (undefined !== button.dataset.charsetBlockAdd)
+            blocks.push(fontBlockNames.find(name => !blocks.includes(name)) ?? "Basic Latin");
+        else
+            blocks.splice(Number(button.closest("tr[data-block]").dataset.block), 1);
+
+        reportAppEdit(charsetEdit(index));
         showScope();
     }
     else if (button.dataset.charsetRemove)

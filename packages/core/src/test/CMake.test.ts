@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { Installation } from "@retrofuturagui/roux-protocol";
-import { cmakeCheckResult, findCMake, parseCMakeVersion } from "../setup/CMake.js";
+import { cmakeCheckResult, findCMake, isPosixLayerProgram, parseCMakeVersion } from "../setup/CMake.js";
 import { currentEnvironment, type MachineEnvironment } from "../setup/Environment.js";
 import { probeCandidates } from "../setup/Tool.js";
 import { compareVersions } from "../setup/Version.js";
@@ -118,6 +118,31 @@ test("lists a file found twice once, marked as on the PATH, and drops files that
         assert.equal(installations.length, 1);
         assert.equal(installations[0]?.source, "Program Files");
         assert.equal(installations[0]?.isOnPath, true);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("knows an MSYS2 or Cygwin program by the DLL beside it, which can't build for Windows", () =>
+{
+    const folder = mkdtempSync(path.join(os.tmpdir(), "roux-msys-"));
+
+    try
+    {
+        for (const [name, dll] of [["msys2", "msys-2.0.dll"], ["cygwin", "cygwin1.dll"], ["native", ""]] as const)
+        {
+            mkdirSync(path.join(folder, name));
+            writeFileSync(path.join(folder, name, "cmake.exe"), "");
+
+            if (dll)
+                writeFileSync(path.join(folder, name, dll), "");
+        }
+
+        assert.ok(isPosixLayerProgram(path.join(folder, "msys2", "cmake.exe")));
+        assert.ok(isPosixLayerProgram(path.join(folder, "cygwin", "cmake.exe")));
+        assert.ok(!isPosixLayerProgram(path.join(folder, "native", "cmake.exe")));
     }
     finally
     {

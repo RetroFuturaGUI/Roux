@@ -288,6 +288,21 @@ function showUnreachable(error)
     }
 }
 
+//The project's platforms the rows were checked for, so a platform ticked in the Project tab gets its section at once.
+//null until the Project tab first shows the file, which the checks at start already cover
+let checkedPlatforms = null;
+
+//Called by project.js whenever it shows Project.bechaml. Checks again when the platforms changed
+function showSetupPlatforms(platforms)
+{
+    const key = platforms.join(",");
+    const isChanged = null !== checkedPlatforms && key != checkedPlatforms;
+    checkedPlatforms = key;
+
+    if (isChanged)
+        runSetupChecks();
+}
+
 async function runSetupChecks()
 {
     const button = document.getElementById("setup-search-again");

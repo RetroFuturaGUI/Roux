@@ -5,6 +5,8 @@ import { androidVersionsFile, checkAndroidBinding } from "./AndroidBinding.js";
 import { checkAndroidSdk } from "./AndroidSdk.js";
 import { findCMake } from "./CMake.js";
 import { findCompiler } from "./Compiler.js";
+import { checkDevkitPpc, checkLibogc, checkLibogcToolchain, checkPowerPcDebugger, findDevkitPro, libogcConsoles } from "./DevkitPro.js";
+import { findDolphin } from "./Dolphin.js";
 import type { MachineEnvironment } from "./Environment.js";
 import { FixList, type Check, type FixRun } from "./Fixes.js";
 import type { FixOutcome, FixRunner } from "./FixRunner.js";
@@ -130,6 +132,7 @@ export class SetupChecks
         };
 
         const root = async (get: Lookup) => chosenPath(await get("VCPKG_ROOT"));
+        const devkitPro = async (get: Lookup) => chosenPath(await get("devkitPro"));
 
         const rows: Row[] =
         [
@@ -148,7 +151,8 @@ export class SetupChecks
         {
             const name = platform.name;
             const settings = platform.settings;
-            const note = "Android" === name ? "from this computer, for the emulator and phones" : name === host ? "this computer" : desktopPlatforms.includes(name) ? "built on " + name + " for now" : "";
+            const libogcConsole = libogcConsoles[name];
+            const note = "Android" === name ? "from this computer, for the emulator and phones" : name === host ? "this computer" : desktopPlatforms.includes(name) ? "built on " + name + " for now" : libogcConsole ? "from this computer with devkitPro, run in Dolphin" : "";
             const row = (rowName: string, task: Row["task"], component = name + "/" + rowName): Row => ({ component: component, section: name, ...(note ? { sectionNote: note } : {}), name: rowName, task: task });
 
             if ("Android" === name)
@@ -161,6 +165,18 @@ export class SetupChecks
                 rows.push(row("FFmpeg licensing", async get => combinedFfmpegLicensing(await status(get), androidTriplets)));
                 rows.push(row("PlatformBridge", async () => skippedCheck("built from its sources for Android with every build", "ok")));
                 rows.push(row("Language", () => context.projectFolder ? checkAndroidBinding(env, { language: settings?.language ?? "C++", projectFolder: context.projectFolder }) : Promise.resolve(skippedCheck("needs a project"))));
+                continue;
+            }
+
+            //devkitPro and Dolphin keep their names, as Compiler does: Machine.bechaml knows them by it, and the Wii will share them
+            if (libogcConsole)
+            {
+                rows.push(row("devkitPro", async () => findDevkitPro(env, choices.devkitPro), "devkitPro"));
+                rows.push(row("devkitPPC", async get => checkDevkitPpc(env, await devkitPro(get), libogcConsole)));
+                rows.push(row("libogc", async get => checkLibogc(env, await devkitPro(get), libogcConsole)));
+                rows.push(row("Toolchain", async get => checkLibogcToolchain(env, await devkitPro(get), libogcConsole)));
+                rows.push({ ...row("Debugger", async get => checkPowerPcDebugger(env, await devkitPro(get))), optional: "plain" });
+                rows.push({ ...row("Dolphin", () => findDolphin(env, choices.Dolphin), "Dolphin"), optional: "recommended" });
                 continue;
             }
 
@@ -264,11 +280,15 @@ export class SetupChecks
         return outcome;
     }
 
-    //Checks that read what another check chose, rerun along with it. Git's submodules, and what vcpkg has installed
+    //Checks that read what another check chose, rerun along with it. Git's submodules, what vcpkg has installed, and
+    //what's in the chosen devkitPro
     private dependents(component: string): string[]
     {
         if ("Git" === component)
             return ["Submodules"];
+
+        if ("devkitPro" === component)
+            return this._rows.filter(row => row.section && row.section in libogcConsoles && "devkitPro" !== row.component && "Dolphin" !== row.component).map(row => row.component);
 
         if ("VCPKG_ROOT" === component)
             return this._rows.map(row => row.component).filter(row => "vcpkg tool" === row || row.includes("/Ports/") || row.endsWith("/FFmpeg licensing"));

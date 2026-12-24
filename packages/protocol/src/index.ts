@@ -146,8 +146,97 @@ export interface Charset
     blocks: string[];
 }
 
+//A font a bitmap font is baked from. A font file copied into the project (relative to an asset folder, with /), or a
+//font installed on this computer by its family and style. Neither while it's still to be picked
+export interface BitmapFontSource
+{
+    file?: string;
+    family?: string;
+    style?: string;
+    face?: number; //a collection's (.ttc) face; 0 when left out
+}
+
+//One Unicode block of a bitmap font and the font that draws it
+export interface BitmapFontBlock extends BitmapFontSource
+{
+    block: string;
+}
+
+//What a bitmap font is baked from: its recipe, <Name>.bechaml beside the baked files. One size, the blocks in their
+//order, and the fallbacks, tried in their order for the characters a block's font lacks
+export interface BitmapFontRecipe
+{
+    size: number; //pixels.
+    encoding: string;
+    format: string; //its pages' "PNG" or "I4"
+    bitDepth: number; //a PNG's bits per pixel, 1, 2, 4 or 8. I4 has 4
+    blocks: BitmapFontBlock[];
+    fallbacks: BitmapFontSource[];
+}
+
+//What FontCartographer wrote: <Name>.txt and its pages
+export interface BitmapFontTable
+{
+    size: number;
+    encoding: string;
+    format: string;
+    bitDepth: number;
+    glyphCount: number;
+    pageCount: number;
+    blocks: BlockCoverage[]; //the blocks it draws any of
+}
+
+//A bitmap font of the project, by its name, which text on a bitmap platform names it by. recipe is missing for one baked
+//elsewhere and added, table for one not generated yet
+export interface BitmapFontInfo
+{
+    name: string;
+    folder: string; //its own, relative to the project, with /: Resources/Fonts/Bitmap/Text
+    recipe?: BitmapFontRecipe;
+    table?: BitmapFontTable;
+    problems: { severity: "error" | "warning"; text: string }[];
+}
+
+//One glyph as the table places it: its pixels in a page, and how it sits on the line
+export interface BitmapGlyph
+{
+    codePoint: number;
+    page: number;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    bearingX: number;
+    bearingY: number; //from the baseline up to its top
+    advance: number;
+}
+
+//A few glyphs in a row, for the page to draw a font's sample from its own pixels. pages holds the pages they lie on as
+//data: URLs, by their number, white on black
+export interface BitmapFontSample
+{
+    ascender: number;
+    lineHeight: number;
+    glyphs: BitmapGlyph[];
+    pages: Record<number, string>;
+}
+
+export type BitmapFontEdit =
+    | { kind: "save"; name: string; recipe: BitmapFontRecipe } //a name there's no font of adds one
+    | { kind: "rename"; name: string; newName: string } //its files and what they name
+    | { kind: "copy"; name: string; newName: string } //its recipe as another font's
+    | { kind: "remove"; name: string }; //deletes its recipe, table and pages
+
+//What generating one font did. problem is "" when its files were written
+export interface BitmapFontResult
+{
+    name: string;
+    problem: string;
+    warnings: string[];
+}
+
 //The App Settings file as the App tab shows it. "All" is the file's top level, every other scope a platform's or group's block (<Windows>, <Desktop>).
-//Keys: appName, fontFamily, fontSize, fontUnit, transitions, layoutFile, renderers, requires and "font:<charset>".
+//Keys: appName, fontFamily, fontSize, fontUnit, transitions, layoutFile, renderers, requires, "font:<charset>" and, on a bitmap platform, encoding.
 //A key is there only when the scope sets it.
 export interface AppValues
 {
@@ -277,7 +366,7 @@ export type AssetClash = "replace" | "keepBoth";
 
 //Which of the Assets tab's views a list or an upload is for. Pictures go to Images/, audio to Audio/, a model and its
 //textures to Models/<its name>/
-export type AssetView = "pictures" | "audio" | "models";
+export type AssetView = "pictures" | "audio" | "models" | "bitmapFonts";
 
 //A file a model loads besides itself. Its MTL, a glTF's buffer, a texture
 export interface ModelPart
@@ -367,6 +456,15 @@ export interface FontList
     problem: string;
 }
 
+//A face a bitmap font can be baked from. The project's by its file (relative to an asset folder, with /), an installed one by its family and style
+export interface FontFace
+{
+    family: string;
+    style: string;
+    file?: string;
+    face: number;
+}
+
 //How much of a Unicode block a font draws. drawable counts the block's characters any font can draw (no controls)
 export interface BlockCoverage
 {
@@ -445,6 +543,14 @@ export interface Methods
     "fonts.blocks": { params: Record<string, never>; result: { blocks: string[] } }; //the Unicode blocks a font can draw, by name
     //The families drawing at least half of every block named. The first search of a source reads every family's file
     "fonts.covering": { params: { source: FontSource; blocks: string[] }; result: { matches: FontCoverageMatch[] } };
+    "fonts.faces": { params: { source: "project" | "installed" }; result: { faces: FontFace[]; problem: string } }; //what a bitmap font's block can pick
+    "fonts.blockCoverage": { params: { font: BitmapFontBlock; fallbacks?: BitmapFontSource[] }; result: BlockCoverage }; //how much of its block the block's font and the fallbacks draw together
+    "fonts.encodingCoverage": { params: { encoding: string }; result: { blocks: BlockCoverage[] } }; //how much of each block a bitmap platform's encoding stores
+    "fonts.sourceLicense": { params: { font: BitmapFontSource }; result: FontLicense }; //of the very face a bitmap font is baked from
+    "bitmapFonts.list": { params: Record<string, never>; result: { fonts: BitmapFontInfo[]; problem: string } }; //every one in the asset folders' Fonts/Bitmap/. problem: why there can't be any
+    "bitmapFonts.sample": { params: { name: string }; result: BitmapFontSample }; //"Sample", or its first letters, else glyphs, when it lacks one of these
+    "bitmapFonts.edit": { params: { edit: BitmapFontEdit }; result: { isWritten: boolean; message: string; fonts: BitmapFontInfo[] } }; //message says why it wasn't written
+    "bitmapFonts.generate": { params: { names: string[] }; result: { results: BitmapFontResult[]; fonts: BitmapFontInfo[] } }; //bakes the recipes named, all of them for none
     "fonts.prepareExport": { params: { source: FontSource; family: string }; result: FontExportPlan }; //installed or google
     //Writes the plan's files; a taken name not in clashes is saved under a free one. saved relative to the project
     "fonts.export": { params: { source: FontSource; family: string; clashes: Record<string, FontClash> }; result: { saved: string[] } };
@@ -459,6 +565,7 @@ export interface Events
     "project.changed": ProjectSnapshot; //Project.bechaml or the App Settings file changed on disk, not through the tabs.
     "build.changed": BuildState; //a step started, ended or changed its summary.
     "build.log": { step: BuildStep; lines: LogLine[] }; //new output, a few times a second at most.
+    "bitmapFonts.progress": { text: string }; //what generating waits for: "Baking Text…"
     "fonts.progress": { source: FontSource; text: string }; //what a list of fonts waits for: "Building PlatformBridge… [12/40]"
 }
 

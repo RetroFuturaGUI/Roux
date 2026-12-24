@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Installation } from "@retrofuturagui/roux-protocol";
 import { variable, type MachineEnvironment } from "./Environment.js";
@@ -7,11 +8,29 @@ import { chosenIndexOf, probeCandidates, subdirectories, withPathCandidates, typ
 import { compareVersions } from "./Version.js";
 import { visualStudioInstallations } from "./VisualStudio.js";
 
-//Finds every CMake on this computer and runs each for its version
+//Finds every CMake on this computer and runs each for its version. On Windows, an MSYS2 or Cygwin CMake (devkitPro's
+//msys2\usr\bin, Git's usr\bin) is left out. It takes E:/... for a relative path, so it can't build for Windows. A chosen
+//one is set aside with a warning saying why
 export async function findCMake(environment: MachineEnvironment, requiredVersion = "", chosenPath?: string): Promise<Check>
 {
-    const installations = await probeCandidates(await cmakeCandidates(environment), readCMakeVersion);
-    return cmakeCheckResult(installations, environment, requiredVersion, chosenPath);
+    const isWindows = "win32" === environment.platform;
+    const candidates = (await cmakeCandidates(environment)).filter(candidate => !isWindows || !isPosixLayerProgram(candidate.path));
+    const installations = await probeCandidates(candidates, readCMakeVersion);
+    const isChosenPosix = isWindows && undefined !== chosenPath && isPosixLayerProgram(chosenPath);
+    const check = cmakeCheckResult(installations, environment, requiredVersion, isChosenPosix ? undefined : chosenPath);
+
+    if (!isChosenPosix || "error" === check.result.status)
+        return check;
+
+    const reason = "the chosen " + chosenPath + " is an MSYS2 or Cygwin program, which can't build for Windows, so the one below is used until another is chosen";
+    return { ...check, result: { ...check.result, status: "warning", detail: join(reason, check.result.detail) } };
+}
+
+//An MSYS2 or Cygwin program has its POSIX layer's DLL beside it
+export function isPosixLayerProgram(file: string): boolean
+{
+    const folder = path.dirname(file);
+    return existsSync(path.join(folder, "msys-2.0.dll")) || existsSync(path.join(folder, "cygwin1.dll"));
 }
 
 //The places a CMake is installed to, then the PATH's folders, keeping only files that exist

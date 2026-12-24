@@ -6,6 +6,8 @@
         <script src="bridge.js" defer></script>
         <script src="script.js" defer></script>
         <script src="setup.js" defer></script>
+        <script src="fontchoices.js" defer></script>
+        <script src="fontfinder.js" defer></script>
         <script src="app.js" defer></script>
         <script src="project.js" defer></script>
         <script src="build.js" defer></script>
@@ -13,6 +15,7 @@
         <script src="audio.js" defer></script>
         <script src="models.js" defer></script>
         <script src="fonts.js" defer></script>
+        <script src="extras.js" defer></script>
         <title>Roux</title>
     </head>
     <body>
@@ -22,6 +25,7 @@
             <button class="tablinks" data-tab="App">App</button>
             <button class="tablinks" data-tab="Build">Build</button>
             <button class="tablinks" data-tab="Assets">Assets</button>
+            <button class="tablinks" data-tab="Extras">Extras</button>
         </div>
         <div id="tabcontainer">
             <div id="Setup" class="tabcontent">
@@ -244,8 +248,8 @@ Rebuilt for other projects: none</pre>
                             <label><input type="checkbox" value="Windows" checked/> Windows</label>
                             <label><input type="checkbox" value="Linux" checked/> Linux</label>
                             <label><input type="checkbox" value="Android"/> Android</label>
+                            <label><input type="checkbox" value="GameCube"/> GameCube</label>
                             <!-- <label class="planned"><input type="checkbox" value="macOS"/> macOS <span>planned</span></label>
-                            <label class="planned"><input type="checkbox" value="GameCube"/> GameCube <span>planned</span></label>
                             <label class="planned"><input type="checkbox" value="Wii"/> Wii <span>planned</span></label>
                             <label class="planned"><input type="checkbox" value="WiiU"/> WiiU <span>planned</span></label>
                             <label class="planned"><input type="checkbox" value="Nintendo3DS"/> Nintendo3DS <span>planned</span></label>
@@ -446,10 +450,25 @@ Rebuilt for other projects: none</pre>
                     </fieldset>
 
                     <fieldset>
-                        <legend>Character sets</legend>
-                        <span class="hint">The Unicode blocks are the same everywhere. The font that supplies them can differ per platform, since the fonts that ship differ.</span>
+                        <legend>Font Management</legend>
+                        <span class="hint" id="app-fonts-hint">Character sets: the Unicode blocks are the same everywhere. The font that supplies them can differ per platform, since the fonts that ship differ.</span>
                         <div id="app-charsets"></div>
                         <button type="button" class="add" id="app-charset-add">+ Character set</button>
+                        <div class="field setting" data-keys="encoding" id="app-encoding-row" hidden>
+                            <label for="app-encoding">Encoding</label>
+                            <div class="inline">
+                                <select id="app-encoding" data-key="encoding">
+                                    <option value="ASCII">ASCII</option>
+                                    <option value="Latin1">Latin-1 (ISO-8859-1)</option>
+                                    <option value="ShiftJIS-CP932">Shift-JIS, CP932 (Windows)</option>
+                                    <option value="ShiftJIS-X0208">Shift-JIS, JIS X 0208:1997</option>
+                                </select>
+                                <button type="button" class="reset">Reset</button>
+                            </div>
+                            <span class="source"></span>
+                            <span class="hint">How the text is stored, so which characters a bitmap font can hold at all. Its bitmap fonts have to be in the same one. CP932 keeps \ and ~ at 0x5C and 0x7E and adds NEC's and IBM's characters; JIS X 0208 puts ¥ and ‾ there.</span>
+                        </div>
+                        <button type="button" class="add" id="app-open-extras" hidden>Bitmap fonts…</button>
                     </fieldset>
 
                     <fieldset>
@@ -605,6 +624,34 @@ Rebuilt for other projects: none</pre>
                         <button type="button" value="keepBoth" class="primary">Keep both</button>
                         <button type="button" value="skip">Skip</button>
                     </div>
+                </dialog>
+            </div>
+
+            <div id="Extras" class="tabcontent">
+                <h3>Extras</h3>
+                <form class="form" id="extras-form">
+                    <fieldset>
+                        <legend>Bitmap fonts</legend>
+                        <!-- Opened as a file: fake data. Served by Roux: the fonts in the asset folders' Fonts/Bitmap/ (extras.js) -->
+                        <span class="hint">What GameCube, Wii and Dreamcast draw text with. Every font in Resources/Fonts/Bitmap can be used in the whole project: text names it by its name. Each one is a single size, so give each use its own font with only the blocks it needs: memory is small on these platforms.</span>
+                        <div class="font-buttons extras-actions">
+                            <button type="button" class="primary" id="extras-generate" title="Bakes every font below that has a recipe">Generate all</button>
+                            <button type="button" id="extras-font-new">+ Bitmap font</button>
+                            <button type="button" id="extras-font-add" title="A bitmap font baked elsewhere: pick its glyph table (.txt) with its pages (.png or .i4), and its recipe (.bechaml) if it has one">Add from files…</button>
+                            <input type="file" id="extras-font-picker" accept=".txt,.png,.i4,.bechaml" multiple hidden/>
+                        </div>
+                        <div class="extras-status" id="extras-status" role="status" aria-live="polite" hidden>
+                            <span class="spinner" aria-hidden="true"></span>
+                            <span id="extras-status-text"></span>
+                        </div>
+                        <div id="extras-fonts"></div>
+                    </fieldset>
+                    <span class="hint">Each font has a folder of its own in Resources/Fonts/Bitmap. Its recipe (.bechaml) is written there as you change it; Generate bakes the .txt and the .png or .i4 files beside it. I4 is what the GameCube's and Wii's graphics chip reads, so it loads as it is.</span>
+                </form>
+
+                <dialog id="extras-dialog">
+                    <p id="extras-dialog-text"></p>
+                    <div class="build-actions"></div>
                 </dialog>
             </div>
         </div>

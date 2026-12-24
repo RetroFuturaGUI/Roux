@@ -1,0 +1,3 @@
+[submodule "FontCartographer"]
+	path = FontCartographer
+	url = https://github.com/RetroFuturaGUI/FontCartographer.git

@@ -180,6 +180,8 @@ function showSnapshot(snapshot)
     if (snapshot.project.values)
         showProjectValues(snapshot.project.values, snapshot.project.relativePath);
 
+    showSetupPlatforms(snapshot.project.values?.platforms ?? []);
+
     const isAppEditable = showFileStatus(document.getElementById("app-status"), snapshot.app,
         "The App Settings file isn't known while Project.bechaml can't be read: it names the file.", "app.create");
     setFormEditable(document.getElementById("app-form"), isAppEditable);
@@ -361,7 +363,7 @@ function showAppValues(values, file)
     for (const [scope, settings] of Object.entries(values.scopes))
         appSettings[scope] = { ...settings };
 
-    charsets.splice(0, charsets.length, ...values.charsets.map(charset => ({ name: charset.name, blocks: charset.blocks.join(", ") })));
+    charsets.splice(0, charsets.length, ...values.charsets.map(charset => ({ name: charset.name, blocks: [...charset.blocks] })));
 
     if (file?.relativePath)
         document.getElementById("app-file-hint").textContent = "Changes are written to " + file.relativePath + " as you make them; comments and layout stay.";
@@ -390,7 +392,7 @@ function sendAppEdit(edit)
     const knownCharsets = projectSnapshot?.app?.values?.charsets.length ?? 0;
     const isTyped = ("set" == edit.kind && !Array.isArray(edit.value)) || ("charset" == edit.kind && knownCharsets > edit.index);
     const id = "set" == edit.kind ? "app:" + edit.scope + ":" + edit.key : "charset:" + edit.index;
-    const keys = "set" == edit.kind ? [edit.key] : "reset" == edit.kind ? edit.keys : ["charset:" + edit.index];
+    const keys = "set" == edit.kind ? [edit.key] : "reset" == edit.kind ? edit.keys : [id];
 
     const send = () => sendEdit("app.edit", edit, answer =>
     {

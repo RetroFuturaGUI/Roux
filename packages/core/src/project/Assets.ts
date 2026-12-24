@@ -35,7 +35,9 @@ const views: Readonly<Record<AssetView, { extensions: readonly string[]; noun: s
 {
     pictures: { extensions: pictureExtensions, noun: "a picture", takes: pictureExtensions, takesNoun: "a picture", folder: "Images" },
     audio: { extensions: audioExtensions, noun: "an audio file", takes: audioExtensions, takesNoun: "an audio file", folder: "Audio" },
-    models: { extensions: modelExtensions, noun: "a model", takes: [...modelExtensions, ...modelPartExtensions], takesNoun: "a model, material or texture", folder: "Models" }
+    models: { extensions: modelExtensions, noun: "a model", takes: [...modelExtensions, ...modelPartExtensions], takesNoun: "a model, material or texture", folder: "Models" },
+    //A bitmap font baked elsewhere. FontCartographer's glyph table and its pages, and its recipe if it has one (Extras tab)
+    bitmapFonts: { extensions: [".txt"], noun: "a bitmap font", takes: [".txt", ".png", ".i4", ".bechaml"], takesNoun: "a bitmap font's glyph table, page or recipe", folder: "Fonts/Bitmap" }
 };
 
 //What a page may read in pieces: audio to play, models and what they load to draw.

@@ -13,7 +13,9 @@ const machineElements: Record<string, string> =
     "Ninja": "Ninja",
     "Compiler": "Compiler",
     "VCPKG_ROOT": "Vcpkg",
-    "Clang": "Clang"
+    "Clang": "Clang",
+    "devkitPro": "DevkitPro",
+    "Dolphin": "Dolphin"
 };
 
 export function isChoosable(component: string): boolean

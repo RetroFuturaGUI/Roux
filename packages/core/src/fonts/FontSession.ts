@@ -1,6 +1,6 @@
 import { copyFile, mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { BlockCoverage, FontClash, FontCoverageMatch, FontExportPlan, FontFamily, FontLicense, FontList, FontSlant, FontSource, FontStyle } from "@retrofuturagui/roux-protocol";
+import type { BitmapFontBlock, BitmapFontSource, BlockCoverage, FontClash, FontCoverageMatch, FontExportPlan, FontFace, FontFamily, FontLicense, FontList, FontSlant, FontSource, FontStyle } from "@retrofuturagui/roux-protocol";
 import { InvalidParamsError } from "../JsonRpcServer.js";
 import { freeName, isFile } from "../project/Assets.js";
 import type { MachineEnvironment } from "../setup/Environment.js";
@@ -39,6 +39,7 @@ export class FontSession
     private readonly _google: GoogleFonts;
     private readonly _faces = new Map<FontSource, Map<string, LocalFace[]>>(); //by family, from the last list
     private readonly _coverage = new Map<string, BlockCoverage[]>();
+    private readonly _codePoints = new Map<string, [number, number][]>(); //a font set block's face by file#face
 
     constructor(folder: string, assetFolders: () => Promise<readonly string[]>, environment: MachineEnvironment, installed: InstalledFonts, google: GoogleFonts)
     {
@@ -158,6 +159,131 @@ export class FontSession
 
         const regular = await this.regularFace(source, family);
         return (await readFontFaces(fileSource(regular.file))).find(face => face.faceIndex === regular.faceIndex)?.license ?? emptyLicense();
+    }
+
+    //What the font a bitmap font's block or fallback names says about its license
+    async sourceLicense(font: BitmapFontSource): Promise<FontLicense>
+    {
+        const face = await this.sourceFace(font, "The font");
+        return (await readFontFaces(fileSource(face.file))).find(entry => entry.faceIndex === face.faceIndex)?.license ?? emptyLicense();
+    }
+
+    //What a bitmap font's block can pick: the project's faces by their file, relative to the asset folder they're in, and the installed ones by family and style
+    async faces(source: "project" | "installed"): Promise<{ faces: FontFace[]; problem: string }>
+    {
+        const list = await this.list(source);
+        const assetFolders = "project" === source ? (await this._assetFolders()).map(folder => path.join(this._folder, folder)) : [];
+        const faces: FontFace[] = [];
+
+        for (const [family, members] of this._faces.get(source) ?? [])
+        {
+            for (const member of members)
+            {
+                const face: FontFace = { family: family, style: member.style.name, face: member.faceIndex };
+
+                if ("project" === source)
+                {
+                    const folder = assetFolders.find(candidate => isInside(candidate, member.file));
+
+                    if (!folder)
+                        continue;
+
+                    face.file = path.relative(folder, member.file).split(path.sep).join("/");
+                }
+
+                faces.push(face);
+            }
+        }
+
+        faces.sort((first, second) => first.family.localeCompare(second.family) || first.style.localeCompare(second.style));
+        return { faces: faces, problem: list.problem };
+    }
+
+    //How much of its block a bitmap font's block's font draws, together with the fallbacks. A fallback still waiting for its font draws nothing yet
+    async blockCoverage(font: BitmapFontBlock, fallbacks: readonly BitmapFontSource[] = []): Promise<BlockCoverage>
+    {
+        const block = unicodeBlocks.find(entry => entry.name === font.block);
+
+        if (!block)
+            throw new InvalidParamsError("There's no Unicode block named " + font.block + ".");
+
+        const ranges = await this.fontRanges(font, font.block);
+
+        for (const [index, fallback] of fallbacks.entries())
+        {
+            if (fallback.file || fallback.family)
+                ranges.push(...await this.fontRanges(fallback, "Fallback " + (index + 1)));
+        }
+
+        return blockCoverage(mergedRanges(ranges)).find(entry => entry.block === font.block) ?? { block: font.block, covered: 0, drawable: block.drawable };
+    }
+
+    //The code points a block's or fallback's font draws, named as owner in what goes wrong
+    private async fontRanges(font: BitmapFontSource, owner: string): Promise<[number, number][]>
+    {
+        const face = await this.sourceFace(font, owner);
+        const key = face.file + "#" + face.faceIndex;
+        let ranges = this._codePoints.get(key);
+
+        if (!ranges)
+        {
+            ranges = await readCodePoints(fileSource(face.file), face.faceIndex);
+            this._codePoints.set(key, ranges);
+        }
+
+        return [...ranges];
+    }
+
+    //A project file named relative to an asset folder, with /
+    private async assetFile(relative: string): Promise<string>
+    {
+        for (const folder of await this._assetFolders())
+        {
+            const root = path.join(this._folder, folder);
+            const file = path.join(root, ...relative.split("/"));
+
+            if (isInside(root, file) && await isFile(file))
+                return file;
+        }
+
+        throw new InvalidParamsError(relative + " isn't in an asset folder.");
+    }
+
+    //The file of the font a block or fallback names, owner being which one in what goes wrong. A font file is found in the
+    //asset folders, an installed font through this computer's list
+    async sourceFace(font: BitmapFontSource, owner: string): Promise<{ file: string; faceIndex: number }>
+    {
+        if (font.file)
+            return { file: await this.assetFile(font.file), faceIndex: font.face ?? 0 };
+
+        if (!font.family)
+            throw new InvalidParamsError(owner + " has no font yet.");
+
+        //A character set's font is a family only. Installed, or else one of the project's
+        const wanted = font.family.toLowerCase();
+        let members: LocalFace[] | undefined;
+
+        for (const source of ["installed", "project"] as const)
+        {
+            if (members)
+                break;
+
+            if (!this._faces.has(source))
+                await this.list(source);
+
+            members = [...this._faces.get(source) ?? []].find(([family]) => family.toLowerCase() === wanted)?.[1];
+        }
+
+        if (!members)
+            throw new InvalidParamsError(font.family + " is neither installed on this computer nor in the project.");
+
+        const style = (font.style ?? "").toLowerCase();
+        const member = members.find(candidate => candidate.style.name.toLowerCase() === style) ?? (style ? undefined : members.find(candidate => candidate.style === regularStyle(members.map(entry => entry.style))));
+
+        if (!member)
+            throw new InvalidParamsError(font.family + " " + font.style + " is neither installed on this computer nor in the project.");
+
+        return { file: member.file, faceIndex: member.faceIndex };
     }
 
     //The blocks a coverage search can name: those holding characters a font can draw
@@ -429,4 +555,29 @@ function licenseText(family: string, license: FontLicense): string
     ];
 
     return lines.filter((line, index) => 2 > index || "" !== line).join("\n") + "\n";
+}
+
+//Whether file lies in folder or below it, so a path from the page can't reach outside the asset folders
+function isInside(folder: string, file: string): boolean
+{
+    const relative = path.relative(folder, file);
+    return "" !== relative && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+//Ranges sorted and joined where they overlap or touch, so a code point several fonts draw counts once
+function mergedRanges(ranges: readonly (readonly [number, number])[]): [number, number][]
+{
+    const merged: [number, number][] = [];
+
+    for (const [first, last] of [...ranges].sort((left, right) => left[0] - right[0]))
+    {
+        const previous = merged[merged.length - 1];
+
+        if (previous && first <= previous[1] + 1)
+            previous[1] = Math.max(previous[1], last);
+        else
+            merged.push([first, last]);
+    }
+
+    return merged;
 }

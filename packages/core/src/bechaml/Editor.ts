@@ -143,6 +143,14 @@ export class BechamlEditor
         return this.splice(last.end, last.end, " " + name + "=" + valueText);
     }
 
+    //Adds an element as the last child of the one at path, which is added when it's missing. For children that share a
+    //name and have no key, such as a font set's <Block>s
+    append(path: ElementPath, elementText: string): boolean
+    {
+        const parent = this.ensure(path);
+        return parent ? this.insertChild(parent, elementText, []) : this.refuse("There's no element to add the child to.");
+    }
+
     //Removes the attribute and the spaces before it. A missing one is fine: there's nothing to remove
     removeAttribute(path: ElementPath, name: string): boolean
     {

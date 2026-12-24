@@ -1,15 +1,14 @@
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FontSlant } from "@retrofuturagui/roux-protocol";
-import { configuredCompiler, isSameCompiler, visualStudioEnvironment, withVariable } from "../build/Toolset.js";
 import type { MachineEnvironment } from "../setup/Environment.js";
 import { sourceHash, stampedSources } from "../setup/PlatformBridgeLibrary.js";
 import { runProcess } from "../setup/Process.js";
+import { rouxProgram, type ChosenTools } from "../setup/RouxProgram.js";
 
 /*
   The fonts installed on this computer, which Node can't list itself. PlatformBridge built as a program prints them
@@ -28,12 +27,8 @@ export interface InstalledFace
     faceIndex: number;
 }
 
-//The tools Setup chose. CMake, Ninja and the compiler (the Visual Studio folder on Windows), or why they're missing
-export type ChosenTools = () => Promise<{ paths: Record<string, string>; problems: string[] }>;
-
 const systemNames: Record<string, string> = { "win32": "Windows", "linux": "Linux", "darwin": "Darwin" };
 const slants: Record<string, FontSlant> = { "Roman": "normal", "Italic": "italic", "Oblique": "oblique" };
-const stampName = "Roux.sources";
 
 //Roux's own folder, where PlatformBridge's build goes. This file is packages/core/out/fonts/ in it
 export const rouxFolder = fileURLToPath(new URL("../../../../", import.meta.url));
@@ -105,78 +100,19 @@ export class InstalledFonts
         return { faces: faces, problem: "" };
     }
 
-    //The built program, built first when it's missing or its sources changed
-    private async program(): Promise<string | { problem: string }>
+    //The built program, built first when it's missing or its sources changed.
+    private program(): Promise<string | { problem: string }>
     {
-        const sources = this.sourceFolder();
-
-        if (!sources)
-            return { problem: "PlatformBridge's sources aren't there (RetroFuturaGUI/PlatformBridge), so the installed fonts can't be listed." };
-
-        const buildFolder = path.join(this._rouxFolder, "PlatformBridge", "build");
-        const program = path.join(buildFolder, "win32" === this._environment.platform ? "PlatformBridge.exe" : "PlatformBridge");
-        const stamp = this.stamp(sources);
-
-        if (existsSync(program) && stamp === await readFile(path.join(buildFolder, stampName), "utf8").catch(() => ""))
-            return program;
-
-        const building = existsSync(program) ? "PlatformBridge's sources changed, so Roux builds it again to list the installed fonts" : "Roux builds PlatformBridge to list the installed fonts, the first time only";
-        this._progress(building + ": finding the compiler…");
-        const { paths, problems } = await this._tools();
-        const [cmake, ninja, compiler] = [paths.CMake, paths.Ninja, paths.Compiler];
-
-        if (!cmake || !ninja || !compiler)
-            return { problem: "PlatformBridge lists the installed fonts, but it can't be built: " + problems.join("; ") };
-
-        let environment: NodeJS.ProcessEnv = this._environment.variables;
-
-        if ("win32" === this._environment.platform)
-        {
-            const studio = await visualStudioEnvironment(compiler);
-
-            if (!studio)
-                return { problem: "vcvars64.bat of " + compiler + " failed, so PlatformBridge can't be built to list the installed fonts." };
-
-            environment = studio;
-        }
-        else
-        {
-            environment = withVariable(environment, "CXX", compiler, this._environment.platform);
-        }
-
-        environment = withVariable(environment, "VSLANG", "1033", this._environment.platform);
-
-        //A build folder configured from other sources or with another compiler can't be reused
-        const cache = await readFile(path.join(buildFolder, "CMakeCache.txt"), "utf8").catch(() => "");
-        const home = /^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$/m.exec(cache)?.[1]?.trim();
-        const configured = await configuredCompiler(buildFolder);
-
-        if ((home && path.resolve(home) !== path.resolve(sources)) || (configured && !isSameCompiler(configured, compiler, this._environment)))
-            await rm(buildFolder, { recursive: true, force: true });
-
-        await mkdir(buildFolder, { recursive: true });
-        const slashes = (file: string) => file.split(path.sep).join("/");
-        this._progress(building + ": configuring…");
-        const configure = await runTool(cmake, ["-S", sources, "-B", buildFolder, "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=" + slashes(ninja), "-DTARGET_TYPE=executable", "-DCMAKE_BUILD_TYPE=Release"], environment);
-
-        if (0 !== configure.code)
-            return { problem: "PlatformBridge, which lists the installed fonts, didn't configure: " + lastLines(configure.output) };
-
-        //Ninja's "[12/40] Building CXX object …" as the note's count
-        this._progress(building + ": compiling…");
-        const build = await runTool(cmake, ["--build", buildFolder], environment, chunk =>
-        {
-            const steps = [...chunk.matchAll(/\[(\d+)\/(\d+)\]/g)].pop();
-
-            if (steps)
-                this._progress(building + ": compiling, step " + steps[1] + " of " + steps[2] + "…");
-        });
-
-        if (0 !== build.code || !existsSync(program))
-            return { problem: "PlatformBridge, which lists the installed fonts, didn't build: " + lastLines(build.output) };
-
-        await writeFile(path.join(buildFolder, stampName), stamp);
-        return program;
+        return rouxProgram(this._environment, this._tools, this._progress,
+            {
+                name: "PlatformBridge",
+                does: "lists the installed fonts",
+                purpose: "to list the installed fonts",
+                sources: this.sourceFolder(),
+                buildFolder: path.join(this._rouxFolder, "PlatformBridge", "build"),
+                stamp: sources => this.stamp(sources),
+                configureArguments: ["-DTARGET_TYPE=executable"]
+            });
     }
 
     //What the program is built from. Its folder and every source it compiles is hashed
@@ -229,28 +165,4 @@ export async function installForUser(environment: MachineEnvironment, family: st
         await runProcess("fc-cache", ["-f", folder], 60000);
 
     return installed;
-}
-
-//onOutput: each piece of standard output as it arrives
-function runTool(file: string, args: string[], environment: NodeJS.ProcessEnv, onOutput: (chunk: string) => void = () => undefined): Promise<{ code: number; output: string }>
-{
-    return new Promise(resolve =>
-    {
-        const child = spawn(file, args, { env: environment, windowsHide: true });
-        let output = "";
-        child.stdin.end();
-        child.stdout.setEncoding("utf8").on("data", chunk =>
-        {
-            output += chunk;
-            onOutput(chunk);
-        });
-        child.stderr.setEncoding("utf8").on("data", chunk => { output += chunk; });
-        child.on("error", error => resolve({ code: -1, output: error.message }));
-        child.on("close", code => resolve({ code: code ?? -1, output: output }));
-    });
-}
-
-function lastLines(output: string): string
-{
-    return output.trim().split(/\r?\n/).slice(-6).join("\n");
 }

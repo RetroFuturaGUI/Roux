@@ -1,12 +1,16 @@
 import type { AssetView, FontClash, FontSource } from "@retrofuturagui/roux-protocol";
 import { BuildSession, buildSteps, type BuildContext } from "./build/BuildSession.js";
+import { BitmapFonts } from "./fonts/BitmapFonts.js";
+import { encodingCoverage } from "./fonts/Encodings.js";
+import { fontCartographer } from "./fonts/FontCartographer.js";
 import { FontSession } from "./fonts/FontSession.js";
 import { GoogleFonts } from "./fonts/GoogleFonts.js";
 import { InstalledFonts, rouxFolder } from "./fonts/InstalledFonts.js";
 import { InvalidParamsError, JsonRpcServer } from "./JsonRpcServer.js";
 import { isAppEdit } from "./project/AppSettingsFile.js";
 import { AssetSession } from "./project/Assets.js";
-import { hostPlatform } from "./project/Catalog.js";
+import { isBitmapFontBlock, isBitmapFontRecipe, isBitmapFontSource } from "./project/BitmapFontFile.js";
+import { bitmapEncodings, hostPlatform } from "./project/Catalog.js";
 import { isProjectEdit, minimumCMakeVersion, projectEditMistake } from "./project/ProjectFile.js";
 import { ProjectSession } from "./project/ProjectSession.js";
 import { currentEnvironment, type MachineEnvironment } from "./setup/Environment.js";
@@ -22,12 +26,12 @@ export interface CoreOptions
     projectFolder?: string;
     machineFile?: string; //Machine.bechaml. The user's profile by default
     fixRunner?: FixRunner; //What runs fixes. Tests pass one that installs nothing
-    rouxFolder?: string; //where PlatformBridge is built to list the installed fonts. Roux's own folder by default
+    rouxFolder?: string; //where PlatformBridge and FontCartographer are built, for the installed and the bitmap fonts. Roux's own folder by default
 }
 
 const fontSources: readonly string[] = ["project", "installed", "google"] satisfies FontSource[];
 const fontClashes: readonly string[] = ["replace", "keepBoth", "skip"] satisfies FontClash[];
-const assetViews: readonly string[] = ["pictures", "audio", "models"] satisfies AssetView[];
+const assetViews: readonly string[] = ["pictures", "audio", "models", "bitmapFonts"] satisfies AssetView[];
 const isAssetView = (view: unknown): view is AssetView | undefined => undefined === view || assetViews.includes(view as string);
 const isSubfolder = (subfolder: unknown): subfolder is string | undefined => undefined === subfolder || "string" === typeof subfolder;
 
@@ -39,6 +43,7 @@ export class Core
     private readonly _project: ProjectSession | undefined;
     private readonly _assets: AssetSession | undefined;
     private readonly _fonts: FontSession | undefined;
+    private readonly _bitmapFonts: BitmapFonts | undefined;
     private readonly _setup: SetupChecks;
     private readonly _build: BuildSession;
 
@@ -60,7 +65,11 @@ export class Core
             this._assets = new AssetSession(options.projectFolder, assetFolders, audioSettings);
             const installed = new InstalledFonts(environment, options.rouxFolder ?? rouxFolder, options.projectFolder, async () => this._setup.chosenTools(await this.setupContext(), ["CMake", "Ninja", "Compiler"]),
                 text => this.server.emit("fonts.progress", { source: "installed", text: text }));
-            this._fonts = new FontSession(options.projectFolder, assetFolders, environment, installed, new GoogleFonts());
+            const fonts = new FontSession(options.projectFolder, assetFolders, environment, installed, new GoogleFonts());
+            this._fonts = fonts;
+            const bitmapProgress = (text: string) => this.server.emit("bitmapFonts.progress", { text: text });
+            const bake = fontCartographer(environment, options.rouxFolder ?? rouxFolder, options.projectFolder, async () => this._setup.chosenTools(await this.setupContext(), ["CMake", "Ninja", "Compiler", "VCPKG_ROOT"]), bitmapProgress);
+            this._bitmapFonts = new BitmapFonts(options.projectFolder, assetFolders, (font, owner) => fonts.sourceFace(font, owner), bake, bitmapProgress);
         }
 
         const machine = new MachineSettings(options.machineFile ?? machineFilePath(environment));
@@ -245,6 +254,70 @@ export class Core
             return this.fonts().covering(params.source, params.blocks);
         });
 
+        this.server.register("fonts.faces", params =>
+        {
+            if ("project" !== params?.source && "installed" !== params?.source)
+                throw new InvalidParamsError("fonts.faces needs a source: project or installed.");
+
+            return this.fonts().faces(params.source);
+        });
+
+        this.server.register("fonts.blockCoverage", params =>
+        {
+            if (!isBitmapFontBlock(params?.font))
+                throw new InvalidParamsError("fonts.blockCoverage needs a font: its block, and a file or an installed family with its style.");
+
+            if (undefined !== params.fallbacks && !(Array.isArray(params.fallbacks) && params.fallbacks.every(isBitmapFontSource)))
+                throw new InvalidParamsError("fonts.blockCoverage takes fallbacks as fonts: a file, or an installed family with its style.");
+
+            return this.fonts().blockCoverage(params.font, params.fallbacks);
+        });
+
+        this.server.register("fonts.sourceLicense", async params =>
+        {
+            if (!isBitmapFontSource(params?.font))
+                throw new InvalidParamsError("fonts.sourceLicense needs a font: a file, or an installed family with its style.");
+
+            return this.fonts().sourceLicense(params.font);
+        });
+
+        this.server.register("bitmapFonts.list", async () => this.bitmapFonts().list());
+
+        this.server.register("bitmapFonts.sample", async params =>
+        {
+            if ("string" !== typeof params?.name)
+                throw new InvalidParamsError("bitmapFonts.sample needs a bitmap font's name.");
+
+            return this.bitmapFonts().sample(params.name);
+        });
+
+        this.server.register("bitmapFonts.edit", async params =>
+        {
+            const edit = params?.edit;
+            const isEdit = "string" === typeof edit?.name && ("remove" === edit.kind || (("rename" === edit.kind || "copy" === edit.kind) && "string" === typeof edit.newName) || ("save" === edit.kind && isBitmapFontRecipe(edit.recipe)));
+
+            if (!isEdit)
+                throw new InvalidParamsError("bitmapFonts.edit needs an edit: save with a recipe, rename or copy with a newName, or remove, and the font's name.");
+
+            return this.bitmapFonts().edit(edit);
+        });
+
+        this.server.register("bitmapFonts.generate", async params =>
+        {
+            if (!Array.isArray(params?.names) || !params.names.every(name => "string" === typeof name))
+                throw new InvalidParamsError("bitmapFonts.generate needs the names of the bitmap fonts, or none for all of them.");
+
+            return this.bitmapFonts().generate(params.names);
+        });
+
+        this.server.register("fonts.encodingCoverage", async params =>
+        {
+            if (!bitmapEncodings.includes(params?.encoding))
+                throw new InvalidParamsError("fonts.encodingCoverage needs an encoding: " + bitmapEncodings.join(", ") + ".");
+
+            return { blocks: encodingCoverage(params.encoding) };
+        });
+
         this.server.register("fonts.prepareExport", params =>
         {
             if (!fontSources.includes(params?.source) || "string" !== typeof params.family)
@@ -302,6 +375,14 @@ export class Core
             throw new InvalidParamsError("Roux was started without a project folder.");
 
         return this._fonts;
+    }
+
+    private bitmapFonts(): BitmapFonts
+    {
+        if (!this._bitmapFonts)
+            throw new InvalidParamsError("Roux was started without a project folder.");
+
+        return this._bitmapFonts;
     }
 
     private async buildContext(): Promise<BuildContext>

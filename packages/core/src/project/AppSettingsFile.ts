@@ -2,7 +2,7 @@ import type { AppEdit, AppSettingValue, AppValues, Charset } from "@retrofuturag
 import { formatFloat, formatInteger, formatList, formatString } from "../bechaml/Edit.js";
 import { BechamlEditor, findChild, stringAttribute, type ElementPath } from "../bechaml/Editor.js";
 import type { Diagnostic, Document, Element } from "../bechaml/Syntax.js";
-import { capabilityNames, platformGroups, platformNames } from "./Catalog.js";
+import { bitmapEncodings, bitmapFontPlatforms, capabilityNames, platformGroups, platformNames } from "./Catalog.js";
 import { duplicate, isStringList, ValueReader } from "./Values.js";
 
 export const allScope = "All";
@@ -14,7 +14,8 @@ const elementKeys: Record<string, string> =
     transitions: "Transitions",
     layoutFile: "LayoutFile",
     renderers: "Renderers",
-    requires: "Requires"
+    requires: "Requires",
+    encoding: "Encoding"
 };
 
 const listKeys = new Set(["renderers", "requires"]);
@@ -84,6 +85,11 @@ export function readAppSettings(document: Document, fileName: string): { values:
     return { values: { scopes: scopes, charsets: charsets }, problems: reader.problems };
 }
 
+function problem(reader: ValueReader, element: Element, message: string): void
+{
+    reader.problems.push({ start: (element.nameToken ?? element).start, end: (element.nameToken ?? element).end, message: message });
+}
+
 //What a scope sets itself: a key only when its element or attribute is there.
 function readScope(scope: Element, reader: ValueReader): Record<string, AppSettingValue>
 {
@@ -93,8 +99,16 @@ function readScope(scope: Element, reader: ValueReader): Record<string, AppSetti
     {
         const element = findChild(scope, { name: name });
 
-        if (element)
-            settings[key] = listKeys.has(key) ? reader.strings(element, "{ \"OpenGL\" }") : reader.string(element, "\"Off\"");
+        if (!element)
+            continue;
+
+        if ("encoding" === key)
+        {
+            settings[key] = readEncoding(scope, element, reader);
+            continue;
+        }
+
+        settings[key] = listKeys.has(key) ? reader.strings(element, "{ \"OpenGL\" }") : reader.string(element, "\"Off\"");
     }
 
     const font = findChild(scope, { name: "DefaultFont" });
@@ -116,6 +130,24 @@ function readScope(scope: Element, reader: ValueReader): Record<string, AppSetti
     }
 
     return settings;
+}
+
+//How a bitmap platform stores its text. Anywhere else it's a problem. The others store UTF-8
+function readEncoding(scope: Element, element: Element, reader: ValueReader): string
+{
+    const encoding = reader.string(element, "\"" + bitmapEncodings[0] + "\"");
+
+    if (!bitmapFontPlatforms.includes(scope.name))
+        problem(reader, element, "<Encoding> is for bitmap platforms only: " + bitmapFontPlatforms.join(", ") + ". The others store UTF-8.");
+    else if (!bitmapEncodings.includes(encoding))
+        problem(reader, element, encodingMistake(encoding));
+
+    return encoding;
+}
+
+function encodingMistake(encoding: string): string
+{
+    return "There's no encoding " + encoding + ". They are " + bitmapEncodings.join(", ") + ".";
 }
 
 //Checks that a value from outside has the shape of an edit, so the rest of the core can trust the types.
@@ -179,6 +211,12 @@ export function appEditMistake(values: AppValues, edit: AppEdit): string
             return key + " isn't an App Setting.";
     }
 
+    if ("set" === edit.kind && "encoding" === edit.key && !bitmapFontPlatforms.includes(edit.scope))
+        return "An encoding is for bitmap platforms only: " + bitmapFontPlatforms.join(", ") + ".";
+
+    if ("set" === edit.kind && edit.key.startsWith(fontKeyPrefix) && bitmapFontPlatforms.includes(edit.scope))
+        return edit.scope + " draws the project's bitmap fonts, not a character set's font.";
+
     if ("reset" === edit.kind)
         return "";
 
@@ -211,6 +249,8 @@ export function appEditMistake(values: AppValues, edit: AppEdit): string
             return "Points" === edit.value || "Pixels" === edit.value ? "" : "The unit is Points or Pixels.";
         case "transitions":
             return "Off" === edit.value || "On" === edit.value ? "" : "Transitions are Off or On.";
+        case "encoding":
+            return bitmapEncodings.includes(edit.value) ? "" : encodingMistake(edit.value);
         default:
             return "";
     }

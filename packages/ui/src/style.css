@@ -353,7 +353,11 @@ body
 .field select,
 .field button,
 .entries button,
-.form-footer button
+.form-footer button,
+.font-table select,
+.font-table button,
+.font-buttons button,
+fieldset > button.add
 {
     background-color: var(--roux-field);
     color: #ddd;
@@ -370,9 +374,24 @@ body
 
 .field button,
 .entries button,
-.form-footer button
+.form-footer button,
+.font-table button,
+.font-buttons button,
+fieldset > button.add
 {
     cursor: pointer;
+}
+
+fieldset > button.add
+{
+    margin-top: 6px;
+}
+
+/* A field's grid or a hint's display would show it even while it's hidden (the Encoding row off a bitmap platform). */
+.field[hidden],
+.hint[hidden]
+{
+    display: none;
 }
 
 .field .add
@@ -555,10 +574,271 @@ body
     padding-top: 4px;
 }
 
-.charset input[readonly]
+.charset input[readonly],
+.charset select:disabled
 {
     color: var(--roux-muted);
 }
+
+.bitmap-font
+{
+    border-top: 1px solid var(--roux-border);
+    margin-top: 6px;
+    padding-top: 4px;
+}
+
+.extras-actions
+{
+    margin: 8px 0;
+}
+
+.extras-status
+{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0 8px;
+}
+
+.extras-status[hidden],
+.extras-status:not(.busy) .spinner
+{
+    display: none;
+}
+
+.bitmap-font-head
+{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+}
+
+.bitmap-font-head input[type="number"]
+{
+    width: 6em;
+}
+
+.font-table
+{
+    border-collapse: collapse;
+    table-layout: fixed;
+    width: 100%;
+    margin: 4px 0;
+}
+
+.font-table th.status
+{
+    width: 7em;
+}
+
+.font-table th.action
+{
+    width: 5.5em;
+}
+
+.font-table th.order
+{
+    width: 7.5em;
+}
+
+.font-cell
+{
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+}
+
+.font-cell select
+{
+    flex: 1;
+}
+
+.font-finder
+{
+    border: 1px solid var(--roux-border);
+    border-radius: 3px;
+    padding: 6px 8px;
+    margin: 2px 0 6px;
+}
+
+.font-finder-sources,
+.font-finder-fields
+{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+
+.font-finder-sources button.active
+{
+    border-color: var(--roux-accent);
+}
+
+.font-finder-fields input
+{
+    flex: 1 1 12em;
+    min-width: 0;
+    background-color: var(--roux-field);
+    color: #ddd;
+    border: 1px solid var(--roux-border);
+    border-radius: 3px;
+    padding: 4px 8px;
+    font: inherit;
+}
+
+.font-finder-list
+{
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+    max-height: 20em;
+    overflow-y: auto;
+}
+
+.font-finder-list li
+{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 0;
+    border-top: 1px solid var(--roux-border);
+}
+
+.font-finder-list .font-name
+{
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.font-finder button,
+.font-cell button
+{
+    background-color: var(--roux-field);
+    color: #ddd;
+    border: 1px solid var(--roux-border);
+    border-radius: 3px;
+    padding: 4px 8px;
+    font: inherit;
+    cursor: pointer;
+}
+
+.font-finder button:disabled
+{
+    color: var(--roux-muted);
+    cursor: default;
+}
+
+.order-buttons
+{
+    display: flex;
+    gap: 4px;
+}
+
+.order-buttons button:disabled
+{
+    color: var(--roux-muted);
+    cursor: default;
+}
+
+.font-table .coverage
+{
+    white-space: normal;
+}
+
+.font-table th
+{
+    color: var(--roux-muted);
+    font-weight: normal;
+    text-align: left;
+}
+
+.font-table td
+{
+    padding: 2px 8px 2px 0;
+}
+
+.font-table select
+{
+    width: 100%;
+    min-width: 0;
+    text-overflow: ellipsis;
+}
+
+.inline select
+{
+    min-width: 0;
+    max-width: 100%;
+}
+
+.font-table select:disabled
+{
+    color: var(--roux-muted);
+}
+
+.font-buttons
+{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.font-buttons button.primary
+{
+    border-color: var(--roux-ok);
+}
+
+.font-buttons button:disabled
+{
+    color: var(--roux-muted);
+    cursor: default;
+}
+
+.bitmap-font-state
+{
+    margin: 4px 0;
+}
+
+/* Too narrow for five columns: each block stacks, its block and Remove, then its font, then what's covered. */
+@media (max-width: 760px)
+{
+    .bitmap-blocks,
+    .bitmap-blocks tbody,
+    .bitmap-blocks .font-finder-row,
+    .bitmap-blocks .font-finder-row td
+    {
+        display: block;
+    }
+
+    .bitmap-blocks thead
+    {
+        display: none;
+    }
+
+    .bitmap-blocks tr[data-block]
+    {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+        grid-template-areas: "block block remove" "font font font" "coverage encoding encoding";
+        gap: 4px;
+        padding: 6px 0;
+    }
+
+    .bitmap-blocks tr[data-block] td { padding: 0; }
+    .bitmap-blocks td:nth-child(1) { grid-area: block; }
+    .bitmap-blocks td:nth-child(2) { grid-area: font; }
+    .bitmap-blocks td:nth-child(3) { grid-area: coverage; }
+    .bitmap-blocks td:nth-child(4) { grid-area: encoding; }
+    .bitmap-blocks td:nth-child(5) { grid-area: remove; }
+    .bitmap-blocks .coverage[data-part="font"]::before { content: "Coverage: "; color: var(--roux-muted); }
+    .bitmap-blocks .coverage[data-part="encoding"]::before { content: "In the encoding: "; color: var(--roux-muted); }
+}
+
+.coverage { white-space: nowrap; }
+.coverage.ok { color: var(--roux-ok); }
+.coverage.warning { color: var(--roux-warning); }
+.coverage.checking { color: var(--roux-muted); }
 
 .warnings
 {
@@ -1120,6 +1400,12 @@ body
     white-space: nowrap;
     overflow: hidden;
     text-overflow: clip;
+}
+
+.font-sample canvas
+{
+    display: block;
+    image-rendering: pixelated;
 }
 
 .font-name
