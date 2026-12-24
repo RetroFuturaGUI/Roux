@@ -18,6 +18,15 @@ export interface ProjectFiles
     readonly sources: readonly string[]; //Roux's, in source/generated/; CMake finds the ones in source/code/ itself.
     readonly includeDirectories: readonly string[]; //source, source/generated, source/code and Roux's folders with headers.
     readonly assetFolders: readonly string[]; //The asset folders that exist, in the Project's order.
+    readonly leftOut: ReadonlyMap<string, readonly string[]>; //Per platform, the sources of the scenes no window shows there.
+    readonly embedded: ReadonlyMap<string, readonly EmbeddedFolder[]>; //Per console, the asset folders built into its program.
+}
+
+//An asset folder built into a console's program. Where it is in the project, and the name its files open under
+export interface EmbeddedFolder
+{
+    readonly folder: string;
+    readonly runtimeFolder: string;
 }
 
 export const sourceExtensions = [".cpp", ".cc", ".cxx", ".c"];
@@ -72,6 +81,8 @@ export function projectCMakeText(values: ProjectValues, files: ProjectFiles): st
         "        set(ROUX_PLATFORM \"Windows\")",
         "    elseif(APPLE)",
         "        set(ROUX_PLATFORM \"macOS\")",
+        "    elseif(NINTENDO_GAMECUBE)",
+        "        set(ROUX_PLATFORM \"GameCube\")",
         "    else()",
         "        set(ROUX_PLATFORM \"Linux\")",
         "    endif()",
@@ -163,6 +174,8 @@ export function projectCMakeText(values: ProjectValues, files: ProjectFiles): st
         "    ${ROUX_CODE_SOURCES}",
         ")",
         "",
+        ...leftOutLines(files.leftOut),
+        ...embeddedLines(files.embedded),
         "# Every folder holding headers, so they're included by their names.",
         "set(ROUX_INCLUDE_DIRECTORIES",
         ...files.includeDirectories.map(directory => "    " + projectPath(directory)),
@@ -177,6 +190,50 @@ export function projectCMakeText(values: ProjectValues, files: ProjectFiles): st
         "");
 
     return lines.join("\n");
+}
+
+//Takes the scenes a platform doesn't show out of its sources, the user's classes for them included
+function leftOutLines(leftOut: ReadonlyMap<string, readonly string[]>): string[]
+{
+    const platforms = [...leftOut].filter(([, sources]) => 0 < sources.length);
+
+    if (0 === platforms.length)
+        return [];
+
+    return [
+        "# A scene no window shows on a platform isn't compiled for it.",
+        ...platforms.flatMap(([platform, sources], index) =>
+        [
+            (0 === index ? "if" : "elseif") + "(ROUX_PLATFORM STREQUAL " + cmakeString(platform) + ")",
+            "    list(REMOVE_ITEM ROUX_SOURCES",
+            ...sources.map(source => "        " + projectPath(source)),
+            "    )"
+        ]),
+        "endif()",
+        ""
+    ];
+}
+
+//The folders a console's program carries, each by its place in the project and its name in the program (rfg_embed_assets)
+function embeddedLines(embedded: ReadonlyMap<string, readonly EmbeddedFolder[]>): string[]
+{
+    const platforms = [...embedded].filter(([, folders]) => 0 < folders.length);
+
+    if (0 === platforms.length)
+        return [];
+
+    return [
+        "# A console starts one file, so its baked fonts are built into the program: each folder and its name in there.",
+        ...platforms.flatMap(([platform, folders], index) =>
+        [
+            (0 === index ? "if" : "elseif") + "(ROUX_PLATFORM STREQUAL " + cmakeString(platform) + ")",
+            "    set(ROUX_EMBEDDED_ASSETS",
+            ...folders.map(({ folder, runtimeFolder }) => "        " + projectPath(folder) + " " + cmakeString(runtimeFolder)),
+            "    )"
+        ]),
+        "endif()",
+        ""
+    ];
 }
 
 //What Roux writes into CMakeLists.txt's regions, in the order they belong.
@@ -247,6 +304,11 @@ export function cmakeRegions(values: ProjectValues, files: ProjectFiles): Region
                 "            target_sources(" + target + " PRIVATE \"${CMAKE_CURRENT_BINARY_DIR}/RequireAdministrator.rc\")",
                 "        endif()",
                 "    endif()",
+                "",
+                "    # The GameCube starts a .dol, made from the .elf after every link. Dolphin runs either",
+                "    if(NINTENDO_GAMECUBE)",
+                "        ogc_create_dol(" + target + ")",
+                "    endif()",
                 "endif()",
                 "",
                 "target_include_directories(" + target + " PRIVATE ${ROUX_INCLUDE_DIRECTORIES})",
@@ -269,27 +331,35 @@ export function cmakeRegions(values: ProjectValues, files: ProjectFiles): Region
             description: "Rewritten on every Generate. The asset folders are listed in Project.bechaml.",
             lines:
             [
-                "# Copied on every build, after the program, so a changed asset or shader arrives even when the program isn't rebuilt.",
-                "# Next to the program, or on Android into the folder the APK's assets are packed from",
-                "if(ANDROID)",
-                "    set(ROUX_ASSETS_FOLDER \"${CMAKE_BINARY_DIR}/apk/assets\")",
+                "# A console starts one file, so what it reads is built into that",
+                "if(NINTENDO_GAMECUBE)",
+                "    include(\"${CMAKE_CURRENT_SOURCE_DIR}/RetroFuturaGUI/cmake/EmbedAssets.cmake\")",
+                "    rfg_embed_assets(" + target + " ${ROUX_EMBEDDED_ASSETS})",
                 "else()",
-                "    set(ROUX_ASSETS_FOLDER \"$<TARGET_FILE_DIR:" + values.name + ">\")",
+                ...[
+                    "# Copied on every build, after the program, so a changed asset or shader arrives even when the program isn't rebuilt.",
+                    "# Next to the program, or on Android into the folder the APK's assets are packed from",
+                    "if(ANDROID)",
+                    "    set(ROUX_ASSETS_FOLDER \"${CMAKE_BINARY_DIR}/apk/assets\")",
+                    "else()",
+                    "    set(ROUX_ASSETS_FOLDER \"$<TARGET_FILE_DIR:" + values.name + ">\")",
+                    "endif()",
+                    "",
+                    "if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)",
+                    "    set(ROUX_COPY_DIRECTORY copy_directory_if_different)",
+                    "else()",
+                    "    set(ROUX_COPY_DIRECTORY copy_directory)",
+                    "endif()",
+                    "",
+                    "add_custom_target(" + assetsTarget + " ALL",
+                    ...copy("RetroFuturaGUI/source/Shaders/ShaderSource", "ShaderSource"),
+                    ...copy("RetroFuturaGUI/Resources", "Resources"),
+                    ...files.assetFolders.flatMap(folder => copy(folder, "Assets")),
+                    "    VERBATIM",
+                    ")",
+                    "add_dependencies(" + assetsTarget + " " + target + ")",
+                ].map(line => "" === line ? line : "    " + line),
                 "endif()",
-                "",
-                "if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.26)",
-                "    set(ROUX_COPY_DIRECTORY copy_directory_if_different)",
-                "else()",
-                "    set(ROUX_COPY_DIRECTORY copy_directory)",
-                "endif()",
-                "",
-                "add_custom_target(" + assetsTarget + " ALL",
-                ...copy("RetroFuturaGUI/source/Shaders/ShaderSource", "ShaderSource"),
-                ...copy("RetroFuturaGUI/Resources", "Resources"),
-                ...files.assetFolders.flatMap(folder => copy(folder, "Assets")),
-                "    VERBATIM",
-                ")",
-                "add_dependencies(" + assetsTarget + " " + target + ")",
                 "",
                 "# Android: the library and the assets packed into a signed APK, and a target that installs and starts it",
                 "if(ANDROID)",

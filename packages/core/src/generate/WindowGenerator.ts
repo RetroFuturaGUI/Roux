@@ -464,7 +464,8 @@ export function generatedWindowBase(folder: string, namespace: string, windowNam
 //Start.hpp and Start.cpp: the function main.cpp calls, which opens the start window and runs the frames until it closes.
 //platformStartWindows: The platforms with a start window of their own, such as a one-screen window on Android.
 //hasLibraryStyles: RetroFuturaGUI has flavors or Aesthetics of its own, which its RegisterStyles writes before the project's
-export function startFiles(folder: string, namespace: string, startWindow: string, platformStartWindows: ReadonlyMap<string, string>, projectFile: string, hasLibraryStyles: boolean): Map<string, string>
+//bitmapFonts: Per bitmap platform. The glyph tables of the baked fonts its text can name, by their paths at run time
+export function startFiles(folder: string, namespace: string, startWindow: string, platformStartWindows: ReadonlyMap<string, string>, projectFile: string, hasLibraryStyles: boolean, bitmapFonts: ReadonlyMap<string, readonly string[]> = new Map()): Map<string, string>
 {
     const startWindows = [...new Set([startWindow, ...platformStartWindows.values()])];
     const createStart = (window: string) => "        windows.push_back(GeneratedWindow::Create<" + window + ">());";
@@ -476,6 +477,14 @@ export function startFiles(folder: string, namespace: string, startWindow: strin
         createStart(startWindow),
         "#endif"
     ];
+
+    //A bitmap platform has no font files, so its fonts are added before anything looks for one
+    const fontLines = [...bitmapFonts].filter(([, tables]) => 0 < tables.length).flatMap(([platform, tables]) =>
+    [
+        "#if defined(" + platformDefine(platform) + ")",
+        ...tables.map(table => "    RetroFuturaGUI::FontManager::AddFontFile(" + JSON.stringify(table) + ");"),
+        "#endif"
+    ]);
 
     const folderPath = path.join(folder, ...generatedStartFolder.split("/"));
     const header =
@@ -517,6 +526,7 @@ export function startFiles(folder: string, namespace: string, startWindow: strin
         "",
         "    RetroFuturaGUI::PlatformInit();",
         "    RetroFuturaGUI::FontManager::Init();",
+        ...fontLines,
         ...(hasLibraryStyles ? ["    RetroFuturaGUI::RegisterStyles(); //the library's own flavors and Aesthetics, before the project's"] : []),
         "    RegisterStyles(); //every flavor, before any widget looks for one",
         "",
@@ -776,7 +786,6 @@ class WindowGenerator extends MarkupGenerator
         const includes =
         [
             "\"" + this._name + "_p.hpp\"",
-            ...this._scenes.map(scene => "\"" + scene.name + ".hpp\""),
             ...[...this._headers].filter(header => !header.startsWith("<")).sort().map(header => "\"" + header + "\""),
             ...[...this._headers].filter(header => header.startsWith("<"))
         ];
@@ -785,6 +794,25 @@ class WindowGenerator extends MarkupGenerator
 
         for (const include of [...new Set(includes)])
             writer.write("#include " + include);
+
+        //A scene isn't compiled for a platform where no window shows it, so its header isn't included there either.
+        //Neighbours on the same platforms share one #if
+        const included: { scene: { element: Element }; condition: string | undefined; lines: Statement[] }[] = [];
+
+        for (const scene of this._scenes)
+        {
+            const condition = this.guardsCondition([scene.element.guard]);
+            const last = included.at(-1);
+            const line = { text: "#include \"" + scene.name + ".hpp\"" };
+
+            if (last && condition === last.condition)
+                last.lines.push(line);
+            else
+                included.push({ scene: scene, condition: condition, lines: [line] });
+        }
+
+        for (const group of included)
+            writer.writeAll(this.excluded(group.scene, group.lines), "");
 
         writer.write("");
         writer.write("void " + name + "::build()");

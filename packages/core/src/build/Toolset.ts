@@ -10,7 +10,8 @@ export interface Toolset
 {
     cmake: string;
     ninja: string;
-    vcpkgRoot: string;
+    vcpkgRoot: string; //"" for a libogc console
+    devkitPro?: string; //its folder for a libogc console only
     compiler: string; //the Visual Studio folder on Windows, the compiler's file elsewhere
     environment: NodeJS.ProcessEnv;
 }

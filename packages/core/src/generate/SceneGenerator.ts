@@ -2192,8 +2192,9 @@ export class SceneGenerator extends MarkupGenerator
         for (const { widget, statements } of setups)
         {
             const parent = widget.parent as WidgetNode;
-            //A name used on several platforms has a setup for each, each there only where its widget is
-            const condition = this._widgets.filter(other => other.name === widget.name).length > 1 ? this.guardsCondition(this.guardsOf(widget.element, parent)) : undefined;
+            //A setup is there only where its widget is, so a platform needn't have the widgets it never shows. A name used on
+            //several platforms has a setup for each
+            const condition = this.guardsCondition(this.guardsOf(widget.element, parent));
             writer.write("");
 
             if (condition)

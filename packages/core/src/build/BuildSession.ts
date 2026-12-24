@@ -8,10 +8,12 @@ import { generateNeed, generateProject } from "../generate/Generator.js";
 import { isSharedLibrary } from "../generate/ProjectCMake.js";
 import { hostPlatform } from "../project/Catalog.js";
 import type { MachineEnvironment } from "../setup/Environment.js";
+import { libogcConsoles } from "../setup/DevkitPro.js";
 import { commandLine } from "../setup/Fixes.js";
 import type { SetupChecks, SetupContext } from "../setup/SetupChecks.js";
 import { hostTriplet } from "../setup/Vcpkg.js";
 import { findExecutable, writeCodeModelQuery } from "./CMakeFileApi.js";
+import { DolphinLog, dolphinArguments, dolphinLogFile, freePort, writeLibogcToolchain } from "./LibogcBuild.js";
 import { problemSummary, readLogLine } from "./LogLines.js";
 import { buildTypes, readBuildTarget, writeBuildTarget } from "./ProjectUserFile.js";
 import { configuredCompiler, isSameCompiler, visualStudioEnvironment, withVariable, type Toolset } from "./Toolset.js";
@@ -33,7 +35,7 @@ interface StepCounts
     progress: string;
 }
 
-type Emit = <E extends "build.changed" | "build.log">(event: E, params: Events[E]) => void;
+type Emit = <E extends "build.changed" | "build.log" | "build.debuggerAwaited">(event: E, params: Events[E]) => void;
 
 //The value the project's CMakeLists.txt takes in LANG to build the shared library a language's binding loads
 const languageOptions: Record<string, string> = { "C#": "CSharp", "Python": "Python", "Rust": "Rust", "Goose": "Goose" };
@@ -62,6 +64,8 @@ export class BuildSession
     private readonly _counts = new Map<BuildStep, StepCounts>();
     //Whether Generate runs even when nothing it reads changed: when it was asked for alone, as the Generate button does
     private _isGenerateForced = false;
+    //Whether Run waits for a debugger, as the Build & Debug button asks
+    private _isDebugging = false;
     //The Android devices as last listed. On loading the tab and on choosing a target, not on every state, since asking adb takes a moment
     private _androidDevices: TargetDevice[] = [];
 
@@ -129,7 +133,7 @@ export class BuildSession
     }
 
     //Starts the steps and answers at once; the events tell how they go.
-    async start(steps: readonly BuildStep[]): Promise<{ isStarted: boolean; message: string }>
+    async start(steps: readonly BuildStep[], isDebugging = false): Promise<{ isStarted: boolean; message: string }>
     {
         if (this._isRunning)
             return { isStarted: false, message: "A step is running already." };
@@ -148,8 +152,12 @@ export class BuildSession
         if (target.unavailable && requested.some(step => "generate" !== step))
             return { isStarted: false, message: target.unavailable };
 
+        if (isDebugging && !target.canDebug)
+            return { isStarted: false, message: "Roux doesn't debug " + target.platform + " programs yet." };
+
         this._isRunning = true;
         this._isStopping = false;
+        this._isDebugging = isDebugging;
         this._isGenerateForced = 1 === requested.length && "generate" === requested[0];
         this._runningTarget = target;
 
@@ -224,7 +232,7 @@ export class BuildSession
             unavailable = "Roux was started without a project folder.";
         else if (isAndroid)
             unavailable = this.androidUnavailable(abi);
-        else if (platform !== host)
+        else if (platform !== host && !libogcConsoles[platform])
             unavailable = platform + " builds only on " + platform + " for now; building it from " + host + " comes later.";
 
         return {
@@ -238,7 +246,8 @@ export class BuildSession
             devices: devices,
             device: chosen?.id ?? "",
             runAsAdmin: adminRequired || (saved.runAsAdmin && "win32" === this._environment.platform),
-            adminRequired: adminRequired
+            adminRequired: adminRequired,
+            canDebug: undefined !== libogcConsoles[platform]
         };
     }
 
@@ -324,6 +333,9 @@ export class BuildSession
         if ("Android" === target.platform)
             return this.androidToolset(step, context);
 
+        if (libogcConsoles[target.platform])
+            return this.libogcToolset(step, context, target.platform);
+
         const { paths, problems } = await this._setup.chosenTools(context.setup, ["CMake", "Ninja", "Compiler", "VCPKG_ROOT"]);
 
         for (const problem of problems)
@@ -377,12 +389,34 @@ export class BuildSession
         return { cmake: cmake, ninja: ninja, compiler: "NDK Clang", vcpkgRoot: vcpkgRoot, environment: environment };
     }
 
+    //A libogc console's. CMake and Ninja as Setup chose them, and devkitPro for the compiler and the libraries. vcpkg has
+    //no packages for it. An outdated devkitPPC or libogc only warns. Small programs build with older ones too
+    private async libogcToolset(step: BuildStep, context: BuildContext, platform: string): Promise<Toolset | undefined>
+    {
+        const { paths, problems } = await this._setup.chosenTools(context.setup, ["CMake", "Ninja", "devkitPro", platform + "/Toolchain"]);
+
+        for (const problem of problems)
+            this.log(step, { text: problem, severity: "error" });
+
+        const [cmake, ninja, devkitPro] = [paths.CMake, paths.Ninja, paths.devkitPro];
+
+        if (!cmake || !ninja || !devkitPro || 0 < problems.length)
+            return undefined;
+
+        const versions = await this._setup.chosenTools(context.setup, [platform + "/devkitPPC", platform + "/libogc"]);
+
+        for (const problem of versions.problems)
+            this.log(step, { text: problem, severity: "warning" });
+
+        return { cmake: cmake, ninja: ninja, compiler: "devkitPPC", vcpkgRoot: "", devkitPro: devkitPro, environment: this._environment.variables };
+    }
+
     //A build folder keeps the compiler it was configured with; another one's environment around it mixes two standard
     //libraries, which ends in walls of errors in the standard headers. Both Configure and Build refuse that.
     private async isOtherCompiler(step: BuildStep, buildFolder: string, target: BuildTarget, toolset: Toolset): Promise<boolean>
     {
-        //Android's compiler is always the NDK's, which its toolchain file picks
-        if ("Android" === target.platform)
+        //Android's compiler is always the NDK's and a libogc console's devkitPPC, which their toolchain files pick
+        if ("Android" === target.platform || libogcConsoles[target.platform])
             return false;
 
         const configured = await configuredCompiler(buildFolder);
@@ -403,13 +437,15 @@ export class BuildSession
 
         const slashes = (file: string) => file.split(path.sep).join("/");
         const triplet = hostTriplet(this._environment);
+        const libogcConsole = libogcConsoles[target.platform];
+        const toolchainFile = libogcConsole && toolset.devkitPro ? await writeLibogcToolchain(buildFolder, toolset.devkitPro, libogcConsole) : path.join(toolset.vcpkgRoot, "scripts", "buildsystems", "vcpkg.cmake");
         const args =
         [
             "-S", folder,
             "-B", buildFolder,
             "-G", "Ninja",
             "-DCMAKE_MAKE_PROGRAM=" + slashes(toolset.ninja),
-            "-DCMAKE_TOOLCHAIN_FILE=" + slashes(path.join(toolset.vcpkgRoot, "scripts", "buildsystems", "vcpkg.cmake")),
+            "-DCMAKE_TOOLCHAIN_FILE=" + slashes(toolchainFile),
             "-DROUX_PLATFORM=" + target.platform,
             "-DCMAKE_BUILD_TYPE=" + target.buildType
         ];
@@ -424,6 +460,10 @@ export class BuildSession
                 "-DVCPKG_TARGET_TRIPLET=" + (tripletOf(abi) ?? ""),
                 "-DANDROID_ABI=" + abi,
                 "-DANDROID_PLATFORM=android-" + minimumApiLevel);
+        }
+        else if (libogcConsole)
+        {
+            args.push("-DTARGETPLATFORM=" + libogcConsole.targetPlatform);
         }
         else
         {
@@ -521,6 +561,9 @@ export class BuildSession
         if ("Android" === target.platform)
             return this.runOnAndroid(buildFolder, target, values);
 
+        if (libogcConsoles[target.platform])
+            return this.runInDolphin(buildFolder, target);
+
         const language = values?.platformSettings[target.platform]?.language;
 
         //Goose's host is a program the build makes beside the library (RetroFuturaGUI's cmake/GooseHost.cmake), run as the
@@ -547,6 +590,54 @@ export class BuildSession
 
         const code = await this.execute("run", executable.file, [], folder, this._environment.variables, folder, true);
         return this.finishProcess("run", code, code => "exited with code " + code);
+    }
+
+    //Runs the .elf in Dolphin until its window closes. The .elf rather than the .dol, as it has the debug symbols. When
+    //debugging, Dolphin waits for the debugger, which the host connects. VS Code its own, any other the one named in the log
+    private async runInDolphin(buildFolder: string, target: BuildTarget): Promise<boolean>
+    {
+        const executable = await findExecutable(buildFolder);
+
+        if (!executable || !existsSync(executable.file))
+        {
+            this.log("run", { text: "No program to run in " + target.buildFolder + ": configure and build first.", severity: "error" });
+            return this.finish("run", "failed", "nothing built");
+        }
+
+        const context = await this._context();
+        const debuggerName = target.platform + "/Debugger";
+        const { paths } = await this._setup.chosenTools(context.setup, ["Dolphin", ...(this._isDebugging ? [debuggerName] : [])]);
+
+        if (!paths.Dolphin)
+        {
+            this.log("run", { text: "Dolphin isn't installed, which runs " + target.platform + " programs on this computer: get it in Setup, then check again there.", severity: "error" });
+            return this.finish("run", "failed", "no Dolphin");
+        }
+
+        const debuggerFile = paths[debuggerName];
+
+        if (this._isDebugging && !debuggerFile)
+        {
+            this.log("run", { text: "devkitPPC's powerpc-eabi-gdb is missing, which debugs " + target.platform + " programs: install it in Setup.", severity: "error" });
+            return this.finish("run", "failed", "no debugger");
+        }
+
+        const port = this._isDebugging ? await freePort() : undefined;
+        const log = new DolphinLog(dolphinLogFile(buildFolder), text => this.log("run", { text: text, severity: "" }), () =>
+        {
+            if (!debuggerFile || undefined === port)
+                return;
+
+            const address = "localhost:" + port;
+            this.log("run", { text: "Dolphin waits for the debugger. VS Code connects its own; by hand: " + commandLine(debuggerFile, ["-ex", "target remote " + address, executable.file]), severity: "note" });
+            this._emit("build.debuggerAwaited", { platform: target.platform, program: executable.file, folder: context.folder ?? "", debugger: debuggerFile, address: address });
+        });
+
+        const args = await dolphinArguments(buildFolder, executable.file, port);
+        log.start();
+        const code = await this.execute("run", paths.Dolphin, args, buildFolder, this._environment.variables, buildFolder, true);
+        log.stop();
+        return this.finishProcess("run", code, code => 0 === code ? "Dolphin closed" : "Dolphin exited with code " + code);
     }
 
     //Starts the program with administrator rights on Windows. A non-elevated process can't do that itself, so it asks

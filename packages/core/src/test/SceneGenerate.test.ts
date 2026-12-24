@@ -1484,6 +1484,16 @@ test("lists a window's scene only on the platforms where its condition's branch 
         assert.ok(setup.includes(condition + "    if(\"MenuScene\" == sceneName)\n        return GeneratedScene::Create<MenuScene>(_window.get(), sceneRequest());\n    #endif\n"), "nor built there");
         assert.ok(setup.includes(condition + "    if(\"MenuScene\" == sceneName)\n        return true;\n    #endif\n"), "nor listed there");
         assert.ok(setup.includes("    if(\"OtherScene\" == sceneName)\n        return true;\n"), "the other scene is everywhere");
+        assert.ok(setup.includes("#if defined(TARGET_PLATFORM_WINDOWS) || defined(TARGET_PLATFORM_LINUX)\n#include \"MenuScene.hpp\"\n#endif\n#include \"OtherScene.hpp\"\n"), "its header is included only there");
+
+        const removed = [
+            "    list(REMOVE_ITEM ROUX_SOURCES",
+            "        \"${PROJECT_SOURCE_DIR}/source/code/Scenes/MenuScene.cpp\"",
+            "        \"${PROJECT_SOURCE_DIR}/source/generated/impl/Scenes/MenuScene_setup.cpp\"",
+            "    )",
+            ""].join("\n");
+        const projectCMake = read(folder, "source/generated/Project.cmake");
+        assert.ok(projectCMake.includes("if(ROUX_PLATFORM STREQUAL \"Android\")\n" + removed + "elseif(ROUX_PLATFORM STREQUAL \"Wii\")\n" + removed + "endif()\n"), projectCMake);
     }
     finally
     {
@@ -1500,6 +1510,52 @@ test("lists a window's scene only on the platforms where its condition's branch 
     finally
     {
         rmSync(mistaken, { recursive: true, force: true });
+    }
+});
+
+test("adds a bitmap platform's baked fonts at the start, those in the encoding of its text only", async () =>
+{
+    const folder = await windowProject(appWindow);
+    const settings = path.join(folder, "App", "App.bechaml");
+    const bitmaps = path.join(folder, "Resources", "Fonts", "Bitmap");
+    const table = (name: string, encoding: string) => ["FontCartographer 1", "Name " + name, "Size 16", "Encoding " + encoding, "Format I4", "Pages 1", "Page 0 64 64 " + name + "_0.i4", "Glyphs 0", ""].join("\n");
+    const start = () => read(folder, "source/generated/impl/Start.cpp");
+
+    try
+    {
+        for (const [name, encoding] of [["Title", "ShiftJIS-CP932"], ["Latin", "ASCII"]] as const)
+        {
+            mkdirSync(path.join(bitmaps, name), { recursive: true });
+            writeFileSync(path.join(bitmaps, name, name + ".txt"), table(name, encoding));
+        }
+
+        const project = path.join(folder, "Project.bechaml");
+        writeFileSync(project, readFileSync(project, "utf8").replace("<Assets>{ }</Assets>", "<Assets>{ \"Resources\" }</Assets>"));
+        assert.deepEqual((await generateProject(folder)).problems, []);
+        assert.ok(!start().includes("AddFontFile"), "Windows has font files");
+
+        withPlatforms(folder, ["Windows", "GameCube"]);
+        assert.deepEqual((await generateProject(folder)).problems, []);
+        const added = (name: string) => "    RetroFuturaGUI::FontManager::Init();\n#if defined(TARGET_PLATFORM_GAMECUBE)\n    RetroFuturaGUI::FontManager::AddFontFile(\"Assets/Fonts/Bitmap/" + name + "/" + name + ".txt\");\n#endif\n";
+        assert.ok(start().includes(added("Latin")), "ASCII, as App Settings name no encoding");
+        const projectCMake = read(folder, "source/generated/Project.cmake");
+        assert.ok(projectCMake.includes("if(ROUX_PLATFORM STREQUAL \"GameCube\")\n    set(ROUX_EMBEDDED_ASSETS\n        \"${PROJECT_SOURCE_DIR}/Resources/Fonts/Bitmap/Latin\" \"Assets/Fonts/Bitmap/Latin\"\n    )\nendif()\n"), projectCMake);
+        assert.equal(await generateNeed(folder), "unchanged");
+
+        mkdirSync(path.dirname(settings), { recursive: true });
+        writeFileSync(settings, "<AppSettings>\n    <GameCube>\n        <Encoding>\"ShiftJIS-CP932\"</Encoding>\n    </GameCube>\n</AppSettings>\n");
+        assert.equal(await generateNeed(folder), "changed", "the encoding decides which fonts are added");
+        assert.deepEqual((await generateProject(folder)).problems, []);
+        assert.ok(start().includes(added("Title")), start());
+
+        rmSync(path.join(bitmaps, "Title"), { recursive: true });
+        assert.equal(await generateNeed(folder), "changed", "a font is gone");
+        await generateProject(folder);
+        assert.ok(!start().includes("AddFontFile"));
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
     }
 });
 

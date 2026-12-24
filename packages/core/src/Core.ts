@@ -117,7 +117,10 @@ export class Core
             if (!Array.isArray(params?.steps) || !params.steps.every(step => buildSteps.includes(step)))
                 throw new InvalidParamsError("build.start needs steps out of " + buildSteps.join(", ") + ".");
 
-            return this._build.start(params.steps);
+            if (undefined !== params.isDebugging && "boolean" !== typeof params.isDebugging)
+                throw new InvalidParamsError("build.start's isDebugging is true or false.");
+
+            return this._build.start(params.steps, params.isDebugging);
         });
 
         this.server.register("project.load", () => this.project().load());

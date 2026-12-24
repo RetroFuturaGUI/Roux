@@ -193,7 +193,7 @@ test("generates Project.cmake and CMakeLists.txt from Project.bechaml, then leav
 
         const cmakeLists = readFileSync(path.join(folder, "CMakeLists.txt"), "utf8");
         assert.ok(cmakeLists.includes("cmake_minimum_required(VERSION 3.16)\nproject(\"App\" VERSION 0.1.0)"));
-        assert.ok(cmakeLists.includes("\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"\n        \"${ROUX_ASSETS_FOLDER}/Assets\""));
+        assert.ok(cmakeLists.includes("\"${CMAKE_CURRENT_SOURCE_DIR}/Assets\"\n            \"${ROUX_ASSETS_FOLDER}/Assets\""));
         assert.ok(!cmakeLists.includes("Missing"));
 
         assert.deepEqual((await generateProject(folder)).written, [], "nothing changed, so nothing is written");
@@ -239,7 +239,7 @@ test("writes nothing while Project.bechaml or CMakeLists.txt has an error, and s
 test("writes the ticked compiler flags for MSVC-like and GCC-like compilers, and none for other languages", () =>
 {
     const values = readProject(parseBechaml(newProjectText("App", "Windows"))).values;
-    const files = { sources: [], includeDirectories: [], assetFolders: [] };
+    const files = { sources: [], includeDirectories: [], assetFolders: [], leftOut: new Map(), embedded: new Map() };
     const flagged = { language: "C++", standard: "23", compiler: "MSVC", compilerFlags: ["Wall", "Wextra", "Wshadow", "Werror"] };
 
     const cpp = projectCMakeText({ ...values, platformSettings: { Windows: flagged } }, files);
@@ -257,7 +257,7 @@ test("writes the ticked compiler flags for MSVC-like and GCC-like compilers, and
 test("asks Windows for administrator rights through the program's manifest, only when the project requires them", () =>
 {
     const values = readProject(parseBechaml(newProjectText("App", "Windows"))).values;
-    const files = { sources: [], includeDirectories: [], assetFolders: [] };
+    const files = { sources: [], includeDirectories: [], assetFolders: [], leftOut: new Map(), embedded: new Map() };
 
     assert.equal(values.requireAdministrator, false);
     assert.ok(projectCMakeText(values, files).includes("set(ROUX_REQUIRE_ADMINISTRATOR OFF)"));
@@ -267,6 +267,7 @@ test("asks Windows for administrator rights through the program's manifest, only
     const lines = cmakeRegions(values, files).find(region => "target" === region.name)?.lines ?? [];
     const start = lines.indexOf("    if(WIN32 AND ROUX_REQUIRE_ADMINISTRATOR)");
     assert.ok(lines.indexOf("    add_executable(\"App\" ${ROUX_SOURCES})") < start);
+    assert.ok(lines.join("\n").includes("    if(NINTENDO_GAMECUBE)\n        ogc_create_dol(\"App\")\n    endif()"), "the GameCube's .dol is made with the program");
     assert.equal(lines[start + 2], "            target_link_options(\"App\" PRIVATE \"/MANIFESTUAC:level='requireAdministrator'\")");
     assert.ok(lines.includes("        <requestedExecutionLevel level='requireAdministrator' uiAccess='false'/>"));
     assert.ok(lines.includes("            target_sources(\"App\" PRIVATE \"${CMAKE_CURRENT_BINARY_DIR}/RequireAdministrator.rc\")"));
@@ -275,21 +276,23 @@ test("asks Windows for administrator rights through the program's manifest, only
 test("copies the assets in a target of their own, on every build after the program, not only when the program links", () =>
 {
     const values = readProject(parseBechaml(newProjectText("App", "Windows"))).values;
-    const lines = cmakeRegions(values, { sources: [], includeDirectories: [], assetFolders: ["Resources"] }).find(region => "assets" === region.name)?.lines ?? [];
+    const lines = cmakeRegions(values, { sources: [], includeDirectories: [], assetFolders: ["Resources"], leftOut: new Map(), embedded: new Map() }).find(region => "assets" === region.name)?.lines ?? [];
 
     assert.ok(!lines.some(line => line.includes("POST_BUILD")));
-    assert.ok(lines.includes("add_custom_target(\"AppAssets\" ALL"));
-    assert.ok(lines.includes("add_dependencies(\"AppAssets\" \"App\")"));
-    assert.ok(lines.includes("    set(ROUX_COPY_DIRECTORY copy_directory_if_different)"));
+    assert.ok(lines.includes("    add_custom_target(\"AppAssets\" ALL"));
+    assert.ok(lines.includes("    add_dependencies(\"AppAssets\" \"App\")"));
+    assert.ok(lines.includes("        set(ROUX_COPY_DIRECTORY copy_directory_if_different)"));
     //Next to the program, or on Android into the folder the APK is packed from
-    assert.ok(lines.includes("    set(ROUX_ASSETS_FOLDER \"$<TARGET_FILE_DIR:App>\")"));
-    assert.ok(lines.includes("    set(ROUX_ASSETS_FOLDER \"${CMAKE_BINARY_DIR}/apk/assets\")"));
+    assert.ok(lines.includes("        set(ROUX_ASSETS_FOLDER \"$<TARGET_FILE_DIR:App>\")"));
+    assert.ok(lines.includes("        set(ROUX_ASSETS_FOLDER \"${CMAKE_BINARY_DIR}/apk/assets\")"));
     assert.deepEqual(lines.filter(line => line.includes("${ROUX_ASSETS_FOLDER}/")),
     [
-        "        \"${ROUX_ASSETS_FOLDER}/ShaderSource\"",
-        "        \"${ROUX_ASSETS_FOLDER}/Resources\"",
-        "        \"${ROUX_ASSETS_FOLDER}/Assets\""
+        "            \"${ROUX_ASSETS_FOLDER}/ShaderSource\"",
+        "            \"${ROUX_ASSETS_FOLDER}/Resources\"",
+        "            \"${ROUX_ASSETS_FOLDER}/Assets\""
     ]);
+    //A console's program carries them instead
+    assert.ok(lines.includes("    rfg_embed_assets(\"App\" ${ROUX_EMBEDDED_ASSETS})"));
     assert.ok(lines.includes("    set(ROUX_APK_DEPENDS \"AppAssets\")"));
     assert.ok(lines.some(line => line.startsWith("    rfg_add_apk(\"App\" ASSETS \"${ROUX_ASSETS_FOLDER}\" DEPENDS ${ROUX_APK_DEPENDS} LIBRARIES ${ROUX_APK_LIBRARIES}")));
 

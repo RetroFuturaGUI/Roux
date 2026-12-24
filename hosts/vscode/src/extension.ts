@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import * as vscode from "vscode";
 import type { Core } from "@retrofuturagui/roux-core" with { "resolution-mode": "import" };
+import type { DebuggerRequest } from "@retrofuturagui/roux-protocol" with { "resolution-mode": "import" };
 
 class RouxHost
 {
@@ -84,12 +85,61 @@ class RouxHost
         const projectFolder = workspaceFolder ? await roux.findProjectFolder(workspaceFolder) : undefined;
         this._core = new roux.Core(undefined, { projectFolder: projectFolder });
         this._coreFolder = workspaceFolder;
+
+        const core = this._core;
+        core.server.addEventSink(notification =>
+        {
+            if ("build.debuggerAwaited" === notification.method)
+                void this.debug(core, notification.params as DebuggerRequest);
+        });
+
         this._output.appendLine("Project folder: " + (projectFolder ?? "none, since no folder is open"));
 
         if (!projectFolder)
             void vscode.window.showWarningMessage("Roux: open the project's folder (the one with Project.bechaml), then open the panel again. Until then only Setup works.");
 
         return this._core;
+    }
+
+    //Connects VS Code's C++ debugger to a program that waits for one. Ending the debugging ends the program too, which otherwise ran on without a debugger
+    private async debug(core: Core, request: DebuggerRequest): Promise<void>
+    {
+        const stop = () => void core.server.handle({ jsonrpc: "2.0", id: 0, method: "build.stop", params: {} });
+
+        if (!vscode.extensions.getExtension("ms-vscode.cpptools"))
+        {
+            void vscode.window.showErrorMessage("Roux: debugging needs Microsoft's C/C++ extension (ms-vscode.cpptools).");
+            stop();
+            return;
+        }
+
+        const name = "Roux: " + request.platform + " (" + request.address + ")";
+        const ended = vscode.debug.onDidTerminateDebugSession(session =>
+        {
+            if (name !== session.configuration.name)
+                return;
+
+            ended.dispose();
+            stop();
+        });
+
+        const isStarted = await vscode.debug.startDebugging(vscode.workspace.workspaceFolders?.[0],
+        {
+            name: name,
+            type: "cppdbg",
+            request: "launch",
+            program: request.program,
+            cwd: request.folder,
+            MIMode: "gdb",
+            miDebuggerPath: request.debugger,
+            miDebuggerServerAddress: request.address
+        });
+
+        if (isStarted)
+            return;
+
+        ended.dispose();
+        stop();
     }
 
     //Where the search for Project.bechaml starts. The open folder, else the one picked in the dialog

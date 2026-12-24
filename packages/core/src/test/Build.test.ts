@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { BuildState, BuildStep, Events, LogLine, ProjectValues } from "@retrofuturagui/roux-protocol";
 import { BuildSession } from "../build/BuildSession.js";
 import { findExecutable, writeCodeModelQuery } from "../build/CMakeFileApi.js";
+import { DolphinLog, dolphinArguments, dolphinLogFile } from "../build/LibogcBuild.js";
 import { problemSummary, readLogLine } from "../build/LogLines.js";
 import { readBuildTarget, writeBuildTarget } from "../build/ProjectUserFile.js";
 import { isSameCompiler, withoutDeveloperEnvironment } from "../build/Toolset.js";
@@ -205,6 +206,113 @@ test("refuses targets this computer can't build, and cleans only inside build/",
         assert.equal((await session.clean()).message, "Removed build/Wii-Release.");
         assert.equal((await session.clean()).message, "build/Wii-Release didn't exist.");
         assert.ok(readFileSync(path.join(folder, "keep.txt"), "utf8") === "");
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("builds for the GameCube with devkitPro's toolchain file, and runs the program in Dolphin with a folder of its own", { timeout: 30000 }, async () =>
+{
+    const folder = mkdtempSync(path.join(os.tmpdir(), "roux-gamecube-"));
+    const events: { method: string; params: unknown }[] = [];
+    const values = { platforms: ["GameCube"], platformSettings: { GameCube: { language: "C++", standard: "23", compiler: "devkitPPC", compilerFlags: [] } }, features: [], allowNonRoyaltyFreeCodecs: false } as unknown as ProjectValues;
+    const tools: Record<string, string> = { CMake: process.execPath, Ninja: "ninja", devkitPro: "/opt/devkitpro", "GameCube/Toolchain": "GameCube.cmake" };
+
+    //Only what's installed has a path as SetupChecks answers
+    const setup =
+    {
+        chosenTools: async (_context: unknown, wanted: readonly string[]) => ({
+            paths: Object.fromEntries(wanted.filter(name => tools[name]).map(name => [name, tools[name]])),
+            problems: wanted.filter(name => !tools[name]).map(name => name + ": too old (see Setup)")
+        })
+    } as unknown as SetupChecks;
+    const linux: MachineEnvironment = { platform: "linux", variables: process.env, homeDirectory: folder };
+    const emit = <E extends keyof Events>(event: E, params: Events[E]) => { events.push({ method: event, params: params }); };
+    const session = new BuildSession(linux, setup, async () => ({ folder: folder, values: values, setup: { requiredCMakeVersion: "3.16", hasTrackerModules: false, platforms: [{ name: "GameCube" }] } }), emit);
+    const run = async (step: BuildStep) =>
+    {
+        events.length = 0;
+        assert.deepEqual(await session.start([step]), { isStarted: true, message: "" });
+        const status = (await waitUntilDone(events)).steps.find(entry => step === entry.step);
+        return { summary: status?.summary ?? "", lines: events.filter(event => "build.log" === event.method).flatMap(event => (event.params as { lines: LogLine[] }).lines) };
+    };
+
+    try
+    {
+        assert.equal((await session.load()).state.target.unavailable, "", "any computer with devkitPro builds for it");
+
+        const buildFolder = path.join(folder, "build", "GameCube-Debug");
+        const configured = await run("configure");
+        const command = configured.lines.find(line => "command" === line.severity)?.text ?? "";
+        assert.ok(command.includes("RouxToolchain.cmake") && command.includes("-DTARGETPLATFORM=ppc-GameCube"), command);
+        assert.ok(!/vcpkg/i.test(command), "vcpkg has no packages for it");
+        assert.ok(configured.lines.some(line => "warning" === line.severity && line.text.startsWith("GameCube/libogc: too old")), "an outdated libogc only warns");
+        assert.ok(readFileSync(path.join(buildFolder, "RouxToolchain.cmake"), "utf8").includes("set(CMAKE_HOST_WIN32 FALSE)\ninclude(\"/opt/devkitpro/cmake/GameCube.cmake\")\n"));
+
+        assert.equal((await run("run")).summary, "nothing built");
+
+        const reply = path.join(buildFolder, ".cmake", "api", "v1", "reply");
+        mkdirSync(reply, { recursive: true });
+        writeFileSync(path.join(reply, "index-1.json"), JSON.stringify({ reply: { "client-roux": { "codemodel-v2": { jsonFile: "model.json" } } } }));
+        writeFileSync(path.join(reply, "model.json"), JSON.stringify({ configurations: [{ projects: [{ name: "App" }], targets: [{ name: "App", jsonFile: "app.json" }] }] }));
+        writeFileSync(path.join(reply, "app.json"), JSON.stringify({ type: "EXECUTABLE", artifacts: [{ path: "App.elf" }], paths: { source: "." } }));
+        writeFileSync(path.join(buildFolder, "App.elf"), "");
+        assert.equal((await run("run")).summary, "no Dolphin");
+
+        //Node stands in for Dolphin. It refuses the arguments, which is enough to see them.
+        tools["Dolphin"] = process.execPath;
+        assert.deepEqual((await session.state()).target.canDebug, true);
+        const user = path.join(buildFolder, "dolphin-user");
+        const started = await run("run");
+        assert.match(started.summary, /^Dolphin exited with code \d+/);
+        assert.ok(started.lines.find(line => "command" === line.severity)?.text.endsWith(" -e " + path.join(buildFolder, "App.elf")), JSON.stringify(started.lines));
+
+        const settings = path.join(user, "Config", "Dolphin.ini");
+        assert.ok(readFileSync(settings, "utf8").includes("PermissionAsked = True"));
+        writeFileSync(settings, "[Core]\n");
+        await run("run");
+        assert.equal(readFileSync(settings, "utf8"), "[Core]\n", "what the user set in Dolphin stays");
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("shows what a program prints in Dolphin, and tells once that Dolphin waits for the debugger", async () =>
+{
+    const folder = mkdtempSync(path.join(os.tmpdir(), "roux-dolphin-"));
+
+    try
+    {
+        const file = dolphinLogFile(folder);
+        const lines: string[] = [];
+        let waitingCount = 0;
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, "47:38:117 Core\\HW\\EXI\\EXI_DeviceIPL.cpp:307 N[OSREPORT]: the last run's\r\n");
+
+        const running = await dolphinArguments(folder, "App.elf");
+        assert.ok(!running.some(argument => argument.includes("GDBPort")));
+
+        const log = new DolphinLog(file, text => lines.push(text), () => { ++waitingCount; });
+        log.start();
+        log.stop();
+        assert.deepEqual(lines, [], "the last run's log is gone, and none there yet is no error");
+
+        const debugging = await dolphinArguments(folder, "App.elf", 2159);
+        assert.ok(debugging.includes("Dolphin.General.GDBPort=2159") && debugging.includes("Dolphin.Interface.DebugModeEnabled=True"), "breakpoints need the debug mode");
+
+        writeFileSync(file, "49:02:999 Core\\PowerPC\\GDBStub.cpp:1101 I[GDB_STUB]: Waiting for gdb to connect...\r\n49:06:796 Core\\HW\\EXI\\EXI_DeviceIPL.cpp:307 N[OSREPORT]: Hello\r\r\n49:06:797 Core\\HW\\EXI\\EXI_DeviceIPL.cpp:307 N[OSREPORT]: Half a");
+        log.start();
+        log.stop();
+        assert.deepEqual(lines, ["Hello"], "a line still being written waits");
+
+        appendFileSync(file, " line\r\n49:06:801 Core\\PowerPC\\GDBStub.cpp:169 I[GDB_STUB]: gdb: removed a breakpoint\r\n");
+        log.stop();
+        assert.deepEqual(lines, ["Hello", "Half a line"]);
+        assert.equal(waitingCount, 1);
     }
     finally
     {

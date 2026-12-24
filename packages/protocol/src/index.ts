@@ -328,6 +328,17 @@ export interface BuildTarget
     device: string;          //the chosen device's id, "" for none
     runAsAdmin: boolean;     //Run starts the program with administrator rights (Windows). Off by default
     adminRequired: boolean;  //the project's program needs administrator rights (Windows), so Run always starts it with them
+    canDebug: boolean;       //Run can start the program for a debugger (GameCube in Dolphin)
+}
+
+//What a debugger needs to connect to a program that waits for it
+export interface DebuggerRequest
+{
+    platform: string;
+    program: string;  //the file with the debug symbols, absolute
+    folder: string;   //the project's
+    debugger: string; //gdb's file for the platform
+    address: string;  //"localhost:2159"
 }
 
 export interface BuildState
@@ -520,7 +531,7 @@ export interface Methods
     "app.edit": { params: { edit: AppEdit }; result: EditAnswer };
     "build.load": { params: Record<string, never>; result: { state: BuildState; logs: Partial<Record<BuildStep, LogLine[]>> } };
     "build.setTarget": { params: { platform: string; buildType: string; device?: string; runAsAdmin?: boolean }; result: BuildState }; //lists the devices again
-    "build.start": { params: { steps: BuildStep[] }; result: { isStarted: boolean; message: string } }; //runs on; events report it.
+    "build.start": { params: { steps: BuildStep[]; isDebugging?: boolean }; result: { isStarted: boolean; message: string } }; //runs on; events report it.
     "build.stop": { params: Record<string, never>; result: BuildState };
     "build.clean": { params: Record<string, never>; result: { state: BuildState; message: string } };
     "assets.list": { params: { view?: AssetView }; result: AssetList }; //pictures without a view
@@ -565,6 +576,7 @@ export interface Events
     "project.changed": ProjectSnapshot; //Project.bechaml or the App Settings file changed on disk, not through the tabs.
     "build.changed": BuildState; //a step started, ended or changed its summary.
     "build.log": { step: BuildStep; lines: LogLine[] }; //new output, a few times a second at most.
+    "build.debuggerAwaited": DebuggerRequest; //the program waits for a debugger, which the host connects
     "bitmapFonts.progress": { text: string }; //what generating waits for: "Baking Text…"
     "fonts.progress": { source: FontSource; text: string }; //what a list of fonts waits for: "Building PlatformBridge… [12/40]"
 }

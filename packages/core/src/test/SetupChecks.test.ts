@@ -7,7 +7,7 @@ import type { CheckResult, JsonRpcFailure, JsonRpcSuccess } from "@retrofuturagu
 import { Core } from "../Core.js";
 import { hostPlatform } from "../project/Catalog.js";
 import { parseCompilerVersion } from "../setup/Compiler.js";
-import { checkLibogc, checkLibogcToolchain, devkitPpcCheck, findDevkitPro, libogcConsoles, mapMsysPath, nativeDevkitProPath, pacmanPackageVersion, parseDevkitPpcVersion, parseGdbVersion, parseLibogcVersion } from "../setup/DevkitPro.js";
+import { checkLibogc, checkLibogcToolchain, devkitPpcCheck, findDevkitPro, libogcConsoles, mapMsysPath, nativeDevkitProPath, pacmanPackageVersion, devkitPpcVersion, parseGdbVersion, parseLibogcVersion } from "../setup/DevkitPro.js";
 import { parseFileVersion } from "../setup/Dolphin.js";
 import type { MachineEnvironment } from "../setup/Environment.js";
 import { commandLine, FixList } from "../setup/Fixes.js";
@@ -157,8 +157,8 @@ test("takes any goose, a release's or one built from source", () =>
 
 test("reads devkitPro's versions and maps its MSYS2 path", () =>
 {
-    assert.deepEqual(parseDevkitPpcVersion("powerpc-eabi-gcc.exe (devkitPPC release 46.1) 14.2.0\nCopyright"), { release: "46.1", gcc: "14.2.0" });
-    assert.equal(parseDevkitPpcVersion("gcc (GCC) 14.2.0"), undefined);
+    assert.deepEqual(devkitPpcVersion("powerpc-eabi-gcc.exe (devkitPPC release 46.1) 14.2.0\nCopyright", "nowhere"), { release: "46.1", gcc: "14.2.0" });
+    assert.equal(devkitPpcVersion("gcc (GCC) 14.2.0", "nowhere"), undefined);
     assert.equal(parseGdbVersion("GNU gdb (GDB) 14.1\nCopyright"), "14.1");
     assert.equal(parseLibogcVersion("#define _V_MAJOR_\t2\n#define _V_MINOR_\t10\n#define _V_PATCH_\t0\n#define _V_STRING \"libOGC Release 2.10.0\""), "2.10.0");
     assert.equal(parseLibogcVersion("#define _V_MAJOR_\t@LIBOGC_MAJOR@"), undefined);
@@ -210,7 +210,9 @@ test("checks devkitPro's folder for GameCube builds, offering pacman's update", 
         const old = devkitPpcCheck(environment, root, gameCube, "gcc.exe", { release: "46.1", gcc: "14.2.0" });
         assert.equal(old.result.status, "error");
         assert.equal(old.result.detail, "r46.1 is older than r49, which libogc 3's std::thread needs");
-        assert.deepEqual(old.runs.get("update"), { kind: "terminal", commandLine: commandLine(shell, ["-lc", "pacman -Syu --needed gamecube-dev"]), cwd: undefined });
+        //Twice: MSYS2 stops after updating its own core.
+        const update = commandLine(shell, ["-lc", "pacman -Syu --needed gamecube-dev"]);
+        assert.deepEqual(old.runs.get("update"), { kind: "terminal", commandLine: update + " & " + update, cwd: undefined });
         assert.match(old.result.fixes[0]?.command ?? "", /bash\.exe"? -lc "pacman -Syu --needed gamecube-dev"$/);
         assert.equal(devkitPpcCheck(environment, root, gameCube, "gcc.exe", { release: "49", gcc: "15.1.0" }).result.status, "ok");
         assert.match(devkitPpcCheck(environment, root, gameCube, "gcc.exe", undefined).result.detail, /^not installed in /);
@@ -222,6 +224,11 @@ test("checks devkitPro's folder for GameCube builds, offering pacman's update", 
         assert.equal(pacmanPackageVersion(root, "libogc"), "3.2.1-1");
         assert.equal(pacmanPackageVersion(root, "devkitPPC"), undefined, "devkitPPC-gdb isn't devkitPPC");
         assert.equal(checkLibogc(environment, root, gameCube).result.status, "ok");
+
+        //r51's compiler doesn't tell its release, so pacman's record does.
+        assert.equal(devkitPpcVersion("powerpc-eabi-gcc.exe (devkitPPC) 16.2.0", root), undefined);
+        mkdirSync(path.join(pacmanDatabase, "devkitPPC-r51-1"), { recursive: true });
+        assert.deepEqual(devkitPpcVersion("powerpc-eabi-gcc.exe (devkitPPC) 16.2.0", root), { release: "51", gcc: "16.2.0" });
 
         mkdirSync(path.join(root, "libogc", "include", "ogc"), { recursive: true });
         writeFileSync(path.join(root, "libogc", "include", "ogc", "libversion.h"), "#define _V_MAJOR_ 2\n#define _V_MINOR_ 10\n#define _V_PATCH_ 0\n");

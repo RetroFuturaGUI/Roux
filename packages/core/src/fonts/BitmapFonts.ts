@@ -26,7 +26,7 @@ const sampleText = "Sample"; //what the Fonts view shows every font with
 //Finds the file of a font a recipe names, owner being the block or fallback in what goes wrong
 export type FindFont = (font: BitmapFontSource, owner: string) => Promise<{ file: string; faceIndex: number }>;
 
-interface Place
+export interface Place
 {
     name: string;
     folder: string; //where its files lie, relative to the project, with /
@@ -140,31 +140,9 @@ export class BitmapFonts
         });
     }
 
-    //Every font by name, the first asset folder's before the others': a name is one font everywhere
     private async places(): Promise<Place[]>
     {
-        const places = new Map<string, Place>();
-
-        for (const assetFolder of await this._assetFolders())
-        {
-            const root = bitmapRoot(assetFolder);
-            const folders = (await readdir(path.join(this._folder, root), { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory()).map(entry => root + "/" + entry.name);
-
-            //The root last. A font lies there loose from before each had its folder, or put there by hand
-            for (const folder of [...folders, root])
-            {
-                for (const entry of await readdir(path.join(this._folder, folder), { withFileTypes: true }).catch(() => []))
-                {
-                    const extension = path.extname(entry.name).toLowerCase();
-                    const name = path.basename(entry.name, path.extname(entry.name));
-
-                    if (entry.isFile() && (".bechaml" === extension || ".txt" === extension) && !places.has(name.toLowerCase()))
-                        places.set(name.toLowerCase(), { name: name, folder: folder, root: root });
-                }
-            }
-        }
-
-        return [...places.values()].sort((first, second) => first.name.localeCompare(second.name));
+        return bitmapFontPlaces(this._folder, await this._assetFolders());
     }
 
     private file(place: Place, ending: string): string
@@ -421,6 +399,39 @@ export class BitmapFonts
         this._queue = result.catch(() => undefined);
         return result;
     }
+}
+
+//Every font by name, the first asset folder's before the others'. A name is one font everywhere
+export async function bitmapFontPlaces(projectFolder: string, assetFolders: readonly string[]): Promise<Place[]>
+{
+    const places = new Map<string, Place>();
+
+    for (const assetFolder of assetFolders)
+    {
+        const root = bitmapRoot(assetFolder);
+        const folders = (await readdir(path.join(projectFolder, root), { withFileTypes: true }).catch(() => [])).filter(entry => entry.isDirectory()).map(entry => root + "/" + entry.name);
+
+        //The root last. A font lies there loose from before each had its folder or put there by hand
+        for (const folder of [...folders, root])
+        {
+            for (const entry of await readdir(path.join(projectFolder, folder), { withFileTypes: true }).catch(() => []))
+            {
+                const extension = path.extname(entry.name).toLowerCase();
+                const name = path.basename(entry.name, path.extname(entry.name));
+
+                if (entry.isFile() && (".bechaml" === extension || ".txt" === extension) && !places.has(name.toLowerCase()))
+                    places.set(name.toLowerCase(), { name: name, folder: folder, root: root });
+            }
+        }
+    }
+
+    return [...places.values()].sort((first, second) => first.name.localeCompare(second.name));
+}
+
+//A baked font's glyph table in the built app whose Assets folder holds what the project's asset folders do
+export function runtimeGlyphTable(place: Place): string
+{
+    return "Assets/" + place.folder.slice(place.root.length - bitmapFontFolder.length) + "/" + place.name + ".txt";
 }
 
 function bitmapRoot(assetFolder: string): string

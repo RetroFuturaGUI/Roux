@@ -14,11 +14,12 @@ export interface LibogcConsole
     portlibs: string; //Its folder in portlibs
     packageGroup: string; //The pacman group that installs everything its builds need
     toolsPackage: string; //The package with elf2dol
+    targetPlatform: string; //TARGETPLATFORM for CMake as the project's and RetroFuturaGUI's CMakeLists.txt name it
 }
 
 export const libogcConsoles: Readonly<Record<string, LibogcConsole>> =
 {
-    "GameCube": { toolchainFile: "GameCube.cmake", portlibs: "gamecube", packageGroup: "gamecube-dev", toolsPackage: "gamecube-tools" }
+    "GameCube": { toolchainFile: "GameCube.cmake", portlibs: "gamecube", packageGroup: "gamecube-dev", toolsPackage: "gamecube-tools", targetPlatform: "ppc-GameCube" }
 };
 
 //libogc 3.0 brings std::thread through devkitPPC r49's system calls, and RetroFuturaGUI's signals use threads
@@ -104,7 +105,7 @@ export async function checkDevkitPpc(environment: MachineEnvironment, root: stri
     if (!existsSync(compiler))
         return devkitPpcCheck(environment, root, console, compiler, undefined);
 
-    return devkitPpcCheck(environment, root, console, compiler, parseDevkitPpcVersion(await runProcess(compiler, ["--version"]) ?? "") ?? "unknown");
+    return devkitPpcCheck(environment, root, console, compiler, devkitPpcVersion(await runProcess(compiler, ["--version"]) ?? "", root) ?? "unknown");
 }
 
 //version is undefined when devkitPPC isn't installed, and "unknown" when its compiler doesn't tell its release
@@ -136,11 +137,13 @@ export interface DevkitPpcVersion
     gcc: string;
 }
 
-//"powerpc-eabi-gcc.exe (devkitPPC release 46.1) 14.2.0"
-export function parseDevkitPpcVersion(output: string): DevkitPpcVersion | undefined
+//Reads "powerpc-eabi-gcc.exe (devkitPPC release 46.1) 14.2.0". Newer compilers leave the release out ("(devkitPPC) 16.2.0"
+//in r51), so it comes from pacman's record of the package then.
+export function devkitPpcVersion(output: string, root: string): DevkitPpcVersion | undefined
 {
-    const match = /\(devkitPPC release (\d+(?:\.\d+)*)\)\s+(\d+(?:\.\d+)*)/.exec(output);
-    return match?.[1] && match[2] ? { release: match[1], gcc: match[2] } : undefined;
+    const match = /\(devkitPPC(?: release (\d+(?:\.\d+)*))?\)\s+(\d+(?:\.\d+)*)/.exec(output);
+    const release = match?.[1] ?? /^r(\d+(?:\.\d+)*)-\d+$/.exec(pacmanPackageVersion(root, "devkitPPC") ?? "")?.[1];
+    return match?.[2] && release ? { release: release, gcc: match[2] } : undefined;
 }
 
 //libogc's version, from its libversion.h, else from pacman's record of the package
@@ -252,7 +255,10 @@ export function addPacmanFix(fixes: FixList, environment: MachineEnvironment, ro
 
         if (existsSync(shell))
         {
-            fixes.terminal(label, commandLine(shell, ["-lc", command]));
+            //Twice, because MSYS2 closes itself after updating its own core (pacman, bash), before it gets to the other
+            //packages. With nothing left to do. The second run only says so
+            const run = commandLine(shell, ["-lc", command]);
+            fixes.terminal(label, run + " & " + run);
             return;
         }
     }

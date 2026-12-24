@@ -405,7 +405,9 @@ document.getElementById("build-form").addEventListener("click", event =>
     if (!button)
         return;
 
-    if (button.dataset.steps)
+    if ("build-debug" == button.id)
+        startServedSteps(button.dataset.steps.split(" "), true); //shown only when Roux serves a target it can debug.
+    else if (button.dataset.steps)
         runSteps(button.dataset.steps.split(" "));
     else if (button.dataset.step)
     {
@@ -493,6 +495,7 @@ function showServedState(state)
     fillBuildPlatforms();
     fillBuildDevices();
     fillBuildAdmin();
+    document.getElementById("build-debug").hidden = !servedTarget.canDebug;
     showSteps();
 }
 
@@ -552,13 +555,13 @@ function appendServedLines(step, lines)
         log.scrollTop = log.scrollHeight;
 }
 
-async function startServedSteps(ids)
+async function startServedSteps(ids, isDebugging = false)
 {
     showBuildNote("");
 
     try
     {
-        const answer = await HostBridge.request("build.start", { steps: ids });
+        const answer = await HostBridge.request("build.start", { steps: ids, isDebugging: isDebugging });
 
         if (!answer.isStarted)
             showBuildNote(answer.message);
