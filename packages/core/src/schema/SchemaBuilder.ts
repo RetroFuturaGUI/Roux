@@ -200,7 +200,8 @@ export function buildSchema(roots: readonly AstNode[], sourceFolder: string): Bu
             if (schemaClass.namedPart)
                 reached.push([schemaClass.namedPart.type, "named"]);
 
-            if (schemaClass.container && classes.has(schemaClass.container.placement))
+            //An IntVector2 is a cell's row and column, which the markup writes as attributes of their own, not a struct with fields.
+            if (schemaClass.container && "IntVector2" !== schemaClass.container.placement && classes.has(schemaClass.container.placement))
                 reached.push([schemaClass.container.placement, "placement"]);
 
             if (schemaClass.container?.children)
@@ -752,7 +753,7 @@ function parseTags(tags: readonly string[], where: string, problems: string[]): 
     return parsed;
 }
 
-//A parameter or field type without its top-level const and reference: "const glm::vec4 &" is glm::vec4.
+//A parameter or field type without its top-level const and reference: "const Vector4 &" is Vector4.
 function cleanType(type: string): string
 {
     return type.replace(/\s*&{1,2}$/, "").replace(/^const\s+/, "").replace(/^RetroFuturaGUI::/, "").trim();

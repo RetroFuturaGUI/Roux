@@ -996,7 +996,7 @@ export abstract class MarkupGenerator
         }
 
         const vector = vectorTypeOf(schemaClass.setters["Rotation"]?.find(overload => call === overload.call && 1 === overload.params.length)?.params[0]?.type);
-        return [{ text: target + call + "(" + (vector?.cpp ?? "glm::vec3") + "(" + degrees.join(", ") + "));", line: this.lineOf(attributes[0] as Attribute) }];
+        return [{ text: target + call + "(" + (vector?.cpp ?? "RetroFuturaGUI::Vector3") + "(" + degrees.join(", ") + "));", line: this.lineOf(attributes[0] as Attribute) }];
     }
 
     //The first overload the values fit, as a call: SetColors(std::array { … }, RetroFuturaGUI::ColorState::Hover).
@@ -1411,11 +1411,11 @@ export abstract class MarkupGenerator
         if (vector)
             return vectorText(value, vector);
 
-        if ("std::span<const glm::vec4>" === type || "std::vector<glm::vec4>" === type)
+        if ("std::span<const Vector4>" === type || "std::vector<Vector4>" === type)
         {
-            const colors = colorList(value).map(color => vectorText(color, { cpp: "glm::vec4", size: 4 }));
+            const colors = colorList(value).map(color => vectorText(color, { cpp: "RetroFuturaGUI::Vector4", size: 4 }));
             this._headers.add("<array>");
-            return "std::span<const glm::vec4>" === type ? "std::array { " + colors.join(", ") + " }" : "{ " + colors.join(", ") + " }";
+            return "std::span<const Vector4>" === type ? "std::array { " + colors.join(", ") + " }" : "{ " + colors.join(", ") + " }";
         }
 
         if ("std::vector<f32>" === type || "std::span<const f32>" === type)
@@ -1635,15 +1635,15 @@ interface VectorType
     size: number;
 }
 
-//glm's vectors, or RetroFuturaGUI's own Vector2, Vector3 and Vector4. Undefined for any other type
+//RetroFuturaGUI's Vector2, Vector3 and Vector4. Undefined for any other type
 function vectorTypeOf(type: string | undefined): VectorType | undefined
 {
-    const match = /^(glm::vec|Vector)([234])$/.exec(type ?? "");
+    const match = /^Vector([234])$/.exec(type ?? "");
 
     if (!match)
         return undefined;
 
-    return { cpp: ("Vector" === match[1] ? "RetroFuturaGUI::" : "") + match[0], size: Number(match[2]) };
+    return { cpp: "RetroFuturaGUI::" + match[0], size: Number(match[1]) };
 }
 
 //Vector4(…) from a list of numbers, one number for every component, or for four components a color
@@ -1700,7 +1700,7 @@ function round(value: number): number
     return Number(value.toFixed(6));
 }
 
-//How many values a signal hands its slots: typename Signal<std::vector<std::string>, glm::vec2>::Slot hands two.
+//How many values a signal hands its slots: typename Signal<std::vector<std::string>, Vector2>::Slot hands two.
 function signalArgumentCount(slotType: string): number
 {
     const start = slotType.indexOf("Signal<");

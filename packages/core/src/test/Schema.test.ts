@@ -59,10 +59,10 @@ const library: AstNode[] =
                 kind: "CXXRecordDecl", name: "Background", tagUsed: "class", completeDefinition: true, inner:
                 [
                     isPublic,
-                    method("SetColors", "void (std::span<const glm::vec4>, const ColorState)", [["colors", "std::span<const glm::vec4>"], ["state", "const ColorState"]]),
+                    method("SetColors", "void (std::span<const Vector4>, const ColorState)", [["colors", "std::span<const Vector4>"], ["state", "const ColorState"]]),
                     method("SetFont", "void (std::string_view, const f32)", [["family", "std::string_view"], ["size", "const f32"]], comment("group FontFamily FontSize", "default size=16")),
-                    method("SetSize", "void (const glm::vec2 &)", [["size", "const glm::vec2 &"]], comment("internal")),
-                    method("SetBuiltInColors", "void (const StyleKey &, std::span<const glm::vec4>)", [["key", "const StyleKey &"], ["colors", "std::span<const glm::vec4>"]]),
+                    method("SetSize", "void (const Vector2 &)", [["size", "const Vector2 &"]], comment("internal")),
+                    method("SetBuiltInColors", "void (const StyleKey &, std::span<const Vector4>)", [["key", "const StyleKey &"], ["colors", "std::span<const Vector4>"]]),
                     method("SetWidth", "void (const f32)", [["width", "const f32"]], comment("frobnicate"))
                 ]
             }
@@ -159,7 +159,7 @@ test("keeps what the generator may call: widgets with what they inherit, their p
 
     const background = classes["Background"];
     assert.equal(background?.role, "part");
-    assert.deepEqual(background?.setters["Colors"]?.[0]?.params, [{ name: "colors", type: "std::span<const glm::vec4>" }, { name: "state", type: "ColorState", isState: true }]);
+    assert.deepEqual(background?.setters["Colors"]?.[0]?.params, [{ name: "colors", type: "std::span<const Vector4>" }, { name: "state", type: "ColorState", isState: true }]);
     assert.deepEqual(background?.setters["Font"]?.[0]?.group, ["FontFamily", "FontSize"]);
     assert.deepEqual(background?.setters["Font"]?.[0]?.defaults, { size: "16" });
     assert.deepEqual(Object.keys(background?.setters ?? {}), ["Colors", "Font", "Width"], "no internal setter, no StyleKey one");

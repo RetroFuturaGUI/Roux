@@ -1736,7 +1736,7 @@ export class SceneGenerator extends MarkupGenerator
         }
 
         //A RadioButtonGroup's cell, by its Row and Column, each 0 when left out
-        if ("glm::i64vec2" === placement)
+        if ("IntVector2" === placement)
         {
             const cell = ["Row", "Column"].map(name =>
             {
@@ -1756,7 +1756,7 @@ export class SceneGenerator extends MarkupGenerator
                 return String(attribute.value.value);
             });
 
-            return "glm::i64vec2(" + cell.join(", ") + ")";
+            return "RetroFuturaGUI::IntVector2(" + cell.join(", ") + ")";
         }
 
         this.error(widget.element, parent.type + " adds widgets with a " + placement + ", which Roux can't write yet.");

@@ -18,7 +18,7 @@ function schemaClass(cpp: string, header: string, role: SchemaClass["role"], res
 //The library as far as the scenes below use it, in Schema.json's form
 async function testSchema(libraryFolder: string): Promise<Schema>
 {
-    const colors = { call: "SetColors", params: [{ name: "colors", type: "std::span<const glm::vec4>" }, { name: "state", type: "ColorState", isState: true }] };
+    const colors = { call: "SetColors", params: [{ name: "colors", type: "std::span<const Vector4>" }, { name: "state", type: "ColorState", isState: true }] };
     const glyphJitter = { call: "SetGlyphJitter", params: [{ name: "jitter", type: "GlyphJitter" }, { name: "state", type: "ColorState", isState: true }] };
 
     return {
@@ -66,7 +66,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                     LookAt: [{ call: "LookAt", params: [{ name: "target", type: "LookAtTarget" }, { name: "inversion", type: "LookAtInversionMask", hasDefault: true }] }],
                     Rotation: [{ call: "SetRotation", params: [{ name: "rotation", type: "Vector3" }] }]
                 },
-                signals: { OnClick: signal, OnFilesDropped: { connect: "Connect_OnFilesDropped", slot: "typename Signal<std::vector<std::string>, glm::vec2>::Slot" } },
+                signals: { OnClick: signal, OnFilesDropped: { connect: "Connect_OnFilesDropped", slot: "typename Signal<std::vector<std::string>, Vector2>::Slot" } },
                 slots: { Press: { call: "Press", params: [] }, StopMotions: { call: "StopMotions", params: [] } }
             }),
             Prefab: schemaClass("Prefab", "Widgets/Containers/Prefab.hpp", "widget"),
@@ -74,7 +74,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
             RadioButtonGroup: schemaClass("RadioButtonGroup", "Widgets/Containers/RadioButtonGroup.hpp", "widget",
             {
                 setters: { Rows: [{ call: "SetAxisDefinitions", params: [{ name: "rowDefinitions", type: "std::span<const f32>" }, { name: "columnDefinitions", type: "std::span<const f32>" }], group: ["Rows", "Columns"], defaults: { columnDefinitions: "1" } }] },
-                container: { add: "AddRadioButton", placement: "glm::i64vec2", widget: "RadioButton" }
+                container: { add: "AddRadioButton", placement: "IntVector2", widget: "RadioButton" }
             }),
             RadioButton: schemaClass("RadioButton", "Widgets/RadioButton.hpp", "widget",
             {
@@ -175,18 +175,18 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                     GlyphJitter: [glyphJitter]
                 }
             }),
-            Background: schemaClass("Background", "Widgets/Parts/Background.hpp", "part", { parts: { Glow: { getter: "GetGlow", type: "Glow" } }, setters: { GlassNoise: [{ call: "SetGlassNoise", params: [{ name: "noise", type: "GlassNoise" }] }], Gaps: [{ call: "SetGaps", params: [{ name: "gaps", type: "std::span<const BorderGap>" }] }], PathFill: [{ call: "SetImagePathFill", params: [{ name: "name", type: "std::string_view" }, { name: "fill", type: "SvgPathFill" }] }], Colors: [colors], CornerRadii: [{ call: "SetCornerRadii", params: [{ name: "radii", type: "glm::vec4" }] }], Image: [{ call: "SetImage", params: [{ name: "imagePath", type: "std::string_view" }] }] } }),
+            Background: schemaClass("Background", "Widgets/Parts/Background.hpp", "part", { parts: { Glow: { getter: "GetGlow", type: "Glow" } }, setters: { GlassNoise: [{ call: "SetGlassNoise", params: [{ name: "noise", type: "GlassNoise" }] }], Gaps: [{ call: "SetGaps", params: [{ name: "gaps", type: "std::span<const BorderGap>" }] }], PathFill: [{ call: "SetImagePathFill", params: [{ name: "name", type: "std::string_view" }, { name: "fill", type: "SvgPathFill" }] }], Colors: [colors], CornerRadii: [{ call: "SetCornerRadii", params: [{ name: "radii", type: "Vector4" }] }], Image: [{ call: "SetImage", params: [{ name: "imagePath", type: "std::string_view" }] }] } }),
             FishtankVR: schemaClass("FishtankVR", "FishtankVR/FishtankVR.hpp", "part", { setters: { EyeLimit: [{ call: "SetEyeLimit", params: [{ name: "limit", type: "f32" }] }] } }),
             Flavor: schemaClass("Flavor", "Styling/Flavor.hpp", "flavor",
             {
                 parts: { Background: { getter: "GetBackground", type: "FlavorPart" }, Text: { getter: "GetText", type: "FlavorPart" } },
                 setters:
                 {
-                    Size: [{ call: "SetSize", params: [{ name: "size", type: "glm::vec3" }] }],
+                    Size: [{ call: "SetSize", params: [{ name: "size", type: "Vector3" }] }],
                     Transition: [{ call: "SetTransition", params: [{ name: "properties", type: "TransitionProperty" }, { name: "transition", type: "Transition" }] }]
                 }
             }),
-            FlavorPart: schemaClass("FlavorPart", "Styling/Flavor.hpp", "part", { parts: { Glow: { getter: "GetGlow", type: "FlavorEffect" } }, setters: { Colors: [colors], CornerRadii: [{ call: "SetCornerRadii", params: [{ name: "radii", type: "glm::vec4" }] }], GlyphJitter: [glyphJitter] } }),
+            FlavorPart: schemaClass("FlavorPart", "Styling/Flavor.hpp", "part", { parts: { Glow: { getter: "GetGlow", type: "FlavorEffect" } }, setters: { Colors: [colors], CornerRadii: [{ call: "SetCornerRadii", params: [{ name: "radii", type: "Vector4" }] }], GlyphJitter: [glyphJitter] } }),
             GlyphJitter: schemaClass("GlyphJitter", "Fonts/GlyphJitter.hpp", "struct",
             {
                 fields:
@@ -205,12 +205,12 @@ async function testSchema(libraryFolder: string): Promise<Schema>
             }),
             FlavorEffect: schemaClass("FlavorEffect", "Styling/Flavor.hpp", "part", { parts: { Flash: { getter: "GetFlash", type: "Flash" } }, setters: { Width: [{ call: "SetWidth", params: [{ name: "value", type: "f32" }] }] } }),
             MotionRun: schemaClass("MotionRun", "Animation/Motion.hpp", "struct", { fields: { From: { member: "_From", type: "f32", default: "0.0" }, To: { member: "_To", type: "f32", default: "0.0" }, Speed: { member: "_Speed", type: "f32", default: "0.0" }, Repeat: { member: "_RepeatCount", type: "uSize", default: "0" }, Easing: { member: "_Easing", type: "Easing", default: "\"Linear\"" }, Alternate: { member: "_Alternate", type: "bool", default: "False" } } }),
-            WidgetFollow: schemaClass("WidgetFollow", "Animation/Motion.hpp", "struct", { fields: { Widget: { member: "_Widget", type: "std::string", default: "{ }" }, Offset: { member: "_Offset", type: "glm::vec3", default: "0.0" } } }),
+            WidgetFollow: schemaClass("WidgetFollow", "Animation/Motion.hpp", "struct", { fields: { Widget: { member: "_Widget", type: "std::string", default: "{ }" }, Offset: { member: "_Offset", type: "Vector3", default: "0.0" } } }),
             LookAtTarget: schemaClass("LookAtTarget", "Animation/Motion.hpp", "struct", { fields: { Kind: { member: "_Kind", type: "LookAtKind", default: "\"Widget\"" }, Widget: { member: "_Widget", type: "std::string", default: "{ }" } } }),
             Transition: schemaClass("Transition", "Animation/Transition.hpp", "struct", { fields: { Duration: { member: "_Duration", type: "std::chrono::milliseconds" }, Easing: { member: "_Easing", type: "Easing", default: "\"EaseInOut\"" } } }),
             GlassNoise: schemaClass("GlassNoise", "Shaders/Noise.hpp", "struct", { fields: { CellSize: { member: "_CellSize", type: "f32", default: "128.0" }, Distortion: { member: "_Distortion", type: "f32", default: "12.0" } } }),
             BorderGap: schemaClass("BorderGap", "Rectangles/Frame.hpp", "struct", { fields: { Edge: { member: "_Edge", type: "BorderEdge", default: "\"Top\"" }, Length: { member: "_Length", type: "f32", default: "0.0" }, Repeat: { member: "_Repeat", type: "i32", default: "1" }, CutsBackground: { member: "_CutsBackground", type: "bool", default: "False" } } }),
-            SvgPathFill: schemaClass("SvgPathFill", "OpenGlHelpers/SvgPathFill.hpp", "struct", { fields: { Colors: { member: "_Colors", type: "std::vector<glm::vec4>" } } }),
+            SvgPathFill: schemaClass("SvgPathFill", "OpenGlHelpers/SvgPathFill.hpp", "struct", { fields: { Colors: { member: "_Colors", type: "std::vector<Vector4>" } } }),
             Glow: schemaClass("Glow", "Shaders/Glow.hpp", "part", { parts: { Flash: { getter: "GetFlash", type: "Flash" } }, setters: { Colors: [colors] } }),
             Flash: schemaClass("Flash", "Shaders/Flash.hpp", "part",
             {
@@ -316,9 +316,9 @@ test("generates a scene's base class, its setup with #line back to the markup, a
         assert.ok(setup.includes("okButton->Connect_OnClick([this](auto&&...) { UnloadScene(\"MenuScene\"); }, false);"));
         assert.ok(setup.includes("okButton->GetText().SetString(\"OK\", false);"), "markup never fires a signal");
         assert.ok(setup.includes("okButton->GetText().SetFontSize(20.0f, RetroFuturaGUI::FontSizeUnit::Pixels);"), "a group's default fills what's left out");
-        assert.ok(setup.includes("okButton->GetText().SetColors(std::array { glm::vec4(1.0f, 0.0f, 0.0f, 0.501961f) }, RetroFuturaGUI::ColorState::Hover);"));
-        assert.ok(setup.includes("okButton->GetBackground().SetColors(std::array { glm::vec4(1.0f, 0.5f, 0.0f, 1.0f) }, RetroFuturaGUI::ColorState::Enabled);"), "a list with a decimal point is 0 to 1, three numbers are opaque");
-        assert.ok(setup.includes("okButton->GetBackground().SetCornerRadii(glm::vec4(4.0f, 4.0f, 4.0f, 4.0f));"));
+        assert.ok(setup.includes("okButton->GetText().SetColors(std::array { RetroFuturaGUI::Vector4(1.0f, 0.0f, 0.0f, 0.501961f) }, RetroFuturaGUI::ColorState::Hover);"));
+        assert.ok(setup.includes("okButton->GetBackground().SetColors(std::array { RetroFuturaGUI::Vector4(1.0f, 0.5f, 0.0f, 1.0f) }, RetroFuturaGUI::ColorState::Enabled);"), "a list with a decimal point is 0 to 1, three numbers are opaque");
+        assert.ok(setup.includes("okButton->GetBackground().SetCornerRadii(RetroFuturaGUI::Vector4(4.0f, 4.0f, 4.0f, 4.0f));"));
         assert.ok(setup.includes("        RetroFuturaGUI::MenuBar::FlexDefinition { ._FlexSizing = RetroFuturaGUI::MenuBar::FlexSizing::Star, ._Width = 2.0f },\n"));
         assert.ok(setup.includes("        RetroFuturaGUI::MenuBar::FlexDefinition { ._FlexSizing = RetroFuturaGUI::MenuBar::FlexSizing::Fixed, ._Width = 1.0f }\n"), "a field left out takes its default");
         assert.ok(setup.includes("bar->SetFlexDefinition(barChildren);"));
@@ -801,7 +801,7 @@ test("writes a widget's motions, those of a state too, and the widget it follows
         assert.ok(setup.includes("okButton->RotateZ(RetroFuturaGUI::MotionRun { ._From = 0.0f, ._To = 360.0f, ._Speed = 20.0f, ._RepeatCount = 0, ._Easing = RetroFuturaGUI::Easing::Linear, ._Alternate = false });"), "Repeat 0 runs for ever, Linear by default");
         assert.ok(setup.includes("okButton->RotateZ(RetroFuturaGUI::MotionRun { ._From = 0.0f, ._To = -8.0f, ._Speed = 40.0f, ._RepeatCount = 0, ._Easing = RetroFuturaGUI::Easing::Linear, ._Alternate = true }, RetroFuturaGUI::ColorState::Hover);"), "a color state after the colon picks the overload taking one");
         assert.ok(setup.includes("okButton->MoveZ(RetroFuturaGUI::MotionRun { ._From = 0.19f, ._To = 0.29f, ._Speed = 0.025f, ._RepeatCount = 0, ._Easing = RetroFuturaGUI::Easing::EaseInOut, ._Alternate = true });"));
-        assert.ok(setup.includes("fixed->Follow(RetroFuturaGUI::WidgetFollow { ._Widget = \"OkButton\", ._Offset = glm::vec3(0.0f, 0.0f, 0.01f) });"), "@OkButton is the widget's name");
+        assert.ok(setup.includes("fixed->Follow(RetroFuturaGUI::WidgetFollow { ._Widget = \"OkButton\", ._Offset = RetroFuturaGUI::Vector3(0.0f, 0.0f, 0.01f) });"), "@OkButton is the widget's name");
         assert.ok(setup.includes("if(!_okButton) return; _okButton->StopMotions();"), "a signal pauses another widget's motions");
         assert.ok(setup.includes("okButton->LookAt(RetroFuturaGUI::LookAtTarget { ._Kind = RetroFuturaGUI::LookAtKind::Camera, ._Widget = { } }, RetroFuturaGUI::LookAtInversionMask::X | RetroFuturaGUI::LookAtInversionMask::Y);"), "the inversion is the call's own value beside the target's fields");
         assert.ok(setup.includes("fixed->LookAt(RetroFuturaGUI::LookAtTarget { ._Kind = RetroFuturaGUI::LookAtKind::Widget, ._Widget = \"OkButton\" });"), "a widget target by default, the inversion left to its default");
@@ -857,9 +857,9 @@ test("registers an Aesthetic's entries by widget type, AnyWidget and popup type,
 
         const source = read(folder, "source/generated/impl/Styles/Sleek_aesthetic.cpp");
         assert.ok(source.includes("void App::RegisterAestheticSleek()\n"));
-        assert.ok(source.includes("RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetAesthetic(\"Sleek\").GetAnyWidget() };\n        flavor.GetBackground().SetCornerRadii(glm::vec4(2.0f, 2.0f, 2.0f, 2.0f));"));
+        assert.ok(source.includes("RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetAesthetic(\"Sleek\").GetAnyWidget() };\n        flavor.GetBackground().SetCornerRadii(RetroFuturaGUI::Vector4(2.0f, 2.0f, 2.0f, 2.0f));"));
         assert.ok(source.includes("RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetAesthetic(\"Sleek\").GetEntry(RetroFuturaGUI::WidgetTypeID::Button) };\n"));
-        assert.ok(source.includes("        flavor.SetSize(glm::vec3(40.0f, 20.0f, 0.01f));\n"));
+        assert.ok(source.includes("        flavor.SetSize(RetroFuturaGUI::Vector3(40.0f, 20.0f, 0.01f));\n"));
         assert.ok(source.includes("RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetAesthetic(\"Sleek\", RetroFuturaGUI::StyleScope::File).GetEntry(RetroFuturaGUI::WidgetTypeID::Button) };"), "a popup type's entries are its scope's");
         assert.ok(source.includes("RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetAesthetic(\"Sleek\", RetroFuturaGUI::StyleScope::File).GetTitle() };"));
         assert.ok(source.includes("RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetAesthetic(\"Sleek\", RetroFuturaGUI::StyleScope::Popup).GetAnyWidget() };"), "<Popup> is every popup's");
@@ -981,8 +981,8 @@ test("registers a Flavors file's flavors in RegisterStyles, and gives a widget t
         const source = read(folder, "source/generated/impl/Styles/Looks_flavors.cpp");
         assert.ok(source.includes("void App::RegisterFlavorsLooks()\n"));
         assert.ok(source.includes("        RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetFlavor(\"Metal\") };\n"));
-        assert.ok(source.includes("        flavor.SetSize(glm::vec3(32.0f, 32.0f, 0.05f));\n"));
-        assert.ok(source.includes("        flavor.GetBackground().SetColors(std::array { glm::vec4(1.0f, 0.0f, 0.0f, 1.0f) }, RetroFuturaGUI::ColorState::Hover);\n"));
+        assert.ok(source.includes("        flavor.SetSize(RetroFuturaGUI::Vector3(32.0f, 32.0f, 0.05f));\n"));
+        assert.ok(source.includes("        flavor.GetBackground().SetColors(std::array { RetroFuturaGUI::Vector4(1.0f, 0.0f, 0.0f, 1.0f) }, RetroFuturaGUI::ColorState::Hover);\n"));
         assert.ok(source.includes("        flavor.GetBackground().GetGlow().GetFlash().SetOpacities(std::array { 1.0f, 0.0f });\n"), "a flavor's glow may flash, and grow");
         assert.ok(source.includes("        flavor.SetTransition(RetroFuturaGUI::TransitionProperty::Colors, RetroFuturaGUI::Transition { ._Duration = std::chrono::milliseconds(150), ._Easing = RetroFuturaGUI::Easing::EaseInOut });\n"));
         assert.ok(source.includes("        RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetDefaultFlavor() };\n"), "Default is the flavor every widget falls back to");
@@ -1032,7 +1032,7 @@ test("writes a struct setter from a child element of its fields, a list setter's
         assert.ok(setup.includes("okButton->SetTransition(RetroFuturaGUI::TransitionProperty::Colors | RetroFuturaGUI::TransitionProperty::CornerRadii, RetroFuturaGUI::Transition { ._Duration = std::chrono::milliseconds(150), ._Easing = RetroFuturaGUI::Easing::EaseOut });"), "a mask's names are joined, the struct's fields named");
         assert.ok(setup.includes("okButton->SetTransition(RetroFuturaGUI::TransitionProperty::Size, RetroFuturaGUI::Transition { ._Duration = std::chrono::milliseconds(300), ._Easing = RetroFuturaGUI::Easing::EaseInOut });"), "a setter may be called again, a field left out taking its default");
         assert.ok(setup.includes("okButton->GetBackground().SetGlassNoise(RetroFuturaGUI::GlassNoise { ._CellSize = 96.0f, ._Distortion = 12.0f });"));
-        assert.ok(setup.includes("okButton->GetBackground().SetImagePathFill(\"hexagon\", RetroFuturaGUI::SvgPathFill { ._Colors = { glm::vec4(0.6f, 0.921569f, 1.0f, 1.0f) } });"), "the setter's other values come from attributes named after them");
+        assert.ok(setup.includes("okButton->GetBackground().SetImagePathFill(\"hexagon\", RetroFuturaGUI::SvgPathFill { ._Colors = { RetroFuturaGUI::Vector4(0.6f, 0.921569f, 1.0f, 1.0f) } });"), "the setter's other values come from attributes named after them");
         assert.ok(setup.includes("okButton->GetBackground().SetGaps(std::array { RetroFuturaGUI::BorderGap { ._Edge = RetroFuturaGUI::BorderEdge::Top, ._Length = 80.0f, ._Repeat = 1, ._CutsBackground = true }, RetroFuturaGUI::BorderGap { ._Edge = RetroFuturaGUI::BorderEdge::Bottom, ._Length = 10.0f, ._Repeat = -1, ._CutsBackground = false } });"), "a list setter's items, wherever they are, make one call");
 
         writeFileSync(markup, menuScene.replace(background,
@@ -1071,8 +1071,8 @@ test("adds a RadioButtonGroup's buttons to its cells, styles their labels as par
 
         const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
         assert.ok(setup.includes("mode->SetAxisDefinitions(std::array { 0.5f, 0.5f }, std::array { 1.0f });"), "Rows=2 is two tracks, and Columns left out is one");
-        assert.ok(setup.includes("_first = mode.AddRadioButton(\"First\", glm::i64vec2(0, 0));"), "the group builds its button itself, Row and Column 0 when left out");
-        assert.ok(setup.includes("_second = mode.AddRadioButton(\"Second\", glm::i64vec2(1, 0));"));
+        assert.ok(setup.includes("_first = mode.AddRadioButton(\"First\", RetroFuturaGUI::IntVector2(0, 0));"), "the group builds its button itself, Row and Column 0 when left out");
+        assert.ok(setup.includes("_second = mode.AddRadioButton(\"Second\", RetroFuturaGUI::IntVector2(1, 0));"));
         assert.ok(setup.includes("first->SetValue(true, false);"));
         assert.ok(setup.includes("first->GetLabel().GetText().SetString(\"First mode\", false);"), "the label is a part of its button");
         assert.ok(read(folder, "source/generated/impl/Scenes/MenuScene_p.hpp").includes("RetroFuturaGUI::WidgetReference<RetroFuturaGUI::RadioButton> _first { nullptr };"));
@@ -1451,8 +1451,8 @@ test("registers a flavor written once per platform, gathers a list setter's item
         assert.deepEqual(result.problems.map(problem => problem.severity + " " + problem.line + ": " + problem.message), ["warning 13: This branch holds on none of the project's platforms (Windows, Linux, Android), so what it holds is left out."]);
 
         const source = readCode(folder, "source/generated/impl/Styles/Looks_flavors.cpp");
-        assert.ok(source.includes("        #if defined(TARGET_PLATFORM_WINDOWS)\n        RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetFlavor(\"Body\") };\n        flavor.GetBackground().SetCornerRadii(glm::vec4(4.0f"), source);
-        assert.ok(source.includes("        #if !(defined(TARGET_PLATFORM_WINDOWS))\n        RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetFlavor(\"Body\") };\n        flavor.GetBackground().SetCornerRadii(glm::vec4(9.0f"), source);
+        assert.ok(source.includes("        #if defined(TARGET_PLATFORM_WINDOWS)\n        RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetFlavor(\"Body\") };\n        flavor.GetBackground().SetCornerRadii(RetroFuturaGUI::Vector4(4.0f"), source);
+        assert.ok(source.includes("        #if !(defined(TARGET_PLATFORM_WINDOWS))\n        RetroFuturaGUI::Flavor& flavor { RetroFuturaGUI::StylingManager::GetFlavor(\"Body\") };\n        flavor.GetBackground().SetCornerRadii(RetroFuturaGUI::Vector4(9.0f"), source);
         assert.ok(!source.includes("GetGlow"), "a branch holding on none of the platforms leaves its part out");
 
         const setup = readCode(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
@@ -1626,7 +1626,7 @@ test("generates a window that builds the scenes it lists and swaps them, and the
         assert.ok(setup.includes("#include \"MenuScene.hpp\"\n#include \"OtherScene.hpp\"\n"));
         assert.ok(setup.includes("    _window = std::make_unique<RetroFuturaGUI::Window>(\"AppWindow\", 1280, 720);\n"));
         assert.ok(setup.includes("    _window->SetWindowTitle(\"App\");\n"));
-        assert.ok(setup.includes("_window->GetBackground().SetColors(std::array { glm::vec4(0.062745f, 0.12549f, 0.188235f, 1.0f) }, RetroFuturaGUI::ColorState::Enabled);"));
+        assert.ok(setup.includes("_window->GetBackground().SetColors(std::array { RetroFuturaGUI::Vector4(0.062745f, 0.12549f, 0.188235f, 1.0f) }, RetroFuturaGUI::ColorState::Enabled);"));
         assert.ok(setup.includes("    showScene(\"MenuScene\");\n"), "a Start scene is shown from the beginning");
         assert.ok(!setup.includes("showScene(\"OtherScene\")"), "the others wait until they're loaded");
         assert.ok(setup.includes("    if(\"OtherScene\" == sceneName)\n"));
@@ -1992,8 +1992,8 @@ test("writes a scene's own background, which goes on <Scene> beside its root Las
         assert.deepEqual(result.problems, []);
 
         const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
-        assert.ok(setup.includes("_scene->GetBackground().SetColors(std::array { glm::vec4(0.247059f, 0.356863f, 1.0f, 1.0f) }, RetroFuturaGUI::ColorState::Enabled);"));
-        assert.ok(setup.includes("_scene->GetBackground().SetCornerRadii(glm::vec4(0.0f, 0.0f, 12.0f, 12.0f));"));
+        assert.ok(setup.includes("_scene->GetBackground().SetColors(std::array { RetroFuturaGUI::Vector4(0.247059f, 0.356863f, 1.0f, 1.0f) }, RetroFuturaGUI::ColorState::Enabled);"));
+        assert.ok(setup.includes("_scene->GetBackground().SetCornerRadii(RetroFuturaGUI::Vector4(0.0f, 0.0f, 12.0f, 12.0f));"));
         assert.ok(setup.indexOf("_scene->GetBackground()") < setup.indexOf("= _scene->GetRootContainer<RetroFuturaGUI::Lasagna>();"), "set on the scene before its widgets");
     }
     finally
