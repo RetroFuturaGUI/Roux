@@ -54,7 +54,7 @@ const bannerWarning = "warning Image: There's no banner picture, so a black one 
 
 const project = { name: "My_App", authors: ["Your Name", "Someone Else"], license: "MIT" };
 const projectWith = (block: string) => "<Project>\n    <Name>\"MyApp\"</Name>\n    <Platforms>{ \"GameCube\" }</Platforms>\n" + block + "\n</Project>\n";
-const bannerWith = (description: string): BannerSettings => ({ image: "", texts: [{ language: "English", shortName: "", longName: "", shortMaker: "", longMaker: "", description: description }] });
+const bannerWith = (description: string, longName = "", longMaker = ""): BannerSettings => ({ image: "", texts: [{ language: "English", shortName: "", longName: longName, shortMaker: "", longMaker: longMaker, description: description }] });
 
 async function withFolder(run: (folder: string) => Promise<void>): Promise<void>
 {
@@ -175,6 +175,11 @@ test("fills in what the project leaves out", () =>
 
     const entry = depotEntry({ ...planDepot, slug: "other", summary: "Mine" }, bannerWith("The banner's"), { ...project, license: "Proprietary" });
     assert.deepEqual([entry.slug, entry.summary, entry.license, entry.peripherals], ["other", "Mine", "NONE", ["controller", "memory_card"]]);
+
+    //The banner's full names may hold spaces, which the project's name can't. The slug stays the project's
+    const named = depotEntry(undefined, bannerWith("", "My App", "My Company"), project);
+    assert.deepEqual([named.name, named.author, named.slug], ["My App", "My Company", "my-app"]);
+    assert.equal(depotEntry(undefined, bannerWith("", " "), project).name, "My_App");
     assert.equal(depotEntry(undefined, undefined, { name: "_My__App_", authors: [], license: "" }).slug, "my-app");
 });
 
@@ -209,6 +214,14 @@ test("notes what a package still lacks and what the store wouldn't take", async 
     assert.deepEqual(await fields(plainDepot, undefined, { ...project, license: "MIT/X11" }), ["error License", "warning Image"]);
     assert.deepEqual(await fields(plainDepot, undefined, { ...project, authors: [] }), ["error Authors", "warning Image"]);
     assert.deepEqual(await fields(plainDepot, undefined, { ...project, authors: ["Jürgen"] }), ["error Authors", "warning Image"]);
+    assert.deepEqual(await notes(plainDepot, bannerWith("", "My App", "My Company"), { ...project, authors: ["Jürgen"] }), [bannerWarning], "the banner's developer stands in");
+    assert.deepEqual(await notes(plainDepot, bannerWith("", "Übung", "Jürgen")),
+    [
+        "error Text/English/LongName: LongName, the app's name in the store, can't hold Ü: the store takes ASCII characters only.",
+        "error Text/English/LongMaker: LongMaker, the author in the store, can't hold ü: the store takes ASCII characters only.",
+        bannerWarning
+    ]);
+    assert.equal((await fields(plainDepot, bannerWith("", "Two\nlines"))).length, 2, "what the banner's checks say isn't said twice");
     assert.deepEqual(await fields(plainDepot, undefined, { ...project, name: "___" }), ["error Slug", "warning Image"]);
 }));
 

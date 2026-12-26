@@ -29,7 +29,7 @@ export const heroSize = { width: 640, height: 160 } as const;
 //What the package says about the app, with everything filled in that the project leaves out. "" for what's still missing
 export interface DepotEntry
 {
-    readonly name: string;
+    readonly name: string; //the banner's full name and full developer name, else the project's name and first author
     readonly author: string;
     readonly license: string; //by its SPDX name, "NONE" for a proprietary app
     readonly slug: string;
@@ -44,12 +44,14 @@ export function depotEntry(depot: DepotSettings | undefined, banner: BannerSetti
 {
     const listed = (words: readonly string[] | undefined, usual: string) => words && 0 < words.length ? words : [usual];
 
+    const texts = bannerTexts(banner, "English", "", []);
+
     return {
-        name: project.name,
-        author: (project.authors[0] ?? "").trim(),
+        name: texts.longName.text.trim() || project.name,
+        author: texts.longMaker.text.trim() || (project.authors[0] ?? "").trim(),
         license: isOpen(project.license) ? project.license.trim() : "NONE",
         slug: depot?.slug || project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
-        summary: (depot?.summary || bannerTexts(banner, "English", "", []).description.text.replace(/\s*\n\s*/g, " ")).trim(),
+        summary: (depot?.summary || texts.description.text.replace(/\s*\n\s*/g, " ")).trim(),
         description: (depot?.description ?? "").trim(),
         permission: (depot?.permission ?? "").trim(),
         consoles: listed(depot?.consoles, "gamecube"),
@@ -122,13 +124,20 @@ export function depotMistake(depot: DepotSettings): string
     return mistakesOf(depot)[0]?.text ?? "";
 }
 
-//Why the registry wouldn't take a text, "" when it would. what begins the sentence
-function textMistake(what: string, text: string, length: number | undefined, isOneLine: boolean): string
+//The registry takes ASCII only. "" when the text is. what begins the sentence, here and in textMistake
+function foreignMistake(what: string, text: string): string
 {
     const foreign = /[^\x00-\x7F]/u.exec(text)?.[0];
+    return undefined === foreign ? "" : what + " can't hold " + foreign + ": the store takes ASCII characters only.";
+}
 
-    if (undefined !== foreign)
-        return what + " can't hold " + foreign + ": the store takes ASCII characters only.";
+//Why the registry wouldn't take a text, "" when it would
+function textMistake(what: string, text: string, length: number | undefined, isOneLine: boolean): string
+{
+    const foreign = foreignMistake(what, text);
+
+    if (foreign)
+        return foreign;
 
     if (isOneLine && text.includes("\n"))
         return what + " is one line.";
@@ -177,9 +186,15 @@ export async function depotNotes(depot: DepotSettings | undefined, banner: Banne
     else
         wrong("Permission", textMistake("Permission", entry.permission, depotTextLengths.Permission, false));
 
+    //The banner's own checks say the rest about its texts
+    const texts = bannerTexts(banner, "English", "", []);
+    const isAuthorOfBanner = "" !== texts.longMaker.text.trim();
+    wrong(texts.longName.field, foreignMistake("LongName, the app's name in the store,", texts.longName.text));
+    wrong(texts.longMaker.field, foreignMistake("LongMaker, the author in the store,", texts.longMaker.text));
+
     if (!entry.author)
-        wrong("Authors", "The package needs an author, the first of the project's <Authors>.");
-    else
+        wrong("Authors", "The package needs an author: the first of the project's <Authors>, or the banner's LongMaker.");
+    else if (!isAuthorOfBanner)
         wrong("Authors", textMistake("The author's name", entry.author, undefined, true));
 
     if (!/^[A-Za-z0-9.+\-()\s]+$/.test(entry.license))
