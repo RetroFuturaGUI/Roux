@@ -1,5 +1,5 @@
 import { platformGroups, platformNames } from "../project/Catalog.js";
-import { caseFunctions, checkCondition, comparisonOperators, conditionNames, logicOperators } from "./Conditions.js";
+import { caseFunctions, checkCondition, comparisonOperators, conditionNames, logicOperators, televisionNames } from "./Conditions.js";
 import type
 {
     Attribute,
@@ -9,6 +9,7 @@ import type
     Condition,
     Conditional,
     ConditionName,
+    TelevisionName,
     Diagnostic,
     Document,
     Element,
@@ -847,10 +848,13 @@ class Parser
         if ((conditionNames as readonly string[]).includes(word))
             return { kind: "ConditionName", start: start, end: this._position, children: [token], name: word as ConditionName };
 
+        if ((televisionNames as readonly string[]).includes(word))
+            return { kind: "Television", start: start, end: this._position, children: [token], name: word as TelevisionName };
+
         if (barePlatforms.has(word))
             return { kind: "Literal", start: start, end: this._position, children: [token], value: word };
 
-        this.report(token, word + " isn't a condition's name (" + conditionNames.join(", ") + ") or a platform; other text is quoted: \"" + word + "\".");
+        this.report(token, word + " isn't a condition's name (" + [...conditionNames, ...televisionNames].join(", ") + ") or a platform; other text is quoted: \"" + word + "\".");
         return undefined;
     }
 

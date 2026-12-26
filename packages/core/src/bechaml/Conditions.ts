@@ -1,9 +1,12 @@
 //Conditions (.bechaml/Plan.md 2.10): what a condition's names may hold, the checks every file gets, and working a
 //condition out for one platform. The parser reads them (Parser.ts); the generators turn the outcome into code
 import { languageStandards, platformGroups, platformNames } from "../project/Catalog.js";
-import type { CaseFunction, ComparisonOperator, Condition, ConditionName, Diagnostic, Guard, LogicOperator, Operand, Span } from "./Syntax.js";
+import type { CaseFunction, ComparisonOperator, Condition, ConditionName, Diagnostic, Guard, LogicOperator, Operand, Span, TelevisionName } from "./Syntax.js";
 
 export const conditionNames: readonly ConditionName[] = ["TargetPlatform", "HostPlatform", "ProgrammingLanguage", "ProgrammingLanguageStandard", "Orientation"];
+export const televisionNames: readonly TelevisionName[] = ["ProgressiveScan", "Widescreen", "RefreshRate"];
+//0 where the app shows on no television, as on a PC
+const refreshRates: readonly number[] = [0, 50, 60];
 export const comparisonOperators: readonly ComparisonOperator[] = ["is", "not", "greater", "smaller", "atleast", "atmost", "between", "outside"];
 export const logicOperators: readonly LogicOperator[] = ["and", "or", "xor", "nor", "nand"];
 export const caseFunctions: readonly CaseFunction[] = ["ToLower", "ToUpper"];
@@ -96,6 +99,8 @@ export function checkCondition(condition: Condition, rootName: string): Diagnost
                 return check(operand.inner) ? "bool" : undefined;
             case "State":
                 return "bool";
+            case "Television":
+                return "RefreshRate" === operand.name ? "number" : "bool";
         }
     };
 
@@ -134,6 +139,8 @@ export function checkCondition(condition: Condition, rootName: string): Diagnost
                 report(node.left, node.operator + " compares numbers; strings and bools only take is and not.");
             else if (!isRange)
                 report(node.right, node.operator + " takes a list of two numbers, the range's ends: " + node.operator + " { 1.3, 1.8 }.");
+            else
+                checkRefreshRate(node.left, node.right, node.operator, report);
 
             return true;
         }
@@ -158,6 +165,8 @@ export function checkCondition(condition: Condition, rootName: string): Diagnost
 
         checkWrittenValue(node.left, node.right, report);
         checkWrittenValue(node.right, node.left, report);
+        checkRefreshRate(node.left, node.right, node.operator, report);
+        checkRefreshRate(node.right, node.left, node.operator, report);
         return true;
     };
 
@@ -166,10 +175,14 @@ export function checkCondition(condition: Condition, rootName: string): Diagnost
     if (readsState(condition) && readsPlatform(condition))
         report(condition, "A condition reads either the platform or the app's state, not both: put one condition inside the other.");
 
+    //The other files' generators work every branch out for a platform, where a branch of the app's state would always hold
+    if (readsState(condition) && "" !== rootName && "Scene" !== rootName)
+        report(condition, "A condition on the app's state only goes in a Scene, around the <@Name …> it sets.");
+
     return diagnostics;
 }
 
-//Whether the condition reads a value of the app's state, such as @Music.IsPlaying, worked out while the app runs
+//Whether the condition reads a value of the app's state, such as @Music.IsPlaying or ProgressiveScan, worked out while the app runs
 export function readsState(condition: Condition): boolean
 {
     switch (condition.kind)
@@ -183,6 +196,7 @@ export function readsState(condition: Condition): boolean
         case "Group":
             return readsState(condition.inner);
         case "State":
+        case "Television":
             return true;
         default:
             return false;
@@ -240,6 +254,19 @@ function checkWrittenValue(named: Operand, written: Operand, report: (span: Span
         report(written, JSON.stringify(written.value) + " is never " + (0 < functions.length ? "what " + functions.join("(") + "(" + inner.name + ")".repeat(functions.length) + " gives" : inner.name) + ": " + describeValues(inner.name) + ".");
 }
 
+//A number compared with RefreshRate is one it can be. 55 never matches and a range's ends are whole numbers
+function checkRefreshRate(named: Operand, written: Operand, operator: ComparisonOperator, report: (span: Span, message: string) => void): void
+{
+    if ("Television" !== named.kind || "RefreshRate" !== named.name || "Literal" !== written.kind)
+        return;
+
+    const numbers = Array.isArray(written.value) ? written.value as readonly number[] : [written.value as number];
+    const isEquality = "is" === operator || "not" === operator;
+
+    if (numbers.some(number => isEquality ? !refreshRates.includes(number) : !Number.isInteger(number) || 0 > number))
+        report(written, isEquality ? "RefreshRate is never " + numbers.join(", ") + ": it's 50 or 60, or 0 without a television." : "RefreshRate is compared with whole numbers from 0 up.");
+}
+
 function applyCase(value: string, functions: readonly CaseFunction[]): string
 {
     return functions.reduce((text, caseFunction) => "ToLower" === caseFunction ? text.toLowerCase() : text.toUpperCase(), value);
@@ -292,6 +319,7 @@ function evaluateOperand(operand: Operand, context: ConditionContext): Evaluated
         case "Group":
             return evaluateCondition(operand.inner, context);
         case "State":
+        case "Television":
             return true; //never asked. A condition on the app's state isn't worked out for a platform
     }
 }

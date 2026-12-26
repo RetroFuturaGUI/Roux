@@ -1,6 +1,6 @@
 import path from "node:path";
 import { splitSegments } from "../bechaml/Parser.js";
-import type { Attribute, Branch, Condition, Document, Element, Guard, Operand, Value } from "../bechaml/Syntax.js";
+import type { Attribute, Branch, ComparisonOperator, Condition, Document, Element, Guard, Operand, TelevisionName, Value } from "../bechaml/Syntax.js";
 import { isStateGuard } from "../bechaml/Conditions.js";
 import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
@@ -367,6 +367,20 @@ interface StateFunction
     readonly returnType: string;
     readonly statements: Statement[];
 }
+
+//What a console shows on its television, as RetroFuturaGUI::TelevisionOutput hands it out: false and 0 on other platforms
+const televisionGetters: Record<TelevisionName, string> = { ProgressiveScan: "IsProgressiveScan", Widescreen: "IsWidescreen", RefreshRate: "GetRefreshRate" };
+
+//Each comparison in C++, and with its sides swapped
+const comparisonCode: Record<Exclude<ComparisonOperator, "between" | "outside">, readonly [string, string]> =
+{
+    is: ["==", "=="],
+    not: ["!=", "!="],
+    greater: [">", "<"],
+    smaller: ["<", ">"],
+    atleast: [">=", "<="],
+    atmost: ["<=", ">="]
+};
 
 //What a widget's name may not be, since it also names a member, a local variable and a setup function.
 const reservedNames = new Set(["Scene", "ParentWindow", "LoadScene", "UnloadScene", "OpenWindow", "CloseWindow", "GetOpenWindow", "Assets", "Build", "GetScene", "Create", "SceneRequest", "WindowRequest", "WindowFinder"]);
@@ -1373,21 +1387,26 @@ export class SceneGenerator extends MarkupGenerator
             }
             case "Comparison":
             {
-                if ("is" !== condition.operator && "not" !== condition.operator)
-                {
-                    this.error(condition, "The app's state is compared with is or not: @Music.IsPlaying is True.");
+                const left = this.stateOperandCode(condition.left);
+
+                if (undefined === left)
                     return undefined;
+
+                //Both ends count as inside
+                if ("between" === condition.operator || "outside" === condition.operator)
+                {
+                    const [low = 0, high = 0] = "Literal" === condition.right.kind && Array.isArray(condition.right.value) ? condition.right.value as readonly number[] : [];
+                    return "between" === condition.operator ? "(" + low + " <= " + left + " && " + high + " >= " + left + ")" : "(" + low + " > " + left + " || " + high + " < " + left + ")";
                 }
 
-                const left = this.stateOperandCode(condition.left);
                 const right = this.stateOperandCode(condition.right);
 
-                if (undefined === left || undefined === right)
+                if (undefined === right)
                     return undefined;
 
-                //The literal on the left, as the library writes comparisons: true == _music.IsPlaying()
-                const isRightLiteral = "true" === right || "false" === right;
-                return (isRightLiteral ? right : left) + ("is" === condition.operator ? " == " : " != ") + (isRightLiteral ? left : right);
+                //The literal on the left, as the library writes comparisons: true == _music.IsPlaying(), 60 <= …GetRefreshRate()
+                const [written, flipped] = comparisonCode[condition.operator];
+                return "Literal" === condition.right.kind ? right + " " + flipped + " " + left : left + " " + written + " " + right;
             }
             case "Group":
             {
@@ -1400,11 +1419,20 @@ export class SceneGenerator extends MarkupGenerator
         }
     }
 
-    //@Music.IsPlaying as _music.IsPlaying(), True as true
+    //@Music.IsPlaying as _music.IsPlaying(), ProgressiveScan as TelevisionOutput's, True as true
     private stateOperandCode(operand: Operand): string | undefined
     {
         if ("Literal" === operand.kind && "boolean" === typeof operand.value)
             return operand.value ? "true" : "false";
+
+        if ("Literal" === operand.kind && "number" === typeof operand.value)
+            return String(operand.value);
+
+        if ("Television" === operand.kind)
+        {
+            this._headers.add("TelevisionOutput.hpp");
+            return "RetroFuturaGUI::TelevisionOutput::" + televisionGetters[operand.name] + "()";
+        }
 
         if ("Group" === operand.kind)
             return this.stateConditionCode(operand);

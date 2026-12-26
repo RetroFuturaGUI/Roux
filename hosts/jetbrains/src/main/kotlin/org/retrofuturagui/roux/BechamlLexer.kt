@@ -349,6 +349,6 @@ class BechamlLexer : LexerBase()
         //Conditions (.bechaml/Plan.md 2.10): their tags, operators, and the names and functions they read
         private val conditionTags = setOf("if", "elseif", "else", "endif")
         private val conditionOperators = setOf("is", "not", "greater", "smaller", "atleast", "atmost", "between", "outside", "and", "or", "xor", "nor", "nand")
-        private val conditionNames = setOf("TargetPlatform", "HostPlatform", "ProgrammingLanguage", "ProgrammingLanguageStandard", "Orientation", "ToLower", "ToUpper")
+        private val conditionNames = setOf("TargetPlatform", "HostPlatform", "ProgrammingLanguage", "ProgrammingLanguageStandard", "Orientation", "ProgressiveScan", "Widescreen", "RefreshRate", "ToLower", "ToUpper")
     }
 }

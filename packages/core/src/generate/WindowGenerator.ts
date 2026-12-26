@@ -717,9 +717,10 @@ class WindowGenerator extends MarkupGenerator
             return;
         }
 
-        if (this._scenes.some(scene => scene.name === name))
+        //Once per platform, so a scene may be shown from the start on one of them only
+        if (this._scenes.some(scene => scene.name === name && this.holdTogether([scene.element.guard], [element.guard])))
         {
-            this.error(element, "The window lists " + name + " twice.");
+            this.error(element, "The window lists " + name + " twice" + (element.guard ? ", on a platform where both branches hold." : "."));
             return;
         }
 

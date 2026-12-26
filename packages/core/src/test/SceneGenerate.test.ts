@@ -1272,6 +1272,58 @@ test("writes a FormulaGrid's formula as a lambda, and sets values by a condition
     }
 });
 
+test("sets values by what the television shows, asked of TelevisionOutput while the app runs", async () =>
+{
+    const folder = await sceneProject();
+
+    try
+    {
+        const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+        writeFileSync(markup, menuScene.replace("    <Slot Async>void Save()</Slot>\n", "    <Slot Async>void Save()</Slot>\n" +
+            "    <if ProgressiveScan is True and RefreshRate atleast 60>\n        <@Floor Data=@Idle.Values/>\n" +
+            "    <elseif Widescreen not True or RefreshRate between { 50, 60 }>\n        <@Floor Data=@Idle.Values/>\n    <endif>\n" +
+            "    <FormulaGrid Name=\"Idle\" Values=\"Column\"/>\n")
+            .replace("    </Lasagna>", "        <Surface3dGraph Name=\"Floor\" Row=1 Column=0/>\n    </Lasagna>"));
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems, []);
+
+        const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        const output = "RetroFuturaGUI::TelevisionOutput::";
+        assert.ok(read(folder, "source/generated/impl/Scenes/MenuScene_p.hpp").includes("#include \"TelevisionOutput.hpp\""));
+        assert.ok(setup.includes("if((true == " + output + "IsProgressiveScan() && 60 <= " + output + "GetRefreshRate()))"), setup);
+        assert.ok(setup.includes("if((true != " + output + "IsWidescreen() || (50 <= " + output + "GetRefreshRate() && 60 >= " + output + "GetRefreshRate())))"), setup);
+        assert.ok(setup.includes("_scene->Connect_OnUpdate([this]() { followStateConditions(); }, false);"));
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("lists a scene once per platform, shown from the start on one of them only", async () =>
+{
+    const branches = (condition: string) => appWindow.replace("<Scene Name=\"MenuScene\" Start/>", "<if TargetPlatform is \"Wii\">\n        <Scene Name=\"MenuScene\"/>\n    <endif>\n    <if " + condition + ">\n        <Scene Name=\"MenuScene\" Start/>\n    <endif>");
+
+    for (const [condition, messages] of [["TargetPlatform not \"Wii\"", []], ["TargetPlatform is \"Nintendo\"", ["The window lists MenuScene twice, on a platform where both branches hold."]]] as const)
+    {
+        const folder = await windowProject(branches(condition));
+        withPlatforms(folder, ["Windows", "Wii"]);
+
+        try
+        {
+            const result = await generateProject(folder);
+            assert.deepEqual(result.problems.map(problem => problem.message), messages);
+
+            if (0 === messages.length)
+                assert.ok(readCode(folder, "source/generated/impl/Windows/AppWindow_setup.cpp").includes("#if defined(TARGET_PLATFORM_WINDOWS)\n    showScene(\"MenuScene\");\n    #endif\n"));
+        }
+        finally
+        {
+            rmSync(folder, { recursive: true, force: true });
+        }
+    }
+});
+
 test("loads and unloads scenes only through LoadScene and UnloadScene, each given a scene", async () =>
 {
     const folder = await sceneProject();

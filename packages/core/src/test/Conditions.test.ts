@@ -183,3 +183,23 @@ test("reports tags out of place and keeps every character", () =>
     assert.ok(found.some(error => /<endif> is missing/.test(error)), found.join("\n"));
     assert.ok(found.some(error => /Conditions go inside the root element/.test(error)), found.join("\n"));
 });
+
+test("reads what the television shows as the app's state, and checks its values", () =>
+{
+    const mistakes = (text: string, root = "Scene") => errors("<" + root + ">\n    <if " + text + ">\n    <endif>\n</" + root + ">").map(error => error.replace(/^\d+:\d+ /, ""));
+
+    for (const text of ["ProgressiveScan is True", "Widescreen not True and RefreshRate is 60", "RefreshRate atleast 50", "RefreshRate between { 50, 60 }", "0 is RefreshRate"])
+        assert.deepEqual(mistakes(text), [], text);
+
+    assert.match(mistakes("ProgressiveScan is \"True\"")[0] ?? "", /both sides need the same type/);
+    assert.match(mistakes("ProgressiveScan greater True")[0] ?? "", /compares numbers/);
+    assert.match(mistakes("RefreshRate is True")[0] ?? "", /both sides need the same type/);
+    assert.match(mistakes("RefreshRate is 55")[0] ?? "", /RefreshRate is never 55: it's 50 or 60, or 0 without a television/);
+    assert.match(mistakes("RefreshRate greater 59.5")[0] ?? "", /whole numbers from 0 up/);
+    assert.match(mistakes("TargetPlatform is \"GameCube\" and Widescreen is True")[0] ?? "", /not both/);
+
+    for (const root of ["Flavors", "Window", "Project", "Prefab"])
+        assert.ok(mistakes("Widescreen is True", root).some(message => /only goes in a Scene/.test(message)), root);
+
+    assert.match(mistakes("@Music.IsPlaying is True", "Flavors")[0] ?? "", /only goes in a Scene/);
+});

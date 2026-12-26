@@ -31,7 +31,7 @@
                     "name": "keyword.operator.word"
                 },
                 {
-                    "match": "\\b(?:TargetPlatform|HostPlatform|ProgrammingLanguage|ProgrammingLanguageStandard|Orientation)\\b",
+                    "match": "\\b(?:TargetPlatform|HostPlatform|ProgrammingLanguage|ProgrammingLanguageStandard|Orientation|ProgressiveScan|Widescreen|RefreshRate)\\b",
                     "name": "variable.language"
                 },
                 {

@@ -180,6 +180,8 @@ export interface Guard
 }
 
 export type ConditionName = "TargetPlatform" | "HostPlatform" | "ProgrammingLanguage" | "ProgrammingLanguageStandard" | "Orientation";
+//What a console shows on its television, read while the app runs (.bechaml/Plan.md 2.16)
+export type TelevisionName = "ProgressiveScan" | "Widescreen" | "RefreshRate";
 export type ComparisonOperator = "is" | "not" | "greater" | "smaller" | "atleast" | "atmost" | "between" | "outside";
 export type LogicOperator = "and" | "or" | "xor" | "nor" | "nand";
 export type CaseFunction = "ToLower" | "ToUpper";
@@ -204,7 +206,7 @@ export interface Logic extends NodeBase
     readonly right: Condition;
 }
 
-export type Operand = NameOperand | LiteralOperand | CallOperand | GroupOperand | StateOperand;
+export type Operand = NameOperand | LiteralOperand | CallOperand | GroupOperand | StateOperand | TelevisionOperand;
 
 export interface NameOperand extends NodeBase
 {
@@ -233,6 +235,13 @@ export interface StateOperand extends NodeBase
     readonly kind: "State";
     readonly source: string; //Music
     readonly value: string; //IsPlaying
+}
+
+//ProgressiveScan, Widescreen or RefreshRate
+export interface TelevisionOperand extends NodeBase
+{
+    readonly kind: "Television";
+    readonly name: TelevisionName;
 }
 
 //(A nor B)
