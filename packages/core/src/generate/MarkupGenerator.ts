@@ -75,8 +75,8 @@ const isEmitSignal = (parameter: SchemaParameter) => "emitSignal" === parameter.
 //A parameter naming a file the library loads, such as SetImage(path) or an SvgImage's SvgImagePath
 const isFileParameter = (type: string, name: string) => ("std::string_view" === type || "std::string" === type) && /path$/i.test(name);
 
-//A parameter taking a container's tracks, each a share of its size, as a Lasagna's Rows do: a RadioButtonGroup's rowDefinitions
-const isTrackParameter = (type: string, name: string) => ("std::span<const f32>" === type || "std::vector<f32>" === type) && /Definitions$/.test(name);
+//A parameter taking a container's tracks, each a share of its size, as a Lasagna's Rows do. Its rowDefinition, a RadioButtonGroup's rowDefinitions
+const isTrackParameter = (type: string, name: string) => ("std::span<const f32>" === type || "std::vector<f32>" === type) && /Definitions?$/.test(name);
 
 const isFile = (file: string) => existsSync(file) && statSync(file).isFile();
 const unsignedTypes = new Set(["u8", "u16", "u32", "u64", "uSize"]);

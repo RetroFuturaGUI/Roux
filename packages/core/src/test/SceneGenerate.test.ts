@@ -49,7 +49,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                 slots: { Maximize: { call: "ToggleMaximize", params: [] } }
             }),
             Scene: schemaClass("Scene", "Scenes/Scene.hpp", "scene", { parts: { Background: { getter: "GetBackground", type: "Background" }, FishtankVR: { getter: "GetFishtankVR", type: "FishtankVR" } }, signals: { OnUpdate: { connect: "Connect_OnUpdate", slot: "typename Signal<>::Slot" } } }),
-            Lasagna: schemaClass("Lasagna", "Widgets/Containers/Lasagna.hpp", "widget", { constructorArgs: [{ name: "axisDefinition", type: "AxisDefinition" }], container: { add: "AddWidget", placement: "CellPlacement" } }),
+            Lasagna: schemaClass("Lasagna", "Widgets/Containers/Lasagna.hpp", "widget", { constructorArgs: [{ name: "axisDefinition", type: "AxisDefinition" }], container: { add: "AddWidget", placement: "CellPlacement" }, setters: { RowDefinition: [{ call: "SetRowDefinition", params: [{ name: "rowDefinition", type: "std::vector<f32>" }] }], ColumnDefinition: [{ call: "SetColumnDefinition", params: [{ name: "columnDefinition", type: "std::vector<f32>" }] }] } }),
             MenuBar: schemaClass("MenuBar", "Widgets/Containers/MenuBar.hpp", "widget", { container: { add: "AddWidget", placement: "uSize", children: { call: "SetFlexDefinition", type: "MenuBar::FlexDefinition" } } }),
             Tab: schemaClass("Tab", "Widgets/Containers/Tab.hpp", "widget", { container: { add: "AddPage", placement: "string_view" } }),
             ScrollView: schemaClass("ScrollView", "Widgets/Containers/ScrollView.hpp", "widget", { container: { add: "AddWidget", placement: "" } }),
@@ -1293,6 +1293,30 @@ test("sets values by what the television shows, asked of TelevisionOutput while 
         assert.ok(setup.includes("if((true == " + output + "IsProgressiveScan() && 60 <= " + output + "GetRefreshRate()))"), setup);
         assert.ok(setup.includes("if((true != " + output + "IsWidescreen() || (50 <= " + output + "GetRefreshRate() && 60 >= " + output + "GetRefreshRate())))"), setup);
         assert.ok(setup.includes("_scene->Connect_OnUpdate([this]() { followStateConditions(); }, false);"));
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("gives a Lasagna other tracks by the app's state, through the setters of the struct it is built from", async () =>
+{
+    const folder = await sceneProject();
+
+    try
+    {
+        const markup = path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml");
+        const withTracks = (tracks: string) => menuScene.replace("    <Slot Async>void Save()</Slot>\n", "    <Slot Async>void Save()</Slot>\n" +
+            "    <if TargetPlatform is \"Windows\">\n        <if Widescreen is True>\n            <@RootLasagna " + tracks + "/>\n        <else>\n            <@RootLasagna Rows={ 0.4, 0.6 }/>\n        <endif>\n    <endif>\n");
+        writeFileSync(markup, withTracks("Rows=2 Columns={ 0.1, 0.9 }"));
+        assert.deepEqual((await generateProject(folder)).problems, []);
+
+        const setup = read(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        assert.match(setup, /if\(0 == branch\)[\s\S]*_rootLasagna->SetRowDefinition\(\{ 0\.5f, 0\.5f \}\);[\s\S]*_rootLasagna->SetColumnDefinition\(\{ 0\.1f, 0\.9f \}\);[\s\S]*if\(1 == branch\)[\s\S]*_rootLasagna->SetRowDefinition\(\{ 0\.4f, 0\.6f \}\);/);
+
+        writeFileSync(markup, withTracks("Tracks=2"));
+        assert.ok((await generateProject(folder)).problems.some(problem => /Lasagna has no Tracks/.test(problem.message)));
     }
     finally
     {

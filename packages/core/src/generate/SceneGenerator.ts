@@ -1326,6 +1326,23 @@ export class SceneGenerator extends MarkupGenerator
             this._stateFunctions.push({ signature: "followStateConditions()", returnType: "void", statements: follow });
     }
 
+    //A value the widget is built from has no setter of its own name, as its struct names it. A Lasagna's Rows are set by
+    //SetRowDefinition, after AxisDefinition's member _RowDefinition. Here such a value gets that setter
+    private withStructSetters(schemaClass: SchemaClass, attributes: readonly Attribute[]): Attribute[]
+    {
+        const fields = schemaClass.constructorArgs.map(parameter => this._schema.classes[parameter.type]).filter(candidate => "struct" === candidate?.role).map(candidate => candidate?.fields ?? {});
+
+        return attributes.map(attribute =>
+        {
+            if (schemaClass.setters[attribute.setter])
+                return attribute;
+
+            const member = fields.map(candidate => candidate[attribute.name]?.member).find(candidate => candidate);
+            const setter = member?.replace(/^_/, "");
+            return setter && schemaClass.setters[setter] ? { ...attribute, setter: setter } : attribute;
+        });
+    }
+
     //What one <@Name …> in an app-state branch sets on its widget, through its member, which may be empty
     private stateOverrideStatements(override: StateOverride): Statement[]
     {
@@ -1342,7 +1359,7 @@ export class SceneGenerator extends MarkupGenerator
 
         const target = widget.member + "->";
         const valueType = this.valueTypeOf(widget.schemaClass, widget.element, new Set<Attribute>());
-        const own = this.attributeStatements(widget.schemaClass, widget.type, override.element.attributes.filter(attribute => "Name" !== attribute.name), target, valueType);
+        const own = this.attributeStatements(widget.schemaClass, widget.type, this.withStructSetters(widget.schemaClass, override.element.attributes.filter(attribute => "Name" !== attribute.name)), target, valueType);
 
         for (const part of override.element.elements.filter(child => widget.schemaClass.parts[child.name]))
             own.push(...this.partStatements(widget.schemaClass, part, target));
