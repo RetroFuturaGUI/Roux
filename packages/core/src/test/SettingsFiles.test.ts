@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseBechaml } from "../bechaml/Parser.js";
 import { editAppSettings, isAppEdit, newAppSettingsText, readAppSettings } from "../project/AppSettingsFile.js";
+import { bitmapEncodings } from "../project/Catalog.js";
 import { editProject, isProjectEdit, newProjectText, readProject } from "../project/ProjectFile.js";
 
 const fixture = (name: string) => readFileSync(new URL("../../src/test/fixtures/" + name, import.meta.url), "utf8");
@@ -202,7 +203,7 @@ test("keeps a bitmap platform's encoding in its block, and refuses it anywhere e
     assert.ok("text" in reset);
     assert.ok(!reset.text.includes("GameCube"));
 
-    assert.deepEqual(editAppSettings(document, values, { kind: "set", scope: "GameCube", key: "encoding", value: "UTF-8" }), { message: "There's no encoding UTF-8. They are ASCII, Latin1, ShiftJIS-CP932, ShiftJIS-X0208." });
+    assert.deepEqual(editAppSettings(document, values, { kind: "set", scope: "GameCube", key: "encoding", value: "UTF-8" }), { message: `There's no encoding UTF-8. They are ${bitmapEncodings.join(", ")}.` });
     assert.deepEqual(editAppSettings(document, values, { kind: "set", scope: "Windows", key: "encoding", value: "ASCII" }), { message: "An encoding is for bitmap platforms only: GameCube, Wii, Dreamcast." });
     assert.deepEqual(editAppSettings(document, values, { kind: "set", scope: "All", key: "encoding", value: "ASCII" }), { message: "An encoding is for bitmap platforms only: GameCube, Wii, Dreamcast." });
 
@@ -213,7 +214,7 @@ test("keeps a bitmap platform's encoding in its block, and refuses it anywhere e
     assert.ok("text" in editAppSettings(charsets, charsetValues, { kind: "set", scope: "Windows", key: "font:Thai", value: "Tahoma" }));
 
     const misplaced = readAppSettings(parseBechaml("<AppSettings>\n    <Encoding>\"ASCII\"</Encoding>\n    <Wii>\n        <Encoding>\"ShiftJIS\"</Encoding>\n    </Wii>\n</AppSettings>\n"), "App.bechaml");
-    assert.deepEqual(misplaced.problems.map(problem => problem.message), ["<Encoding> is for bitmap platforms only: GameCube, Wii, Dreamcast. The others store UTF-8.", "There's no encoding ShiftJIS. They are ASCII, Latin1, ShiftJIS-CP932, ShiftJIS-X0208."]);
+    assert.deepEqual(misplaced.problems.map(problem => problem.message), ["<Encoding> is for bitmap platforms only: GameCube, Wii, Dreamcast. The others store UTF-8.", `There's no encoding ShiftJIS. They are ${bitmapEncodings.join(", ")}.`]);
 });
 
 test("keeps a platform's compiler flags in its block, and refuses ones it doesn't know", () =>

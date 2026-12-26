@@ -10,6 +10,7 @@ import { BitmapFonts } from "../fonts/BitmapFonts.js";
 import type { Bake } from "../fonts/FontCartographer.js";
 import { i4ToPng } from "../fonts/I4Texture.js";
 import { bitmapFontText, readBitmapFont } from "../project/BitmapFontFile.js";
+import { bitmapEncodings } from "../project/Catalog.js";
 
 const recipe: BitmapFontRecipe =
 {
@@ -98,7 +99,7 @@ test("refuses a recipe that can't be baked", () =>
     const mistake = (change: Partial<BitmapFontRecipe>) => bitmapFontText({ ...recipe, ...change });
 
     assert.deepEqual(mistake({ size: 0 }), { message: "A size is a whole number of pixels from 1 to 512, such as 16." });
-    assert.deepEqual(mistake({ encoding: "UTF-8" }), { message: "There's no encoding UTF-8. They are ASCII, Latin1, ShiftJIS-CP932, ShiftJIS-X0208." });
+    assert.deepEqual(mistake({ encoding: "UTF-8" }), { message: `There's no encoding UTF-8. They are ${bitmapEncodings.join(", ")}.` });
     assert.deepEqual(mistake({ format: "TPL" }), { message: "There's no format TPL. They are PNG, I4." });
     assert.deepEqual(mistake({ bitDepth: 3 }), { message: "PNG has 1, 2, 4 or 8 bits per pixel, not 3." });
     assert.deepEqual(mistake({ format: "I4", bitDepth: 8 }), { message: "I4 has 4 bits per pixel, not 8." });

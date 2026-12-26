@@ -4,14 +4,53 @@
 //The platforms whose fonts are bitmaps. The core's Catalog.ts has the same list
 const bitmapFontPlatforms = ["GameCube", "Wii", "Dreamcast"];
 
-//The encodings' names in messages, by their App Settings value
+//The encodings' names in drop-downs and messages, by their App Settings value. The core's Catalog.ts has the same list
 const encodingLabels =
 {
     "ASCII": "ASCII",
-    "Latin1": "Latin-1",
-    "ShiftJIS-CP932": "Shift-JIS (CP932)",
-    "ShiftJIS-X0208": "Shift-JIS (JIS X 0208)"
+    "Latin1": "Western European (Latin-1, ISO 8859-1)",
+    "ISO8859-2": "Central European (ISO 8859-2)",
+    "ISO8859-3": "South European (ISO 8859-3)",
+    "ISO8859-4": "North European (ISO 8859-4)",
+    "ISO8859-5": "Cyrillic (ISO 8859-5)",
+    "ISO8859-6": "Arabic (ISO 8859-6)",
+    "ISO8859-7": "Greek (ISO 8859-7)",
+    "ISO8859-8": "Hebrew (ISO 8859-8)",
+    "ISO8859-9": "Turkish (ISO 8859-9)",
+    "ISO8859-10": "Nordic (ISO 8859-10)",
+    "ISO8859-11": "Thai (ISO 8859-11)",
+    "ISO8859-13": "Baltic (ISO 8859-13)",
+    "ISO8859-14": "Celtic (ISO 8859-14)",
+    "ISO8859-15": "Western European with € (ISO 8859-15)",
+    "ISO8859-16": "Southeast European (ISO 8859-16)",
+    "ShiftJIS-CP932": "Japanese (Shift-JIS, CP932)",
+    "ShiftJIS-X0208": "Japanese (Shift-JIS, JIS X 0208)",
+    "KS-X-1001": "Korean (KS X 1001)",
+    "GB2312": "Simplified Chinese (GB2312)",
+    "Big5": "Traditional Chinese (Big5)"
 };
+
+//What to know before choosing one
+const encodingNotes =
+{
+    "ISO8859-2": "For Polish, Czech, Slovak, Hungarian, Croatian and Slovenian.",
+    "ISO8859-3": "For Maltese and Esperanto.",
+    "ISO8859-4": "For Estonian, Latvian and Lithuanian. ISO 8859-13 is the newer one for them.",
+    "ISO8859-5": "For Russian, Bulgarian, Serbian and Macedonian. The Ukrainian Ґ isn't in it.",
+    "ISO8859-6": "The letters don't join yet, and the text runs from left to right.",
+    "ISO8859-8": "The text runs from left to right for now.",
+    "ISO8859-10": "For Icelandic, Greenlandic and Sámi, besides the other Nordic languages.",
+    "ISO8859-11": "A tone mark above a vowel may overlap it for now.",
+    "ISO8859-14": "For Irish, Welsh, Gaelic and Breton.",
+    "ISO8859-16": "For Romanian, and also Polish, Hungarian, Croatian and Slovenian.",
+    "ShiftJIS-CP932": "Windows' Shift-JIS. It keeps \\ and ~ at 0x5C and 0x7E and adds NEC's and IBM's characters.",
+    "ShiftJIS-X0208": "Has ¥ and ‾ at 0x5C and 0x7E, where ASCII has \\ and ~.",
+    "KS-X-1001": "Stored as EUC-KR. It has the 2,350 most used syllables, and no €.",
+    "GB2312": "Stored as EUC-CN. Its comma and other wide signs are in the block Halfwidth and Fullwidth Forms.",
+    "Big5": "Without Hong Kong's additions. Its comma and other wide signs are in the block Halfwidth and Fullwidth Forms."
+};
+
+document.getElementById("app-encoding").append(...Object.entries(encodingLabels).map(([value, label]) => new Option(label, value)));
 
 //Fake data from here to the function. the core replaces it when Roux serves the page
 //The Unicode blocks a block can name.

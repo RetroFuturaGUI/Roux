@@ -551,16 +551,12 @@ Rebuilt for other projects: none</pre>
                         <div class="field setting" data-keys="encoding" id="app-encoding-row" hidden>
                             <label for="app-encoding">Encoding</label>
                             <div class="inline">
-                                <select id="app-encoding" data-key="encoding">
-                                    <option value="ASCII">ASCII</option>
-                                    <option value="Latin1">Latin-1 (ISO-8859-1)</option>
-                                    <option value="ShiftJIS-CP932">Shift-JIS, CP932 (Windows)</option>
-                                    <option value="ShiftJIS-X0208">Shift-JIS, JIS X 0208:1997</option>
-                                </select>
+                                <select id="app-encoding" data-key="encoding"></select>
                                 <button type="button" class="reset">Reset</button>
                             </div>
                             <span class="source"></span>
-                            <span class="hint">How the text is stored, so which characters a bitmap font can hold at all. Its bitmap fonts have to be in the same one. CP932 keeps \ and ~ at 0x5C and 0x7E and adds NEC's and IBM's characters; JIS X 0208 puts ¥ and ‾ there.</span>
+                            <span class="hint">How the text is stored, so which characters a bitmap font can hold at all. Its bitmap fonts have to be in the same one.</span>
+                            <span class="hint" id="app-encoding-note"></span>
                         </div>
                         <button type="button" class="add" id="app-open-extras" hidden>Bitmap fonts…</button>
                     </fieldset>

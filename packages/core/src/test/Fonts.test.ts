@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { blockCoverage, bufferSource, readCodePoints, readFontFaces, recognizedLicense, singleFace } from "../fonts/FontFile.js";
 import { encodingCoverage } from "../fonts/Encodings.js";
+import { bitmapEncodings } from "../project/Catalog.js";
 import { FontSession } from "../fonts/FontSession.js";
 import { subsetsOfBlock, type GoogleFonts } from "../fonts/GoogleFonts.js";
 import type { InstalledFace, InstalledFonts } from "../fonts/InstalledFonts.js";
@@ -324,4 +325,15 @@ test("tells how much of each Unicode block a bitmap platform's encoding stores",
     assert.equal(coverage("ShiftJIS-CP932", "Private Use Area")?.covered, 1880);
     assert.equal(coverage("ShiftJIS-X0208", "Private Use Area")?.covered, 0);
     assert.equal(coverage("ShiftJIS-X0208", "CJK Unified Ideographs")?.covered, 6356);
+
+    //The upper half of an ISO part without its signs, spaces and gaps. A name without a table would store nothing
+    assert.equal(coverage("ISO8859-11", "Thai")?.covered, 87);
+    assert.equal(coverage("ISO8859-5", "Cyrillic")?.covered, 92);
+    assert.equal(coverage("ISO8859-7", "Greek and Coptic")?.covered, 72);
+    assert.equal(coverage("KS-X-1001", "Hangul Syllables")?.covered, 2350);
+    assert.equal(coverage("GB2312", "CJK Unified Ideographs")?.covered, 6763);
+    assert.equal(coverage("Big5", "CJK Unified Ideographs")?.covered, 13061); //its 13053 without two that Unicode keeps elsewhere, and 10 among its symbols
+
+    for (const encoding of bitmapEncodings)
+        assert.ok(94 <= (coverage(encoding, "Basic Latin")?.covered ?? 0), encoding);
 });

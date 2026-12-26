@@ -17,7 +17,12 @@ export const bitmapFontPlatforms: readonly string[] = ["GameCube", "Wii", "Dream
 
 //What a bitmap platform's <Encoding> may name. How its text is stored, so which characters its bitmaps can hold at all.
 //The names come from FontCartographer. ASCII (the first) is what a platform without <Encoding> stores
-export const bitmapEncodings: readonly string[] = ["ASCII", "Latin1", "ShiftJIS-CP932", "ShiftJIS-X0208"];
+export const bitmapEncodings: readonly string[] =
+[
+    "ASCII", "Latin1",
+    "ISO8859-2", "ISO8859-3", "ISO8859-4", "ISO8859-5", "ISO8859-6", "ISO8859-7", "ISO8859-8", "ISO8859-9", "ISO8859-10", "ISO8859-11", "ISO8859-13", "ISO8859-14", "ISO8859-15", "ISO8859-16",
+    "ShiftJIS-CP932", "ShiftJIS-X0208", "KS-X-1001", "GB2312", "Big5"
+];
 
 //What a bitmap font's pages may be by FontCartographer's names with the bits per pixel each can have (first by default).
 //I4 is what the GameCube's and Wii's graphics chip reads, so nothing has to convert it there. PNG is what a recipe or a

@@ -1,4 +1,5 @@
 import type { BlockCoverage } from "@retrofuturagui/roux-protocol";
+import { encodingTableRanges } from "./EncodingCharacters.js";
 import { shiftJisRanges } from "./ShiftJisCharacters.js";
 import { unicodeBlocks } from "./UnicodeBlocks.js";
 
@@ -7,6 +8,7 @@ const encodingRanges: Readonly<Record<string, readonly number[]>> =
 {
     "ASCII": [0x00, 0x7F],
     "Latin1": [0x00, 0xFF],
+    ...encodingTableRanges,
     ...shiftJisRanges
 };
 

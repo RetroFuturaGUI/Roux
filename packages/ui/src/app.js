@@ -427,11 +427,17 @@ function showFontManagement()
     document.getElementById("app-charsets").hidden = isBitmap;
     document.getElementById("app-encoding-row").hidden = !isBitmap;
     document.getElementById("app-open-extras").hidden = !isBitmap;
+    showEncodingNote();
 
     if (isBitmap)
         document.getElementById("app-charset-add").hidden = true;
     else
         showCharsets();
+}
+
+function showEncodingNote()
+{
+    document.getElementById("app-encoding-note").textContent = encodingNotes[document.getElementById("app-encoding").value] ?? "";
 }
 
 //Problems the settings cause on the scope's platforms.
@@ -580,6 +586,7 @@ document.getElementById("app-form").addEventListener("input", event =>
     row.classList.remove("inherited");
     row.querySelector(".source").textContent = sourceText(currentScope(), currentScope());
     row.querySelector(".reset").hidden = false;
+    showEncodingNote();
     showCharsetCoverage();
     showWarnings();
 });
