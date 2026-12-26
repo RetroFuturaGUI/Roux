@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { BannerSettings, DepotSettings, FontLicense, ProjectValues } from "@retrofuturagui/roux-protocol";
 import { parseBechaml } from "../bechaml/Parser.js";
-import { depotEntry, depotMistake, depotNotes } from "../depot/DepotChecks.js";
+import { depotCatalog, depotEntry, depotMistake, depotNotes } from "../depot/DepotChecks.js";
 import { fontNotes, type FindLicense } from "../depot/FontNotes.js";
 import { generateProject } from "../generate/Generator.js";
 import { editProject, isProjectEdit, newProjectText, readProject } from "../project/ProjectFile.js";
@@ -305,3 +305,12 @@ test("stops Generate on a package's errors, where they are", async () => withFol
     write(depot, "Homebrew");
     assert.deepEqual(await problems(), []);
 }));
+
+test("offers the page words it takes back", () =>
+{
+    const catalog = depotCatalog();
+    assert.equal(depotMistake({ ...emptyDepot, consoles: catalog.consoles, peripherals: catalog.peripherals }), "");
+    assert.ok(catalog.categories.every(category => "" === depotMistake({ ...emptyDepot, category: category })));
+    assert.ok(catalog.hosts.every(host => "" === depotMistake({ ...emptyDepot, host: host })));
+    assert.deepEqual([catalog.textLengths, catalog.screenshotCount], [{ Summary: 160, Description: 500, Permission: 500 }, 3]);
+});

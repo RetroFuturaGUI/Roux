@@ -168,6 +168,10 @@ test("says how a store's package stands, and notices its pictures change", { tim
         const drawn = await nextChange(changes, 5000);
         assert.ok(drawn, "the new picture is noticed");
         assert.ok(!fields(drawn).includes("error Screenshots"), fields(drawn).join(", "));
+
+        //What the page shows for what's left out
+        const entry = drawn.outputs.GameCube?.entry;
+        assert.deepEqual([entry?.slug, entry?.consoles, entry?.peripherals], [entry?.name.toLowerCase().replaceAll("_", "-"), ["gamecube"], ["controller"]]);
     }
     finally
     {

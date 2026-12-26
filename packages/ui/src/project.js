@@ -343,6 +343,10 @@ function answerShower(element, shouldShowAgain)
         else
             projectSnapshot = answer.snapshot;
 
+        //A disc and a package take what they leave out from the project, and a package's license says what else it needs
+        if (!shouldShowAgain && answer.isWritten && projectSnapshot.project.values)
+            showDisc();
+
         const field = element.closest(".field");
 
         if (field && !field.classList.contains("codec"))
@@ -530,6 +534,7 @@ if (HostBridge.isAvailable)
     });
 
     wireDisc();
+    wireDepot();
     HostBridge.onEvent("project.changed", showSnapshot);
     HostBridge.ready.then(loadProject);
 }

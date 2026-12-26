@@ -2,7 +2,7 @@
 //As with a disc (DiscChecks.ts), the Project tab refuses an edit that can't be right, and the rest becomes a note
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { BannerSettings, DepotSettings, OutputNote, ProjectValues } from "@retrofuturagui/roux-protocol";
+import type { BannerSettings, DepotCatalog, DepotEntry, DepotSettings, OutputNote, ProjectValues } from "@retrofuturagui/roux-protocol";
 import { bannerNotes, bannerTexts, type Mistake } from "../disc/BannerChecks.js";
 import { pngSize } from "../disc/PngImage.js";
 import { duplicate, relativePathMistake } from "../project/Values.js";
@@ -26,24 +26,15 @@ export const screenshotCount = 3;
 export const screenshotSize = { width: 640, height: 480 } as const;
 export const heroSize = { width: 640, height: 160 } as const;
 
-//What the package says about the app, with everything filled in that the project leaves out. "" for what's still missing
-export interface DepotEntry
+//What the Project tab offers
+export function depotCatalog(): DepotCatalog
 {
-    readonly name: string; //the banner's full name and full developer name, else the project's name and first author
-    readonly author: string;
-    readonly license: string; //by its SPDX name, "NONE" for a proprietary app
-    readonly slug: string;
-    readonly summary: string;
-    readonly description: string;
-    readonly permission: string;
-    readonly consoles: readonly string[];
-    readonly peripherals: readonly string[];
+    return { categories: [...depotCategories], hosts: [...depotHosts], consoles: [...depotConsoles], peripherals: [...depotPeripherals], textLengths: { ...depotTextLengths }, screenshotCount: screenshotCount };
 }
 
 export function depotEntry(depot: DepotSettings | undefined, banner: BannerSettings | undefined, project: Pick<ProjectValues, "name" | "authors" | "license">): DepotEntry
 {
     const listed = (words: readonly string[] | undefined, usual: string) => words && 0 < words.length ? words : [usual];
-
     const texts = bannerTexts(banner, "English", "", []);
 
     return {

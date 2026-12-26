@@ -10,6 +10,7 @@
         <script src="fontfinder.js" defer></script>
         <script src="app.js" defer></script>
         <script src="disc.js" defer></script>
+        <script src="depot.js" defer></script>
         <script src="project.js" defer></script>
         <script src="build.js" defer></script>
         <script src="assets.js" defer></script>
@@ -300,12 +301,13 @@ Rebuilt for other projects: none</pre>
                             <select id="project-output">
                                 <option value="Homebrew">Homebrew app (.dol)</option>
                                 <option value="DiscImage">Disc image (.iso, and the .dol)</option>
+                                <option value="DolphinDepot">Dolphin Depot package (and the .dol)</option>
                             </select>
-                            <span class="hint">A homebrew app has no ID, region or banner. Only a disc has them.</span>
+                            <span class="hint">A disc has an ID and a region, a package has an entry in the homebrew store. Both have a banner.</span>
                         </div>
                     </fieldset>
 
-                    <!-- Both shown for a platform with discs while its output is a disc image (disc.js). data-disc is the OutputNote field shown there -->
+                    <!-- The disc, the package (depot.js) and their banner, each shown while the platform's output needs it (disc.js). data-disc has the OutputNote fields shown there -->
                     <fieldset id="project-disc" hidden>
                         <legend>Disc</legend>
                         <ul class="warnings" id="disc-notes" hidden></ul>
@@ -355,6 +357,66 @@ Rebuilt for other projects: none</pre>
                         </div>
                     </fieldset>
 
+                    <fieldset id="project-depot" hidden>
+                        <legend>Dolphin Depot</legend>
+                        <ul class="warnings" id="depot-notes" hidden></ul>
+                        <div class="field" data-disc="Authors License">
+                            <span class="label">In the store</span>
+                            <span id="depot-entry"></span>
+                            <span class="hint">The banner's full name and full developer name, else the project's name and first author. The license is the project's.</span>
+                        </div>
+                        <div class="field" data-disc="Slug">
+                            <label for="depot-slug">Slug</label>
+                            <input id="depot-slug" spellcheck="false" autocomplete="off"/>
+                            <span class="hint">The app's folder in the store and on the SD card: lowercase letters, digits and single hyphens.</span>
+                        </div>
+                        <div class="field" data-disc="Category">
+                            <label for="depot-category">Category</label>
+                            <select id="depot-category"></select>
+                        </div>
+                        <div class="field" data-disc="Summary" data-depot-text="Summary">
+                            <label for="depot-summary">Summary</label>
+                            <div class="inline"><input id="depot-summary"/><span class="disc-count"></span></div>
+                            <span class="hint">One line for the store's list. Left out, it's the banner's English description.</span>
+                        </div>
+                        <div class="field" data-disc="Description" data-depot-text="Description">
+                            <label for="depot-description">Description</label>
+                            <div class="inline"><textarea id="depot-description" rows="4"></textarea><span class="disc-count"></span></div>
+                            <span class="hint">For the app's own page. May be left out.</span>
+                        </div>
+                        <div class="field" data-disc="Release Host Repository">
+                            <label for="depot-repository">Release</label>
+                            <div class="inline">
+                                <select id="depot-host" aria-label="The site with the releases"></select>
+                                <input id="depot-repository" placeholder="owner/my-app" spellcheck="false" autocomplete="off"/>
+                            </div>
+                            <span class="hint">Where you publish the .dol. The store fetches it from the newest release there.</span>
+                        </div>
+                        <div class="field" data-disc="Permission" data-depot-text="Permission">
+                            <label for="depot-permission">Permission</label>
+                            <div class="inline"><textarea id="depot-permission" rows="2"></textarea><span class="disc-count"></span></div>
+                            <span class="hint">What the license allows. A proprietary app needs it, since the store keeps a copy.</span>
+                        </div>
+                        <div class="field" data-disc="Consoles">
+                            <span class="label" id="depot-consoles-label">Runs on</span>
+                            <div class="choices" id="depot-consoles" role="group" aria-labelledby="depot-consoles-label"></div>
+                        </div>
+                        <div class="field" data-disc="Peripherals">
+                            <span class="label" id="depot-peripherals-label">Can use</span>
+                            <div class="choices" id="depot-peripherals" role="group" aria-labelledby="depot-peripherals-label"></div>
+                        </div>
+                        <div class="field" data-disc="Screenshots">
+                            <span class="label" id="depot-screenshots-label">Screenshots</span>
+                            <div class="depot-files" id="depot-screenshots" role="group" aria-labelledby="depot-screenshots-label"></div>
+                            <span class="hint">Up to three PNGs of 640 x 480 pixels, their paths starting at the project folder: Store/Menu.png.</span>
+                        </div>
+                        <div class="field" data-disc="Hero">
+                            <label for="depot-hero">Hero picture</label>
+                            <input id="depot-hero" spellcheck="false" autocomplete="off"/>
+                            <span class="hint">A PNG of 640 x 160 pixels behind the app's page. May be left out.</span>
+                        </div>
+                    </fieldset>
+
                     <fieldset id="project-banner" hidden>
                         <legend>Banner</legend>
                         <div class="field" data-disc="Image">
@@ -364,7 +426,7 @@ Rebuilt for other projects: none</pre>
                                 <button type="button" class="change">Change</button>
                             </div>
                             <img class="disc-banner" id="disc-banner" alt="The banner, twice its size" hidden/>
-                            <span class="hint">A PNG of 96 x 32 pixels, its path starting at the project folder: Disc/Banner.png. The console's menu and Dolphin's game list show it.</span>
+                            <span class="hint">A PNG of 96 x 32 pixels, its path starting at the project folder: Disc/Banner.png. The console's menu, Dolphin's game list and the store show it.</span>
                         </div>
                         <div class="field">
                             <span class="label" id="disc-languages-label">Texts</span>

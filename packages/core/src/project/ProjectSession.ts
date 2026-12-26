@@ -4,7 +4,7 @@ import path from "node:path";
 import type { AppEdit, AppValues, OutputState, EditAnswer, ProjectEdit, ProjectSnapshot, ProjectValues, SettingsFile } from "@retrofuturagui/roux-protocol";
 import { parseBechaml } from "../bechaml/Parser.js";
 import type { Diagnostic, Document } from "../bechaml/Syntax.js";
-import { depotNotes, depotPathMistake } from "../depot/DepotChecks.js";
+import { depotEntry, depotNotes, depotPathMistake } from "../depot/DepotChecks.js";
 import { bannerPathMistake, readBannerPicture } from "../disc/BannerChecks.js";
 import { discNotes } from "../disc/DiscChecks.js";
 import { editAppSettings, newAppSettingsText, readAppSettings } from "./AppSettingsFile.js";
@@ -208,7 +208,8 @@ export class ProjectSession
             outputs[platform] =
             {
                 notes: isPackage ? await depotNotes(settings.depot, settings.banner, values, this.folder) : await discNotes(settings.disc, settings.banner, this.folder, values.name, values.authors),
-                bannerPicture: bytes ? "data:image/png;base64," + bytes.toString("base64") : ""
+                bannerPicture: bytes ? "data:image/png;base64," + bytes.toString("base64") : "",
+                ...(isPackage ? { entry: depotEntry(settings.depot, settings.banner, values) } : {})
             };
         }
 

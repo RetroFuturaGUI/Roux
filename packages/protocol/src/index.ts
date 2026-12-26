@@ -169,6 +169,32 @@ export interface OutputState
 {
     notes: OutputNote[];
     bannerPicture: string; //a data: URL, "" while there's no picture of the right size
+    entry?: DepotEntry; //a package's
+}
+
+//What the package says about the app, with everything filled in that the project leaves out. "" for what's still missing
+export interface DepotEntry
+{
+    readonly name: string; //the banner's full name and full developer name, else the project's name and first author
+    readonly author: string;
+    readonly license: string; //by its SPDX name, "NONE" for a proprietary app
+    readonly slug: string;
+    readonly summary: string;
+    readonly description: string;
+    readonly permission: string;
+    readonly consoles: readonly string[];
+    readonly peripherals: readonly string[];
+}
+
+//What a package can be given, in the registry's own words
+export interface DepotCatalog
+{
+    categories: string[];
+    hosts: string[];
+    consoles: string[];
+    peripherals: string[];
+    textLengths: Record<string, number>; //how many characters fit, by the text's name: "Summary"
+    screenshotCount: number;
 }
 
 //What a disc can be given. Game and publisher codes are bare, without any names
@@ -615,6 +641,7 @@ export interface Methods
     "project.create": { params: Record<string, never>; result: ProjectSnapshot };
     "project.edit": { params: { edit: ProjectEdit }; result: EditAnswer };
     "disc.catalog": { params: Record<string, never>; result: DiscCatalog };
+    "depot.catalog": { params: Record<string, never>; result: DepotCatalog };
     "depot.fontNotes": { params: { platform: string }; result: { notes: OutputNote[] } }; //the bitmap fonts whose licenses may not allow giving them away. Apart from the snapshot, since listing the installed fonts takes a while
     "app.create": { params: Record<string, never>; result: ProjectSnapshot };
     "app.edit": { params: { edit: AppEdit }; result: EditAnswer };

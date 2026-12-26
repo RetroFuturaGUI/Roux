@@ -1,4 +1,4 @@
-//A platform's output, its disc and its banner in the Project tab (.bechaml/Plan.md 3.4). The core sends the lists to choose
+//A platform's output, its disc and its banner in the Project tab (.bechaml/Plan.md 3.4), with depot.js for a store's package. The core sends the lists to choose
 //from and checks everything. This shows them. An edit changes one value of what the file holds by then, so edits never undo each other
 
 //Opened as a file, the page has a few codes to try the fields with
@@ -49,19 +49,35 @@ function currentOutput()
     return HostBridge.isAvailable ? projectSnapshot?.project.values?.platformSettings[currentPlatform()]?.output ?? "Homebrew" : mockOutput;
 }
 
+function currentBlock(key, empty)
+{
+    return (HostBridge.isAvailable ? projectSnapshot?.project.values?.platformSettings[currentPlatform()]?.[key] : mockBlocks[key]) ?? empty;
+}
+
 function currentDisc()
 {
-    return (HostBridge.isAvailable ? projectSnapshot?.project.values?.platformSettings[currentPlatform()]?.disc : mockBlocks.disc) ?? emptyDisc;
+    return currentBlock("disc", emptyDisc);
 }
 
 function currentBanner()
 {
-    return (HostBridge.isAvailable ? projectSnapshot?.project.values?.platformSettings[currentPlatform()]?.banner : mockBlocks.banner) ?? emptyBanner;
+    return currentBlock("banner", emptyBanner);
 }
 
 function currentDiscNotes()
 {
-    return projectSnapshot?.outputs[currentPlatform()]?.notes ?? [];
+    return [...projectSnapshot?.outputs[currentPlatform()]?.notes ?? [], ...depotFontNotes];
+}
+
+function isPackage()
+{
+    return "DolphinDepot" == currentOutput();
+}
+
+//Whose menu shows the banner. A package's is an American disc's, in English
+function consoleOfBanner()
+{
+    return isPackage() ? "America" : consoleOfDisc(currentDisc());
 }
 
 function consolesOfRegion(letter)
@@ -83,7 +99,7 @@ function showDisc()
 {
     const platform = currentPlatform();
     const hasDiscs = discCatalog.platforms.includes(platform);
-    const isShown = hasDiscs && "DiscImage" == currentOutput();
+    const isShown = hasDiscs && "Homebrew" != currentOutput();
 
     if (shownDiscPlatform != platform)
         discRefusals.clear();
@@ -91,8 +107,9 @@ function showDisc()
     shownDiscPlatform = platform;
     document.getElementById("project-output-field").hidden = !hasDiscs;
     document.getElementById("project-output").value = currentOutput();
-    document.getElementById("project-disc").hidden = !isShown;
+    document.getElementById("project-disc").hidden = !isShown || isPackage();
     document.getElementById("project-banner").hidden = !isShown;
+    showDepot(isShown && isPackage());
 
     if (!isShown)
         return;
@@ -114,7 +131,7 @@ function showDisc()
     else
         banner.removeAttribute("src");
 
-    showDiscLanguages(disc, settings);
+    showDiscLanguages(settings);
     showDiscTexts(settings);
     showDiscNotes();
 }
@@ -171,15 +188,19 @@ function withFileValue(entries, value)
 }
 
 //The console's languages, then the others that have texts
-function discLanguages(disc, settings)
+function discLanguages(settings)
 {
-    const ofConsole = discCatalog.languages[consoleOfDisc(disc)];
+    const ofConsole = discCatalog.languages[consoleOfBanner()];
+
+    if (isPackage())
+        return { ofConsole: ofConsole, all: ofConsole };
+
     return { ofConsole: ofConsole, all: [...new Set([...ofConsole, ...settings.texts.map(text => text.language).filter(Boolean)])] };
 }
 
-function showDiscLanguages(disc, settings)
+function showDiscLanguages(settings)
 {
-    const languages = discLanguages(disc, settings);
+    const languages = discLanguages(settings);
     const list = document.getElementById("disc-languages");
 
     if (!languages.all.includes(shownLanguage))
@@ -204,10 +225,10 @@ function showDiscLanguages(disc, settings)
         button.setAttribute("aria-pressed", String(button.value == shownLanguage));
     }
 
-    const others = "English" == shownLanguage ? "What it leaves out is the project's name and first author. The other languages take what they leave out from here." : "What it leaves out is taken from the English texts, shown in gray.";
+    const others = isPackage() ? "The store shows the full name and the full developer name. What's left out is the project's name and first author." : "English" == shownLanguage ? "What it leaves out is the project's name and first author. The other languages take what they leave out from here." : "What it leaves out is taken from the English texts, shown in gray.";
     document.getElementById("disc-language-hint").textContent = languages.ofConsole.includes(shownLanguage) ? others
-        : "English" == shownLanguage ? "Not shown by " + consoleOfDisc(disc) + "'s consoles, but fills in what " + languages.ofConsole[0] + " leaves out."
-        : "Not shown by " + consoleOfDisc(disc) + "'s consoles. It stays in the file.";
+        : "English" == shownLanguage ? "Not shown by " + consoleOfBanner() + "'s consoles, but fills in what " + languages.ofConsole[0] + " leaves out."
+        : "Not shown by " + consoleOfBanner() + "'s consoles. It stays in the file.";
 }
 
 //What the banner holds for a text that's left out, as the core's bannerTexts finds it
@@ -235,7 +256,7 @@ function showDiscTexts(settings)
 //Shift-JIS takes two bytes for all but ASCII and the half-width katakana. Windows-1252 takes one for each character
 function discTextLength(text)
 {
-    if ("Japan" != consoleOfDisc(currentDisc()))
+    if ("Japan" != consoleOfBanner())
         return [...text].length;
 
     return [...text].reduce((sum, character) => sum + (/[\0-\x7F\uFF61-\uFF9F]/.test(character) ? 1 : 2), 0);
@@ -243,9 +264,13 @@ function discTextLength(text)
 
 function showBytesLeft(field)
 {
+    showSpaceLeft(field, discCatalog.textBytes[field.dataset.discText] - discTextLength(discTextInput(field).value), "byte");
+}
+
+function showSpaceLeft(field, left, unit)
+{
     const count = field.querySelector(".disc-count");
-    const left = discCatalog.textBytes[field.dataset.discText] - discTextLength(discTextInput(field).value);
-    count.textContent = Math.abs(left) + (1 == Math.abs(left) ? " byte" : " bytes") + (0 > left ? " too long" : " left");
+    count.textContent = Math.abs(left) + " " + unit + (1 == Math.abs(left) ? "" : "s") + (0 > left ? " too long" : " left");
     count.classList.toggle("over", 0 > left);
 }
 
@@ -286,7 +311,7 @@ function showTakenCodes()
 
 function noteField(note)
 {
-    return note.field.startsWith("Text/") ? document.querySelector("[data-disc-text=\"" + CSS.escape(note.field.split("/")[2] ?? "") + "\"]") : document.querySelector("[data-disc=\"" + CSS.escape(note.field) + "\"]");
+    return note.field.startsWith("Text/") ? document.querySelector("[data-disc-text=\"" + CSS.escape(note.field.split("/")[2] ?? "") + "\"]") : document.querySelector("[data-disc~=\"" + CSS.escape(note.field) + "\"]");
 }
 
 //Puts what the core and the page's own checks say under each field, and the rest above them
@@ -294,11 +319,10 @@ function showDiscNotes()
 {
     const notes = currentDiscNotes();
 
-    for (const field of document.querySelectorAll("#project-disc .field[data-disc], #project-banner .field[data-disc], #project-banner .field[data-disc-text]"))
+    for (const field of document.querySelectorAll("#project-disc .field[data-disc], #project-depot .field[data-disc], #project-banner .field[data-disc], #project-banner .field[data-disc-text]"))
     {
-        const name = field.dataset.disc ?? "Text/" + shownLanguage + "/" + field.dataset.discText;
-        const refusal = discRefusals.get(name);
-        const own = refusal ? [{ severity: "error", text: refusal }] : notes.filter(note => note.field == name);
+        const names = field.dataset.disc?.split(" ") ?? ["Text/" + shownLanguage + "/" + field.dataset.discText];
+        const own = names.flatMap(name => discRefusals.has(name) ? [{ severity: "error", text: discRefusals.get(name) }] : notes.filter(note => note.field == name));
         const has = severity => own.some(note => note.severity == severity);
 
         setFieldMessage(field, own.map(note => note.text).join(" "));
@@ -308,7 +332,7 @@ function showDiscNotes()
     }
 
     const others = notes.filter(note => !noteField(note));
-    const list = document.getElementById("disc-notes");
+    const list = document.getElementById(isPackage() ? "depot-notes" : "disc-notes");
     list.hidden = 0 == others.length;
     list.replaceChildren(...others.map(note =>
     {
@@ -332,15 +356,15 @@ function showDiscNotes()
 //Writes one change to the disc or the banner. name is the OutputNote field it belongs to
 function editDisc(name, change, isTyped)
 {
-    editDiscBlock("disc", emptyDisc, name, change, isTyped);
+    editOutputBlock("disc", emptyDisc, name, change, isTyped);
 }
 
 function editBanner(name, change, isTyped)
 {
-    editDiscBlock("banner", emptyBanner, name, change, isTyped);
+    editOutputBlock("banner", emptyBanner, name, change, isTyped);
 }
 
-function editDiscBlock(key, empty, name, change, isTyped)
+function editOutputBlock(key, empty, name, change, isTyped)
 {
     const platform = currentPlatform();
     discRefusals.delete(name);
