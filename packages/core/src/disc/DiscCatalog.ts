@@ -1,7 +1,7 @@
 //What the Project tab offers for a disc (.bechaml/Plan.md 3.4). Codes come without the names of games or publishers
 import type { DiscCatalog } from "@retrofuturagui/roux-protocol";
 import { discPlatforms } from "../project/Catalog.js";
-import { bannerFields, bannerLanguages } from "./DiscChecks.js";
+import { bannerFields, bannerLanguages } from "./BannerChecks.js";
 import { consoleRegions, customRegions, discSystems, officialRegions, type DiscRegion } from "./GameIds.js";
 import { publisherCodes, takenGameCodes } from "./GameIdTables.js";
 

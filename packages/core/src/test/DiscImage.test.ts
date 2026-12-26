@@ -8,9 +8,9 @@ import { testApploader as apploader, testProgram as program } from "./TestDisc.j
 import { testPng } from "./TestPng.js";
 
 const noText = { shortName: "", longName: "", shortMaker: "", longMaker: "", description: "" };
-const disc: DiscSettings = { system: "", game: "Ma", region: "p", publisher: "my", consoleRegion: "", number: 1, version: 2, bannerImage: "", texts: [] };
+const disc: DiscSettings = { system: "", game: "Ma", region: "p", publisher: "my", consoleRegion: "", number: 1, version: 2 };
 
-const contents = (change: Partial<DiscContents> = {}): DiscContents => ({ disc: disc, title: "MyApp", program: program(), apploader: apploader(), banner: makeBanner(disc, undefined, "MyApp", []), ...change });
+const contents = (change: Partial<DiscContents> = {}): DiscContents => ({ disc: disc, title: "MyApp", program: program(), apploader: apploader(), banner: makeBanner(undefined, "Europe", undefined, "MyApp", []), ...change });
 
 function imageOf(change: Partial<DiscContents> = {}): Buffer
 {
@@ -69,7 +69,7 @@ test("stores the banner's picture as the graphics chip reads it", () =>
 
     //Every pixel told apart by its place: 5 bits of its column and 5 of its row, the column's rest in blue
     const picture = readPng(testPng(96, 32, (x, y) => [Math.round((x % 32) * 255 / 31), Math.round(y * 255 / 31), Math.round((x >> 5) * 255 / 31), 255]));
-    const banner = makeBanner(disc, picture, "MyApp", []);
+    const banner = makeBanner(undefined, "Europe", picture, "MyApp", []);
 
     for (const [x, y] of [[0, 0], [3, 0], [0, 1], [4, 0], [95, 0], [0, 4], [50, 17], [95, 31]] as const)
     {
@@ -77,13 +77,13 @@ test("stores the banner's picture as the graphics chip reads it", () =>
         assert.equal(banner.readUInt16BE(0x20 + tile * 32 + (y % 4 * 4 + x % 4) * 2), 0x8000 | (x % 32) << 10 | y << 5 | x >> 5, x + ", " + y);
     }
 
-    assert.ok(makeBanner(disc, undefined, "MyApp", []).subarray(0x20, 0x1820).every((byte, index) => (index % 2 ? 0 : 0x80) === byte), "black without a picture");
+    assert.ok(makeBanner(undefined, "Europe", undefined, "MyApp", []).subarray(0x20, 0x1820).every((byte, index) => (index % 2 ? 0 : 0x80) === byte), "black without a picture");
 });
 
 test("gives the banner one language or six, each text at its place", () =>
 {
     const texts = [{ ...noText, language: "English", shortName: "MyApp", longMaker: "Café", description: "One\nTwo" }, { ...noText, language: "Dutch", shortName: "MijnApp" }, { ...noText, language: "Japanese", shortName: "アプリ" }];
-    const europe = makeBanner({ ...disc, texts: texts }, undefined, "Project", ["Your Name"]);
+    const europe = makeBanner({ image: "", texts: texts }, "Europe", undefined, "Project", ["Your Name"]);
     assert.deepEqual([europe.length, text(europe, 0, 4)], [0x1FA0, "BNR2"]);
 
     const at = (language: number) => [[0, 32], [32, 32], [64, 64], [128, 64], [192, 128]].map(([offset = 0, size = 0]) => text(europe, 0x1820 + language * 0x140 + offset, size));
@@ -91,13 +91,13 @@ test("gives the banner one language or six, each text at its place", () =>
     assert.deepEqual(at(1), at(0), "German takes the English");
     assert.deepEqual(at(5), ["MijnApp", "Your Name", "Project", "Café", "One\nTwo"]);
 
-    const america = makeBanner({ ...disc, region: "E", texts: texts }, undefined, "Project", ["Your Name"]);
+    const america = makeBanner({ image: "", texts: texts }, "America", undefined, "Project", ["Your Name"]);
     assert.deepEqual([america.length, text(america, 0, 4), text(america, 0x1820, 32)], [0x1960, "BNR1", "MyApp"]);
 
-    const japan = makeBanner({ ...disc, region: "K", texts: texts.map(entry => ({ ...entry, longMaker: "" })) }, undefined, "Project", ["Your Name"]);
+    const japan = makeBanner({ image: "", texts: texts.map(entry => ({ ...entry, longMaker: "" })) }, "Japan", undefined, "Project", ["Your Name"]);
     assert.deepEqual([japan.length, text(japan, 0, 4), text(japan, 0x1820, 32, "shift_jis")], [0x1960, "BNR1", "アプリ"]);
 
-    assert.throws(() => makeBanner({ ...disc, texts: [{ ...noText, language: "English", shortName: "x".repeat(32) }] }, undefined, "MyApp", []), /doesn't fit/);
+    assert.throws(() => makeBanner({ image: "", texts: [{ ...noText, language: "English", shortName: "x".repeat(32) }] }, "Europe", undefined, "MyApp", []), /doesn't fit/);
 });
 
 test("puts a disc's parts where the console looks for them", () =>

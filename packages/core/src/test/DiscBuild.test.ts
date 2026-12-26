@@ -3,13 +3,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, wri
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import type { DiscSettings, ProjectValues } from "@retrofuturagui/roux-protocol";
+import type { BannerSettings, DiscSettings, ProjectValues } from "@retrofuturagui/roux-protocol";
 import { buildDiscImage, makesDiscImage } from "../disc/DiscBuild.js";
 import { testApploader, testProgram } from "./TestDisc.js";
 import { testPng } from "./TestPng.js";
 
-const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0, bannerImage: "", texts: [] };
-const project = (output: string, settings: DiscSettings | undefined = disc) => ({ name: "MyApp", authors: [], platforms: ["GameCube", "Windows"], platformSettings: { GameCube: { output: output, disc: settings }, Windows: { output: output } } }) as unknown as ProjectValues;
+const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0 };
+const project = (output: string, settings: DiscSettings | undefined = disc, banner?: BannerSettings) => ({ name: "MyApp", authors: [], platforms: ["GameCube", "Windows"], platformSettings: { GameCube: { output: output, disc: settings, banner: banner }, Windows: { output: output } } }) as unknown as ProjectValues;
 
 test("makes a disc image only for a platform with discs that asks for one", () =>
 {
@@ -25,7 +25,7 @@ test("puts a built program on its disc, and writes it again only when something 
     const folder = mkdtempSync(path.join(os.tmpdir(), "roux-disc-"));
     const build = path.join(folder, "build");
     const file = path.join(build, "MyApp.iso");
-    const make = (settings: DiscSettings | undefined = disc) => buildDiscImage(folder, build, project("DiscImage", settings), "GameCube");
+    const make = (settings: DiscSettings | undefined = disc, banner?: BannerSettings) => buildDiscImage(folder, build, project("DiscImage", settings, banner), "GameCube");
 
     try
     {
@@ -47,12 +47,12 @@ test("puts a built program on its disc, and writes it again only when something 
 
         //A picture, a setting and the program each make another image
         writeFileSync(path.join(folder, "Banner.png"), testPng(96, 32, () => [255, 255, 255, 255]));
-        const withPicture = { ...disc, bannerImage: "Banner.png" };
-        const pictured = await make(withPicture);
+        const banner = { image: "Banner.png", texts: [] };
+        const pictured = await make(disc, banner);
         assert.deepEqual([pictured.problem, pictured.isWritten, pictured.notes], ["", true, []]);
-        assert.equal((await make({ ...withPicture, version: 1 })).isWritten, true);
+        assert.equal((await make({ ...disc, version: 1 }, banner)).isWritten, true);
         writeFileSync(path.join(build, "MyApp.dol"), testProgram({ clearedSize: 0x2000 }));
-        assert.equal((await make({ ...withPicture, version: 1 })).isWritten, true);
+        assert.equal((await make({ ...disc, version: 1 }, banner)).isWritten, true);
 
         //With a mistake the last image stays as it was
         const last = readFileSync(file);

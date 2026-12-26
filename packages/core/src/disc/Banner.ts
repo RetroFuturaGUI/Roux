@@ -1,7 +1,8 @@
 //opening.bnr, the disc's picture and texts in the console's menu and in Dolphin's game list (.bechaml/Plan.md 3.4)
-import type { DiscSettings } from "@retrofuturagui/roux-protocol";
-import { bannerFields, bannerHeight, bannerLanguages, bannerTexts, bannerWidth, consoleOf } from "./DiscChecks.js";
+import type { BannerSettings } from "@retrofuturagui/roux-protocol";
+import { bannerFields, bannerHeight, bannerLanguages, bannerTexts, bannerWidth } from "./BannerChecks.js";
 import { encodeDiscText } from "./DiscText.js";
+import type { ConsoleRegion } from "./GameIds.js";
 import type { Picture } from "./PngImage.js";
 
 const pictureOffset = 0x20;
@@ -9,10 +10,9 @@ const textsOffset = pictureOffset + bannerWidth * bannerHeight * 2;
 const textsSize = bannerFields.reduce((sum, field) => sum + field.size, 0);
 const tileSize = 4;
 
-//A disc for Europe holds six languages, one for America or Japan its only one. Without a picture it's black. discNotes has made sure that the texts fit
-export function makeBanner(disc: DiscSettings, picture: Picture | undefined, projectName: string, authors: readonly string[]): Buffer
+//One for Europe holds six languages, one for America or Japan its only one. Without a picture it's black. bannerNotes has made sure that the texts fit
+export function makeBanner(settings: BannerSettings | undefined, consoleRegion: ConsoleRegion, picture: Picture | undefined, projectName: string, authors: readonly string[]): Buffer
 {
-    const consoleRegion = consoleOf(disc);
     const languages = bannerLanguages[consoleRegion];
     const banner = Buffer.alloc(textsOffset + languages.length * textsSize);
     banner.write(1 === languages.length ? "BNR1" : "BNR2", 0, "latin1");
@@ -21,7 +21,7 @@ export function makeBanner(disc: DiscSettings, picture: Picture | undefined, pro
 
     for (const language of languages)
     {
-        const texts = bannerTexts(disc, language, projectName, authors);
+        const texts = bannerTexts(settings, language, projectName, authors);
 
         for (const field of bannerFields)
         {

@@ -113,7 +113,7 @@ test("says how a disc image stands, and notices its picture change", { timeout: 
     const folder = temporaryFolder();
     const changes: ProjectSnapshot[] = [];
     const session = new ProjectSession(folder, "GameCube", snapshot => changes.push(snapshot));
-    const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0, bannerImage: "Disc/Banner.png", texts: [] };
+    const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0 };
     const severities = (snapshot: ProjectSnapshot | undefined) => snapshot?.discs.GameCube?.notes.map(note => note.severity + " " + note.field);
 
     const picture = testPng(96, 32, x => [x, 0, 0, 255]);
@@ -123,7 +123,8 @@ test("says how a disc image stands, and notices its picture change", { timeout: 
         await session.load();
         assert.deepEqual((await session.createProject()).discs, {}, "a homebrew app has no disc");
         assert.deepEqual(severities((await session.editProject({ key: "output", platform: "GameCube", value: "DiscImage" })).snapshot), ["error Disc"]);
-        assert.deepEqual(severities((await session.editProject({ key: "disc", platform: "GameCube", value: disc })).snapshot), ["error Image"]);
+        assert.deepEqual(severities((await session.editProject({ key: "disc", platform: "GameCube", value: disc })).snapshot), ["warning Image"]);
+        assert.deepEqual(severities((await session.editProject({ key: "banner", platform: "GameCube", value: { image: "Disc/Banner.png", texts: [] } })).snapshot), ["error Image"]);
 
         //Its folder isn't there yet either
         mkdirSync(path.join(folder, "Disc"));

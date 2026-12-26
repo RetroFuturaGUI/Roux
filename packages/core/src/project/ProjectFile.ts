@@ -3,9 +3,10 @@ import { formatBool, formatList, formatString } from "../bechaml/Edit.js";
 import { BechamlEditor, findChild, stringAttribute, type ElementPath } from "../bechaml/Editor.js";
 import type { Diagnostic, Document } from "../bechaml/Syntax.js";
 import { compareVersions } from "../setup/Version.js";
+import { bannerMistake } from "../disc/BannerChecks.js";
 import { discMistake } from "../disc/DiscChecks.js";
 import { compilerFlags, discPlatforms, featureNames, languageStandards, outputNames, platformCompilers, platformLanguages, platformNames } from "./Catalog.js";
-import { isDiscSettings, readDisc, writeDisc, writeOutput } from "./DiscFile.js";
+import { isBannerSettings, isDiscSettings, readOutput, writeBanner, writeDisc, writeOutput } from "./DiscFile.js";
 import { duplicate, isStringList, relativePathMistake, ValueReader } from "./Values.js";
 
 export const projectFileName = "Project.bechaml";
@@ -87,7 +88,7 @@ export function readProject(document: Document): { values: ProjectValues; proble
             compiler: reader.string(findChild(block, { name: "Compiler" }), "\"MSVC\""),
             compilerFlags: reader.strings(findChild(block, { name: "CompilerFlags" }), "{ \"Wall\", \"Werror\" }"),
             ...(startWindow ? { startWindow: reader.string(startWindow, "\"source/code/Windows/MainWindow.bechaml\"") } : {}),
-            ...readDisc(block, reader)
+            ...readOutput(block, reader)
         };
     }
 
@@ -189,11 +190,12 @@ export function projectEditMistake(edit: ProjectEdit): string
         case "platform":
             return platformSettingsMistake(edit.platform, edit.value);
         case "output":
+        case "banner":
         case "disc":
             if (!discPlatforms.includes(edit.platform))
                 return "Roux makes disc images for " + discPlatforms.join(", ") + " only, not for " + edit.platform + ".";
 
-            return "disc" === edit.key ? discMistake(edit.value) : "";
+            return "disc" === edit.key ? discMistake(edit.value) : "banner" === edit.key ? bannerMistake(edit.value) : "";
     }
 }
 
@@ -249,6 +251,9 @@ export function isProjectEdit(edit: unknown): edit is ProjectEdit
     if ("output" === key)
         return outputNames.some(name => name === value);
 
+    if ("banner" === key)
+        return isBannerSettings(value);
+
     if ("disc" === key)
         return isDiscSettings(value);
 
@@ -296,6 +301,9 @@ export function editProject(document: Document, edit: ProjectEdit): { text: stri
             break;
         case "output":
             writeOutput(editor, platformPath(edit.platform), edit.value);
+            break;
+        case "banner":
+            writeBanner(editor, platformPath(edit.platform), edit.value);
             break;
         case "disc":
             writeDisc(editor, platformPath(edit.platform), edit.value);

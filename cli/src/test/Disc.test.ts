@@ -62,7 +62,7 @@ test("roux disc puts the newest build's program on a disc", () =>
         const first = run("--project", folder);
         assert.equal(first.code, 0, first.text);
         assert.ok(first.text.includes("Wrote " + image + "."), first.text);
-        assert.match(first.text, /^warning: The disc has no banner picture/);
+        assert.match(first.text, /^warning: There's no banner picture/);
         assert.equal(readFileSync(path.join(folder, image)).toString("latin1", 0, 6), "Gq9pmy");
         assert.ok(run().text.includes("Up to date: " + image + "."));
         assert.ok(run("--build", path.join("build", "Old")).text.includes("Wrote " + path.join("build", "Old", "MyApp.iso") + "."));

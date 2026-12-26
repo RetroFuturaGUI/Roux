@@ -281,7 +281,7 @@ test("builds for the GameCube with devkitPro's toolchain file, and runs the prog
         const gameCube = values.platformSettings.GameCube;
         assert.ok(gameCube);
         gameCube.output = "DiscImage";
-        gameCube.disc = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0, bannerImage: "", texts: [] };
+        gameCube.disc = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0 };
         tools.CMake = process.env.ComSpec ?? "true";
         writeFileSync(path.join(buildFolder, "CMakeCache.txt"), "");
         writeFileSync(path.join(buildFolder, "App.dol"), testProgram());

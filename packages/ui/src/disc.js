@@ -1,5 +1,5 @@
-//A platform's output and its disc in the Project tab (.bechaml/Plan.md 3.4). The core sends the lists to choose from and
-//checks everything. This shows them. An edit changes one value of the disc the file holds by then, so edits never undo each other
+//A platform's output, its disc and its banner in the Project tab (.bechaml/Plan.md 3.4). The core sends the lists to choose
+//from and checks everything. This shows them. An edit changes one value of what the file holds by then, so edits never undo each other
 
 //Opened as a file, the page has a few codes to try the fields with
 let discCatalog =
@@ -21,19 +21,20 @@ let discCatalog =
     textBytes: { ShortName: 31, ShortMaker: 31, LongName: 63, LongMaker: 63, Description: 127 }
 };
 
-const emptyDisc = { system: "", game: "", region: "", publisher: "", consoleRegion: "", number: 0, version: 0, bannerImage: "", texts: [] };
+const emptyDisc = { system: "", game: "", region: "", publisher: "", consoleRegion: "", number: 0, version: 0 };
+const emptyBanner = { image: "", texts: [] };
 const emptyBannerText = { shortName: "", longName: "", shortMaker: "", longMaker: "", description: "" };
 let mockOutput = "DiscImage";
-let mockDisc = { ...emptyDisc, game: "Ma", region: "p", publisher: "my" };
+const mockBlocks = { disc: { ...emptyDisc, game: "Ma", region: "p", publisher: "my" }, banner: emptyBanner };
 
-//The typed fields of <Disc>: their value in it, and what they take
+//The typed fields of <Disc>, and the banner's picture: their value there, and what they take
 const discInputs =
 {
     Game: { id: "disc-game", key: "game", pattern: /^([A-Za-z0-9]{2})?$/, message: "Two letters or digits, such as Ma." },
     Publisher: { id: "disc-publisher", key: "publisher", pattern: /^([A-Za-z0-9]{2})?$/, message: "Two letters or digits, such as my." },
     Number: { id: "disc-number", key: "number", isNumber: true, pattern: /^(\d|[1-9]\d|1\d\d|2[0-4]\d|25[0-5])?$/, message: "A whole number from 0 to 255." },
     Version: { id: "disc-version", key: "version", isNumber: true, pattern: /^(\d|[1-9]\d|1\d\d|2[0-4]\d|25[0-5])?$/, message: "A whole number from 0 to 255." },
-    Image: { id: "disc-image", key: "bannerImage", pattern: /^/, message: "" }
+    Image: { id: "disc-image", key: "image", isBanner: true, pattern: /^/, message: "" }
 };
 
 const discTextKeys = { ShortName: "shortName", LongName: "longName", ShortMaker: "shortMaker", LongMaker: "longMaker", Description: "description" };
@@ -50,7 +51,12 @@ function currentOutput()
 
 function currentDisc()
 {
-    return (HostBridge.isAvailable ? projectSnapshot?.project.values?.platformSettings[currentPlatform()]?.disc : mockDisc) ?? emptyDisc;
+    return (HostBridge.isAvailable ? projectSnapshot?.project.values?.platformSettings[currentPlatform()]?.disc : mockBlocks.disc) ?? emptyDisc;
+}
+
+function currentBanner()
+{
+    return (HostBridge.isAvailable ? projectSnapshot?.project.values?.platformSettings[currentPlatform()]?.banner : mockBlocks.banner) ?? emptyBanner;
 }
 
 function currentDiscNotes()
@@ -86,14 +92,16 @@ function showDisc()
     document.getElementById("project-output-field").hidden = !hasDiscs;
     document.getElementById("project-output").value = currentOutput();
     document.getElementById("project-disc").hidden = !isShown;
+    document.getElementById("project-banner").hidden = !isShown;
 
     if (!isShown)
         return;
 
     const disc = currentDisc();
+    const settings = currentBanner();
 
     for (const [name, input] of Object.entries(discInputs))
-        showDiscInput(document.getElementById(input.id), String(disc[input.key]), name);
+        showDiscInput(document.getElementById(input.id), String((input.isBanner ? settings : disc)[input.key]), name);
 
     showDiscSelects(disc);
 
@@ -106,8 +114,8 @@ function showDisc()
     else
         banner.removeAttribute("src");
 
-    showDiscLanguages(disc);
-    showDiscTexts(disc);
+    showDiscLanguages(disc, settings);
+    showDiscTexts(settings);
     showDiscNotes();
 }
 
@@ -163,15 +171,15 @@ function withFileValue(entries, value)
 }
 
 //The console's languages, then the others that have texts
-function discLanguages(disc)
+function discLanguages(disc, settings)
 {
     const ofConsole = discCatalog.languages[consoleOfDisc(disc)];
-    return { ofConsole: ofConsole, all: [...new Set([...ofConsole, ...disc.texts.map(text => text.language).filter(Boolean)])] };
+    return { ofConsole: ofConsole, all: [...new Set([...ofConsole, ...settings.texts.map(text => text.language).filter(Boolean)])] };
 }
 
-function showDiscLanguages(disc)
+function showDiscLanguages(disc, settings)
 {
-    const languages = discLanguages(disc);
+    const languages = discLanguages(disc, settings);
     const list = document.getElementById("disc-languages");
 
     if (!languages.all.includes(shownLanguage))
@@ -203,23 +211,23 @@ function showDiscLanguages(disc)
 }
 
 //What the banner holds for a text that's left out, as the core's bannerTexts finds it
-function discTextFallback(disc, key)
+function discTextFallback(settings, key)
 {
-    const english = "English" == shownLanguage ? "" : disc.texts.find(text => "English" == text.language)?.[key];
+    const english = "English" == shownLanguage ? "" : settings.texts.find(text => "English" == text.language)?.[key];
     const values = projectSnapshot?.project.values ?? { name: "MyApp", authors: ["Your Name"] };
     return english || ("description" == key ? "" : key.endsWith("Name") ? values.name : values.authors[0] ?? "");
 }
 
-function showDiscTexts(disc)
+function showDiscTexts(settings)
 {
-    const text = disc.texts.find(entry => shownLanguage == entry.language) ?? emptyBannerText;
+    const text = settings.texts.find(entry => shownLanguage == entry.language) ?? emptyBannerText;
 
     for (const field of document.querySelectorAll("[data-disc-text]"))
     {
         const name = field.dataset.discText;
         const input = discTextInput(field);
         showDiscInput(input, text[discTextKeys[name]], "Text/" + shownLanguage + "/" + name);
-        input.placeholder = discTextFallback(disc, discTextKeys[name]);
+        input.placeholder = discTextFallback(settings, discTextKeys[name]);
         showBytesLeft(field);
     }
 }
@@ -286,7 +294,7 @@ function showDiscNotes()
 {
     const notes = currentDiscNotes();
 
-    for (const field of document.querySelectorAll("#project-disc .field[data-disc], #project-disc .field[data-disc-text]"))
+    for (const field of document.querySelectorAll("#project-disc .field[data-disc], #project-banner .field[data-disc], #project-banner .field[data-disc-text]"))
     {
         const name = field.dataset.disc ?? "Text/" + shownLanguage + "/" + field.dataset.discText;
         const refusal = discRefusals.get(name);
@@ -321,19 +329,29 @@ function showDiscNotes()
     showTakenCodes();
 }
 
-//Writes one change to the disc. name is the DiscNote field it belongs to
+//Writes one change to the disc or the banner. name is the DiscNote field it belongs to
 function editDisc(name, change, isTyped)
+{
+    editDiscBlock("disc", emptyDisc, name, change, isTyped);
+}
+
+function editBanner(name, change, isTyped)
+{
+    editDiscBlock("banner", emptyBanner, name, change, isTyped);
+}
+
+function editDiscBlock(key, empty, name, change, isTyped)
 {
     const platform = currentPlatform();
     discRefusals.delete(name);
 
     if (!HostBridge.isAvailable)
     {
-        mockDisc = change(mockDisc);
+        mockBlocks[key] = change(mockBlocks[key]);
         return showDisc();
     }
 
-    const send = () => sendEdit("project.edit", () => ({ key: "disc", platform: platform, value: change(projectSnapshot.project.values?.platformSettings[platform]?.disc ?? emptyDisc) }), answer =>
+    const send = () => sendEdit("project.edit", () => ({ key: key, platform: platform, value: change(projectSnapshot.project.values?.platformSettings[platform]?.[key] ?? empty) }), answer =>
     {
         projectSnapshot = answer.snapshot;
 
@@ -353,11 +371,11 @@ function editDisc(name, change, isTyped)
         immediateEdit(send);
 }
 
-function changedDiscText(disc, language, key, value)
+function changedBannerText(settings, language, key, value)
 {
-    const isThere = disc.texts.some(text => language == text.language);
-    const texts = isThere ? disc.texts : [...disc.texts, { ...emptyBannerText, language: language }];
-    return { ...disc, texts: texts.map(text => language == text.language ? { ...text, [key]: value } : text) };
+    const isThere = settings.texts.some(text => language == text.language);
+    const texts = isThere ? settings.texts : [...settings.texts, { ...emptyBannerText, language: language }];
+    return { ...settings, texts: texts.map(text => language == text.language ? { ...text, [key]: value } : text) };
 }
 
 function wireDiscFields()
@@ -378,7 +396,8 @@ function wireDiscFields()
             }
 
             showDiscId();
-            editDisc(name, disc => ({ ...disc, [field.key]: field.isNumber ? Number(value) : value }), true);
+            const edit = field.isBanner ? editBanner : editDisc;
+            edit(name, settings => ({ ...settings, [field.key]: field.isNumber ? Number(value) : value }), true);
         });
     }
 
@@ -425,7 +444,7 @@ function wireDiscFields()
             const language = shownLanguage;
             const value = input.value;
             showBytesLeft(field);
-            editDisc("Text/" + language + "/" + field.dataset.discText, disc => changedDiscText(disc, language, discTextKeys[field.dataset.discText], value), true);
+            editBanner("Text/" + language + "/" + field.dataset.discText, settings => changedBannerText(settings, language, discTextKeys[field.dataset.discText], value), true);
         });
     }
 

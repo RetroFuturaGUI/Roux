@@ -4,7 +4,8 @@ import path from "node:path";
 import type { DiscNote, ProjectValues } from "@retrofuturagui/roux-protocol";
 import { discPlatforms } from "../project/Catalog.js";
 import { makeBanner } from "./Banner.js";
-import { discNotes, readBannerPicture } from "./DiscChecks.js";
+import { readBannerPicture } from "./BannerChecks.js";
+import { consoleOf, discNotes } from "./DiscChecks.js";
 import { makeDiscImage } from "./DiscImage.js";
 
 export interface DiscBuild
@@ -29,8 +30,8 @@ export function discImageFile(buildFolder: string, values: ProjectValues): strin
 export async function buildDiscImage(projectFolder: string, buildFolder: string, values: ProjectValues, platform: string): Promise<DiscBuild>
 {
     const file = discImageFile(buildFolder, values);
-    const disc = values.platformSettings[platform]?.disc;
-    const notes = await discNotes(disc, projectFolder, values.name, values.authors);
+    const { disc, banner } = values.platformSettings[platform] ?? {};
+    const notes = await discNotes(disc, banner, projectFolder, values.name, values.authors);
     const failed = (problem: string): DiscBuild => ({ file: file, isWritten: false, notes: notes, problem: problem });
 
     if (!disc || notes.some(note => "error" === note.severity))
@@ -46,8 +47,8 @@ export async function buildDiscImage(projectFolder: string, buildFolder: string,
     if (!apploader)
         return failed("There's no Apploader.img in " + buildFolder + ", which starts the program from a disc: run Generate, then build again.");
 
-    const picture = disc.bannerImage ? (await readBannerPicture(projectFolder, disc.bannerImage)).picture : undefined;
-    const made = makeDiscImage({ disc: disc, title: values.name, program: program, apploader: apploader, banner: makeBanner(disc, picture, values.name, values.authors) });
+    const picture = banner?.image ? (await readBannerPicture(projectFolder, banner.image)).picture : undefined;
+    const made = makeDiscImage({ disc: disc, title: values.name, program: program, apploader: apploader, banner: makeBanner(banner, consoleOf(disc), picture, values.name, values.authors) });
 
     if ("problem" in made)
         return failed(made.problem);

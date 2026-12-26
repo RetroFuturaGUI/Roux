@@ -4,7 +4,8 @@ import path from "node:path";
 import type { AppEdit, AppValues, DiscState, EditAnswer, ProjectEdit, ProjectSnapshot, ProjectValues, SettingsFile } from "@retrofuturagui/roux-protocol";
 import { parseBechaml } from "../bechaml/Parser.js";
 import type { Diagnostic, Document } from "../bechaml/Syntax.js";
-import { bannerPathMistake, discNotes, readBannerPicture } from "../disc/DiscChecks.js";
+import { bannerPathMistake, readBannerPicture } from "../disc/BannerChecks.js";
+import { discNotes } from "../disc/DiscChecks.js";
 import { editAppSettings, newAppSettingsText, readAppSettings } from "./AppSettingsFile.js";
 import { discPlatforms } from "./Catalog.js";
 import { editProject, newProjectText, projectFileName, readProject } from "./ProjectFile.js";
@@ -190,7 +191,7 @@ export class ProjectSession
             if (!values || "DiscImage" !== settings?.output)
                 continue;
 
-            const image = settings.disc?.bannerImage ?? "";
+            const image = settings.banner?.image ?? "";
             const picture = image && !bannerPathMistake(image) ? image : "";
 
             if (picture)
@@ -200,7 +201,7 @@ export class ProjectSession
 
             discs[platform] =
             {
-                notes: await discNotes(settings.disc, this.folder, values.name, values.authors),
+                notes: await discNotes(settings.disc, settings.banner, this.folder, values.name, values.authors),
                 bannerPicture: bytes ? "data:image/png;base64," + bytes.toString("base64") : ""
             };
         }

@@ -120,6 +120,13 @@ export interface BannerText
     description: string; //two lines at most
 }
 
+//The app's picture and texts in a console's menu (.bechaml plan 3.4), whatever the build makes with them
+export interface BannerSettings
+{
+    image: string; //relative to the project, "" when not set
+    texts: BannerText[];
+}
+
 //What a disc says about itself (.bechaml plan 3.4). "" for what isn't set
 export interface DiscSettings
 {
@@ -130,11 +137,9 @@ export interface DiscSettings
     consoleRegion: string; //"Japan", "America" or "Europe"; the region letter's when not set
     number: number;
     version: number;
-    bannerImage: string; //relative to the project
-    texts: BannerText[];
 }
 
-//Something to say about the disc's settings. field is an attribute of <Disc> or <Banner> ("Region", "Image"), or a text's
+//Something to say about the disc's settings or the banner's. field is an attribute of <Disc> or <Banner> ("Region", "Image"), or a text's
 //("Text/English/ShortName"). An error keeps the image from being made
 export interface DiscNote
 {
@@ -171,7 +176,8 @@ export interface PlatformSettings
     compiler: string;
     compilerFlags: string[]; //Names out of the core's compilerFlags, such as "Wall"; only C and C++ use them.
     startWindow?: string; //The platform's own <StartWindow>, in place of the project's, such as a one-screen window on Android
-    output?: DiscOutput; //GameCube only. Homebrew when missing. A "platform" edit leaves this and disc as they are
+    output?: DiscOutput; //GameCube only. Homebrew when missing. A "platform" edit leaves this, banner and disc as they are
+    banner?: BannerSettings;
     disc?: DiscSettings;
 }
 
@@ -328,6 +334,7 @@ export type ProjectEdit =
     | { key: "allowNonRoyaltyFreeCodecs" | "requireAdministrator"; value: boolean }
     | { key: "platform"; platform: string; value: PlatformSettings }
     | { key: "output"; platform: string; value: DiscOutput }
+    | { key: "banner"; platform: string; value: BannerSettings }
     | { key: "disc"; platform: string; value: DiscSettings };
 
 export type AppEdit =

@@ -684,7 +684,9 @@ export async function generateProject(folder: string): Promise<GenerateResult>
 
     for (const platform of values.platforms.filter(name => "DiscImage" === values.platformSettings[name]?.output))
     {
-        for (const note of await discNotes(values.platformSettings[platform]?.disc, folder, values.name, values.authors))
+        const settings = values.platformSettings[platform];
+
+        for (const note of await discNotes(settings?.disc, settings?.banner, folder, values.name, values.authors))
         {
             if ("note" !== note.severity)
                 at(discFieldOffset(document, platform, note.field), note.severity, note.text);

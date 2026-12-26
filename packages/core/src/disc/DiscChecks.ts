@@ -1,43 +1,8 @@
 //What a project says about its disc, checked (.bechaml/Plan.md 3.4). Whatever can't be right is refused by the Project
 //tab as an edit. What is still missing, or doesn't fit the disc, becomes a note, so the tab can show it and be used to fix it
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import type { BannerText, DiscNote, DiscSettings } from "@retrofuturagui/roux-protocol";
-import { duplicate, relativePathMistake } from "../project/Values.js";
-import { discEncodingName, encodeDiscText } from "./DiscText.js";
+import type { BannerSettings, DiscNote, DiscSettings } from "@retrofuturagui/roux-protocol";
+import { bannerNotes, type Mistake } from "./BannerChecks.js";
 import { consoleRegions, consolesOf, customRegions, discSystems, officialRegions, useOfGameCode, type ConsoleRegion } from "./GameIds.js";
-import { pngSize, readPng, type Picture } from "./PngImage.js";
-
-export const bannerWidth = 96;
-export const bannerHeight = 32;
-
-//The languages a console's menu can choose from, in the order the banner holds them
-export const bannerLanguages: Readonly<Record<ConsoleRegion, readonly string[]>> =
-{
-    Japan: ["Japanese"],
-    America: ["English"],
-    Europe: ["English", "German", "French", "Spanish", "Italian", "Dutch"]
-};
-
-export type BannerField = Exclude<keyof BannerText, "language">;
-
-//Each text's name in Project.bechaml, and how many bytes the banner has for it. The last one stays zero, so a console finds the text's end
-export const bannerFields: readonly { readonly key: BannerField; readonly name: string; readonly size: number }[] =
-[
-    { key: "shortName", name: "ShortName", size: 32 },
-    { key: "shortMaker", name: "ShortMaker", size: 32 },
-    { key: "longName", name: "LongName", size: 64 },
-    { key: "longMaker", name: "LongMaker", size: 64 },
-    { key: "description", name: "Description", size: 128 }
-];
-
-const allBannerLanguages = [...new Set([...bannerLanguages.Europe, ...bannerLanguages.Japan])];
-
-interface Mistake
-{
-    readonly field: string;
-    readonly text: string;
-}
 
 //The console the disc is made for: the one the project names, else its region letter's
 export function consoleOf(disc: DiscSettings): ConsoleRegion
@@ -45,13 +10,7 @@ export function consoleOf(disc: DiscSettings): ConsoleRegion
     return consoleRegions.find(name => name === disc.consoleRegion) ?? consolesOf(disc.region)[0] ?? "America";
 }
 
-//Why the picture's path can't be one, whether or not there's a file
-export function bannerPathMistake(name: string): string
-{
-    return relativePathMistake(name) || (name.split("/").includes("..") ? "The picture lies inside the project folder." : "");
-}
-
-//What can't be right, whatever else is still to be filled in. An empty text isn't set yet
+//What can't be right, whatever else is still to be filled in
 function mistakesOf(disc: DiscSettings): Mistake[]
 {
     const mistakes: Mistake[] = [];
@@ -84,17 +43,6 @@ function mistakesOf(disc: DiscSettings): Mistake[]
             wrong(field, field + " is a whole number from 0 to 255.");
     }
 
-    if (disc.bannerImage && bannerPathMistake(disc.bannerImage))
-        wrong("Image", bannerPathMistake(disc.bannerImage));
-
-    const twice = duplicate(disc.texts.map(text => text.language));
-
-    if (undefined !== twice)
-        wrong("Text/" + twice, "The banner has two texts in " + twice + ".");
-
-    for (const text of disc.texts.filter(candidate => !allBannerLanguages.includes(candidate.language)))
-        wrong("Text/" + text.language, (text.language ? "The banner has no " + text.language : "A banner text names its Language") + ". The languages are " + allBannerLanguages.join(", ") + ".");
-
     return mistakes;
 }
 
@@ -104,58 +52,13 @@ export function discMistake(disc: DiscSettings): string
     return mistakesOf(disc)[0]?.text ?? "";
 }
 
-export interface BannerSource
+//Everything to say about a disc image's settings, its banner's last. Each is undefined when the project doesn't have it yet
+export async function discNotes(disc: DiscSettings | undefined, banner: BannerSettings | undefined, projectFolder: string, projectName: string, authors: readonly string[]): Promise<DiscNote[]>
 {
-    readonly text: string;
-    readonly field: string; //where it's written. "Banner" for one taken from the project's name or authors
-}
+    const ofBanner = (consoleRegion: ConsoleRegion) => bannerNotes(banner, consoleRegion, projectFolder, projectName, authors);
 
-//Every text of the banner in one language. One left out is taken from the English texts, then from the project
-export function bannerTexts(disc: DiscSettings, language: string, projectName: string, authors: readonly string[]): Record<BannerField, BannerSource>
-{
-    const find = (key: BannerField, name: string): BannerSource =>
-    {
-        for (const candidate of [language, "English"])
-        {
-            const text = disc.texts.find(entry => candidate === entry.language)?.[key];
-
-            if (text)
-                return { text: text, field: "Text/" + candidate + "/" + name };
-        }
-
-        return { text: "description" === key ? "" : key.endsWith("Name") ? projectName : authors[0] ?? "", field: "Banner" };
-    };
-
-    return Object.fromEntries(bannerFields.map(field => [field.key, find(field.key, field.name)])) as Record<BannerField, BannerSource>;
-}
-
-function textMistake(name: string, size: number, source: BannerSource, consoleRegion: ConsoleRegion): string
-{
-    const what = "Banner" === source.field ? "The banner's " + name + ", left out and so taken from the project's " + (name.endsWith("Name") ? "name" : "first author") + "," : name;
-    const lineBreaks = source.text.split("\n").length - 1;
-
-    if ("Description" === name && 1 < lineBreaks)
-        return "The banner's description has two lines at most, not " + (lineBreaks + 1) + ".";
-
-    if ("Description" !== name && 0 < lineBreaks)
-        return what + " is one line.";
-
-    if (/[^\P{Cc}\n]/u.test(source.text))
-        return what + " holds a control character, such as a tab.";
-
-    const encoded = encodeDiscText(source.text, consoleRegion);
-
-    if ("missing" in encoded)
-        return what + " can't hold " + encoded.missing + ": a disc for " + consoleRegion + "'s consoles stores its texts as " + discEncodingName(consoleRegion) + ".";
-
-    return size <= encoded.bytes.length ? what + " takes " + encoded.bytes.length + " bytes, but only " + (size - 1) + " fit." : "";
-}
-
-//Everything to say about a disc image's settings. undefined when the project has no <Disc> yet
-export async function discNotes(disc: DiscSettings | undefined, projectFolder: string, projectName: string, authors: readonly string[]): Promise<DiscNote[]>
-{
     if (!disc)
-        return [{ severity: "error", field: "Disc", text: "A disc image needs a game code, a region and a publisher code in <Disc>." }];
+        return [{ severity: "error", field: "Disc", text: "A disc image needs a game code, a region and a publisher code in <Disc>." }, ...(banner ? await ofBanner("America") : [])];
 
     const notes: DiscNote[] = mistakesOf(disc).map(mistake => ({ severity: "error", ...mistake }));
     const add = (severity: DiscNote["severity"], field: string, text: string) => notes.push({ severity: severity, field: field, text: text });
@@ -179,54 +82,5 @@ export async function discNotes(disc: DiscSettings | undefined, projectFolder: s
             add("note", "Game", "The game code " + system + disc.game + " is free. " + disc.game + " is in use on discs of the system " + use.otherSystems.join(" and ") + ".");
     }
 
-    const consoleRegion = consoleOf(disc);
-    const reported = new Set<string>();
-
-    for (const language of bannerLanguages[consoleRegion])
-    {
-        const texts = bannerTexts(disc, language, projectName, authors);
-
-        for (const field of bannerFields)
-        {
-            const mistake = textMistake(field.name, field.size, texts[field.key], consoleRegion);
-
-            //A text several languages share is reported once
-            if (mistake && !reported.has(texts[field.key].field + mistake))
-                add("error", texts[field.key].field, mistake);
-
-            reported.add(texts[field.key].field + mistake);
-        }
-    }
-
-    if (!disc.bannerImage)
-        add("warning", "Image", "The disc has no banner picture, so the console's menu shows a black one.");
-    else if (!notes.some(note => "Image" === note.field))
-    {
-        const mistake = (await readBannerPicture(projectFolder, disc.bannerImage)).mistake;
-
-        if (mistake)
-            add("error", "Image", mistake);
-    }
-
-    return notes;
-}
-
-//The picture's file and its pixels when the banner can take it, else why it can't
-export async function readBannerPicture(projectFolder: string, name: string): Promise<{ bytes?: Buffer; picture?: Picture; mistake: string }>
-{
-    const bytes = await readFile(path.join(projectFolder, name)).catch(() => undefined);
-
-    if (!bytes)
-        return { mistake: "The banner picture " + name + " can't be read. Its path starts at the project folder." };
-
-    const size = pngSize(bytes);
-
-    if (!size)
-        return { mistake: "The banner picture " + name + " isn't a PNG." };
-
-    if (bannerWidth !== size.width || bannerHeight !== size.height)
-        return { mistake: "The banner picture " + name + " is " + size.width + " x " + size.height + " pixels. It has to be " + bannerWidth + " x " + bannerHeight + "." };
-
-    const picture = readPng(bytes);
-    return picture ? { bytes: bytes, picture: picture, mistake: "" } : { mistake: "The banner picture " + name + " is damaged. Save it again." };
+    return [...notes, ...await ofBanner(consoleOf(disc))];
 }

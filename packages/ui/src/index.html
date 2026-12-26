@@ -305,7 +305,7 @@ Rebuilt for other projects: none</pre>
                         </div>
                     </fieldset>
 
-                    <!-- Shown for a platform with discs while its output is a disc image (disc.js). data-disc is the DiscNote field shown there -->
+                    <!-- Both shown for a platform with discs while its output is a disc image (disc.js). data-disc is the DiscNote field shown there -->
                     <fieldset id="project-disc" hidden>
                         <legend>Disc</legend>
                         <ul class="warnings" id="disc-notes" hidden></ul>
@@ -353,17 +353,21 @@ Rebuilt for other projects: none</pre>
                             <input id="disc-version" class="disc-code" inputmode="numeric" autocomplete="off"/>
                             <span class="hint">0 for the first release, up to 255.</span>
                         </div>
+                    </fieldset>
+
+                    <fieldset id="project-banner" hidden>
+                        <legend>Banner</legend>
                         <div class="field" data-disc="Image">
-                            <label for="disc-image">Banner picture</label>
+                            <label for="disc-image">Picture</label>
                             <div class="inline">
                                 <input id="disc-image" spellcheck="false" autocomplete="off"/>
                                 <button type="button" class="change">Change</button>
                             </div>
-                            <img class="disc-banner" id="disc-banner" alt="The disc's banner, twice its size" hidden/>
+                            <img class="disc-banner" id="disc-banner" alt="The banner, twice its size" hidden/>
                             <span class="hint">A PNG of 96 x 32 pixels, its path starting at the project folder: Disc/Banner.png. The console's menu and Dolphin's game list show it.</span>
                         </div>
                         <div class="field">
-                            <span class="label" id="disc-languages-label">Banner texts</span>
+                            <span class="label" id="disc-languages-label">Texts</span>
                             <div class="disc-languages" id="disc-languages" role="group" aria-labelledby="disc-languages-label"></div>
                             <span class="hint" id="disc-language-hint"></span>
                         </div>
