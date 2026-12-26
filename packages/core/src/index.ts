@@ -17,4 +17,5 @@ export { makeSchema, schemaFile, schemaFileName, schemaPath, splitDump, headersH
 export { buildSchema, readTags, type AstNode, type BuiltSchema } from "./schema/SchemaBuilder.js";
 export * from "./schema/Schema.js";
 export { buildDiscImage, makesDiscImage, type DiscBuild } from "./disc/DiscBuild.js";
+export { buildDepotPackage, makesDepotPackage, type DepotBuild } from "./depot/DepotBuild.js";
 export { findClang } from "./setup/Clang.js";

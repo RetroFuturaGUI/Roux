@@ -109,8 +109,19 @@ export function withVariable(environment: NodeJS.ProcessEnv, name: string, value
 //Which C++ compiler a build folder was configured with, from its CMakeCache.txt; undefined while it isn't configured
 export async function configuredCompiler(buildFolder: string): Promise<string | undefined>
 {
+    return await cacheValue(buildFolder, "CMAKE_CXX_COMPILER") || undefined;
+}
+
+//Debug, Release or another. Empty for a build configured without one, undefined while it isn't configured
+export async function configuredBuildType(buildFolder: string): Promise<string | undefined>
+{
+    return cacheValue(buildFolder, "CMAKE_BUILD_TYPE");
+}
+
+async function cacheValue(buildFolder: string, name: string): Promise<string | undefined>
+{
     const cache = await readFile(path.join(buildFolder, "CMakeCache.txt"), "utf8").catch(() => undefined);
-    return cache ? /^CMAKE_CXX_COMPILER:[A-Z]+=(.+)$/m.exec(cache)?.[1]?.trim() : undefined;
+    return cache ? new RegExp("^" + name + ":[A-Z]+=(.*)$", "m").exec(cache)?.[1]?.trim() : undefined;
 }
 
 //Whether a configured compiler belongs to the chosen one: a cl.exe inside the chosen Visual Studio folder, or the same

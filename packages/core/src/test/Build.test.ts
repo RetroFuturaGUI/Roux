@@ -311,6 +311,23 @@ test("builds for the GameCube with devkitPro's toolchain file, and runs the prog
         assert.equal(wrong.summary, "no disc image");
         assert.ok(wrong.lines.some(line => "error" === line.severity && line.text.startsWith("The region p (")), JSON.stringify(wrong.lines));
 
+        //A store's package is made by Build. Run takes the .elf as the package is the same program
+        gameCube.output = "DolphinDepot";
+        gameCube.depot = { slug: "", category: "", summary: "An app", description: "", host: "GitHub", repository: "owner/app", permission: "", consoles: [], peripherals: [], screenshots: [], hero: "" };
+        Object.assign(values, { authors: ["Your Name"], license: "MIT" });
+        const withoutCategory = await run("build");
+        assert.equal(withoutCategory.summary, "no package", JSON.stringify(withoutCategory.lines));
+        assert.ok(withoutCategory.lines.some(line => "error" === line.severity && line.text.includes("needs a category")));
+
+        gameCube.depot.category = "demos";
+        writeFileSync(path.join(buildFolder, "CMakeCache.txt"), "CMAKE_BUILD_TYPE:STRING=Debug\n");
+        const packed = await run("build");
+        assert.equal(packed.summary, "built, 1 warning", JSON.stringify(packed.lines));
+        assert.ok(packed.lines.some(line => "note" === line.severity && line.text === "Wrote " + path.join(buildFolder, "DolphinDepot", "registry", "app", "manifest.json") + "."));
+        assert.ok(packed.lines.some(line => line.text.startsWith("Roux uploads nothing.")));
+        assert.ok(!(await run("build")).lines.some(line => line.text.startsWith("Roux uploads nothing.")), "said again only when something changed");
+        assert.ok((await run("run")).lines.find(line => "command" === line.severity)?.text.endsWith(" -e " + path.join(buildFolder, "App.elf")));
+
         gameCube.output = "Homebrew";
         assert.ok((await run("run")).lines.find(line => "command" === line.severity)?.text.endsWith(" -e " + path.join(buildFolder, "App.elf")));
     }

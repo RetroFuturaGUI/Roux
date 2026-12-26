@@ -1,7 +1,8 @@
 //The disc image of a built project, beside its program (.bechaml/Plan.md 3.4). Build and Run make it, and roux disc for builds made without Roux
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { OutputNote, ProjectValues } from "@retrofuturagui/roux-protocol";
+import { writeChangedFile } from "../build/ChangedFile.js";
 import { discPlatforms } from "../project/Catalog.js";
 import { makeBanner } from "./Banner.js";
 import { readBannerPicture } from "./BannerChecks.js";
@@ -53,18 +54,12 @@ export async function buildDiscImage(projectFolder: string, buildFolder: string,
     if ("problem" in made)
         return failed(made.problem);
 
-    //One that's the same stays, so its time tells when it last changed
-    if ((await stat(file).catch(() => undefined))?.size === made.image.length && made.image.equals(await readFile(file)))
-        return { file: file, isWritten: false, notes: notes, problem: "" };
-
     try
     {
-        await writeFile(file, made.image);
+        return { file: file, isWritten: await writeChangedFile(file, made.image), notes: notes, problem: "" };
     }
     catch (error)
     {
         return failed("Can't write " + file + ". Is it still open in Dolphin? (" + (error instanceof Error ? error.message : String(error)) + ")");
     }
-
-    return { file: file, isWritten: true, notes: notes, problem: "" };
 }

@@ -5,6 +5,7 @@ import path from "node:path";
 import type { BuildState, BuildStep, BuildTarget, Events, LogLine, ProjectValues, StepStatus, TargetDevice } from "@retrofuturagui/roux-protocol";
 import { defaultAbi, findAndroidSdk, isAppRunning, listDevices, minimumApiLevel, startEmulator, tripletOf } from "./AndroidDevices.js";
 import { buildDiscImage, makesDiscImage, type DiscBuild } from "../disc/DiscBuild.js";
+import { buildDepotPackage, makesDepotPackage } from "../depot/DepotBuild.js";
 import type { FindLicense } from "../depot/FontNotes.js";
 import { generateNeed, generateProject } from "../generate/Generator.js";
 import { isSharedLibrary } from "../generate/ProjectCMake.js";
@@ -557,20 +558,35 @@ export class BuildSession
         const code = await this.execute("build", toolset.cmake, ["--build", buildFolder], buildFolder, toolset.environment, buildFolder);
         const log = this._logs.get("build") ?? [];
         const upToDate = log.some(line => /^ninja: no work to do/.test(line.text));
-        let disc: DiscBuild | undefined;
+        let isPacked = false; //whether what's made of the program is new
 
         if (0 === code && !this._isStopping && values && makesDiscImage(values, target.platform))
         {
-            disc = await this.makeDisc("build", folder, buildFolder, target, values);
+            const disc = await this.makeDisc("build", folder, buildFolder, target, values);
 
             if (disc.problem)
             {
                 this._counts.delete("build");
                 return this.finish("build", "failed", "no disc image");
             }
+
+            isPacked = disc.isWritten;
         }
 
-        return this.finishProcess("build", code, code => 0 === code ? (upToDate && !disc?.isWritten ? "up to date" : "built") : "");
+        if (0 === code && !this._isStopping && values && makesDepotPackage(values, target.platform))
+        {
+            const isNew = await this.makePackage(folder, buildFolder, target, values);
+
+            if (undefined === isNew)
+            {
+                this._counts.delete("build");
+                return this.finish("build", "failed", "no package");
+            }
+
+            isPacked = isNew;
+        }
+
+        return this.finishProcess("build", code, code => 0 === code ? (upToDate && !isPacked ? "up to date" : "built") : "");
     }
 
     //Puts the built program on its disc image. Generate has told the warnings already, at their places in Project.bechaml
@@ -587,6 +603,43 @@ export class BuildSession
             this.log(step, { text: "Wrote " + disc.file + ".", severity: "note" });
 
         return disc;
+    }
+
+    //Puts the built program and what the project says about it into Dolphin Depot's folders. undefined when that failed, else
+    //whether anything changed. Generate has told the warnings already, except the one about the build itself
+    private async makePackage(folder: string, buildFolder: string, target: BuildTarget, values: ProjectValues): Promise<boolean | undefined>
+    {
+        const made = await buildDepotPackage(folder, buildFolder, values, target.platform);
+        const isChanged = 0 < made.written.length + made.removed.length;
+
+        for (const note of made.notes)
+        {
+            if ("error" === note.severity)
+                this.log("build", { text: note.text, severity: "error" });
+
+            if ("BuildType" === note.field)
+            {
+                ++this.stepCounts("build").warnings;
+                this.log("build", { text: note.text, severity: "warning" });
+            }
+        }
+
+        if (made.problem)
+        {
+            this.log("build", { text: made.problem, severity: "error" });
+            return undefined;
+        }
+
+        for (const name of made.written)
+            this.log("build", { text: "Wrote " + path.join(made.folder, name) + ".", severity: "note" });
+
+        for (const name of made.removed)
+            this.log("build", { text: "Removed " + path.join(made.folder, name) + ".", severity: "note" });
+
+        if (isChanged)
+            this.log("build", { text: made.nextStep, severity: "note" });
+
+        return isChanged;
     }
 
     private async runProgram(buildFolder: string, target: BuildTarget, values: ProjectValues | undefined): Promise<boolean>

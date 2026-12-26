@@ -4,7 +4,8 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import path from "node:path";
-import { buildDiscImage, Core, currentEnvironment, findClang, findProjectFolder, generateProject, makesDiscImage, makeSchema, parseBechaml, projectFileName, readProject, schemaPath } from "@retrofuturagui/roux-core";
+import { buildDepotPackage, buildDiscImage, Core, currentEnvironment, findClang, findProjectFolder, generateProject, makesDepotPackage, makesDiscImage, makeSchema, parseBechaml, projectFileName, readProject, schemaPath, type DiscBuild } from "@retrofuturagui/roux-core";
+import type { ProjectValues } from "@retrofuturagui/roux-protocol";
 import { checkPaths } from "./Check.js";
 import { ServeHost } from "./ServeHost.js";
 
@@ -28,6 +29,9 @@ Commands:
   disc [--project <folder>] [--build <folder>]
                                         Puts a built GameCube program on its disc image, <Name>.iso beside the .dol, for
                                         builds made without Roux (the newest under build/ when none is named)
+  package [--project <folder>] [--build <folder>]
+                                        Makes the Dolphin Depot package of a built GameCube program, the folder DolphinDepot
+                                        beside the .dol, as disc does an image
   build                                 Generate, configure and build (not built yet)
   run                                   Build, then start the program (not built yet)`;
 
@@ -49,6 +53,8 @@ async function main(args: string[]): Promise<number>
             return schema(options);
         case "disc":
             return disc(options);
+        case "package":
+            return storePackage(options);
         case "build":
         case "run":
             console.error("roux " + command + " isn't built yet.");
@@ -240,7 +246,7 @@ async function generate(options: string[]): Promise<number>
     return failed ? 1 : 0;
 }
 
-//--project <folder> and --build <folder>, which schema and disc take. undefined when anything else is there
+//--project <folder> and --build <folder>, which schema, disc and package take. undefined when anything else is there
 function projectAndBuild(command: string, options: string[]): { projectFolder?: string; buildFolder?: string } | undefined
 {
     const folders: { projectFolder?: string; buildFolder?: string } = {};
@@ -304,14 +310,21 @@ async function schema(options: string[]): Promise<number>
     return 0;
 }
 
-async function disc(options: string[]): Promise<number>
+interface BuiltProject
 {
-    const folders = projectAndBuild("disc", options);
+    readonly folder: string;
+    readonly buildFolder: string;
+    readonly values: ProjectValues;
+}
+
+//The project and its build that disc or package takes, the newest when none is named. undefined after saying what's wrong
+async function builtProject(command: string, options: string[], platform: string, output: string, what: string, isMade: (values: ProjectValues, platform: string) => boolean): Promise<BuiltProject | undefined>
+{
+    const folders = projectAndBuild(command, options);
 
     if (!folders)
-        return 1;
+        return undefined;
 
-    const platform = "GameCube";
     const folder = await findProjectFolder(folders.projectFolder ?? process.cwd());
     const projectFile = path.join(folder, projectFileName);
     const text = await readFile(projectFile, "utf8").catch(() => undefined);
@@ -319,7 +332,7 @@ async function disc(options: string[]): Promise<number>
     if (undefined === text)
     {
         console.error("There's no " + projectFileName + " in " + folder + ".");
-        return 1;
+        return undefined;
     }
 
     const document = parseBechaml(text);
@@ -328,13 +341,13 @@ async function disc(options: string[]): Promise<number>
     if (0 < document.diagnostics.length + problems.length)
     {
         console.error(projectFileName + " has errors: roux generate lists them.");
-        return 1;
+        return undefined;
     }
 
-    if (!makesDiscImage(values, platform))
+    if (!isMade(values, platform))
     {
-        console.error(projectFileName + " doesn't ask for a disc image: set <Output> to \"DiscImage\" in <" + platform + ">.");
-        return 1;
+        console.error(projectFileName + " doesn't ask for " + what + ": set <Output> to \"" + output + "\" in <" + platform + ">.");
+        return undefined;
     }
 
     const program = await newestBuildFile(path.join(folder, "build"), values.name + ".dol");
@@ -343,21 +356,69 @@ async function disc(options: string[]): Promise<number>
     if (!buildFolder)
     {
         console.error("No build under " + path.join(folder, "build") + " has a " + values.name + ".dol: build the project first, or name its folder with --build.");
-        return 1;
+        return undefined;
     }
 
-    const result = await buildDiscImage(folder, buildFolder, values, platform);
+    return { folder: folder, buildFolder: buildFolder, values: values };
+}
 
+//What's to say about a disc or package. false when it couldn't be made
+function reportMade(result: Pick<DiscBuild, "notes" | "problem">): boolean
+{
     for (const note of result.notes.filter(candidate => "note" !== candidate.severity))
         console.log(note.severity + ": " + note.text);
 
     if (result.problem)
-    {
         console.error(result.problem);
+
+    return "" === result.problem;
+}
+
+async function disc(options: string[]): Promise<number>
+{
+    const platform = "GameCube";
+    const project = await builtProject("disc", options, platform, "DiscImage", "a disc image", makesDiscImage);
+
+    if (!project)
         return 1;
-    }
+
+    const result = await buildDiscImage(project.folder, project.buildFolder, project.values, platform);
+
+    if (!reportMade(result))
+        return 1;
 
     console.log((result.isWritten ? "Wrote " : "Up to date: ") + (path.relative(process.cwd(), result.file) || result.file) + ".");
+    return 0;
+}
+
+async function storePackage(options: string[]): Promise<number>
+{
+    const platform = "GameCube";
+    const project = await builtProject("package", options, platform, "DolphinDepot", "a Dolphin Depot package", makesDepotPackage);
+
+    if (!project)
+        return 1;
+
+    const core = new Core(currentEnvironment(), { projectFolder: project.folder });
+    const result = await buildDepotPackage(project.folder, project.buildFolder, project.values, platform, font => core.sourceLicense(font));
+    core.close();
+
+    if (!reportMade(result))
+        return 1;
+
+    const relative = (name: string) => path.relative(process.cwd(), path.join(result.folder, name)) || result.folder;
+
+    for (const name of result.written)
+        console.log("Wrote " + relative(name) + ".");
+
+    for (const name of result.removed)
+        console.log("Removed " + relative(name) + ".");
+
+    if (0 === result.written.length + result.removed.length)
+        console.log("Up to date: " + relative("") + ".");
+    else
+        console.log(result.nextStep);
+
     return 0;
 }
 
