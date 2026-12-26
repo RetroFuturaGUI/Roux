@@ -22,13 +22,14 @@ const projectTextFields =
     "project-startwindow": "startWindow"
 };
 
+//edit may be a function making it once every edit before it is answered, so it starts from what those wrote
 function sendEdit(method, edit, onAnswer)
 {
     editChain = editChain.then(async () =>
     {
         try
         {
-            onAnswer(await HostBridge.request(method, { edit: edit }));
+            onAnswer(await HostBridge.request(method, { edit: "function" == typeof edit ? edit() : edit }));
         }
         catch (error)
         {
@@ -237,6 +238,7 @@ function showProjectValues(values, relativePath)
 
     fillPlatforms();
     fillScopes();
+    showDisc();
 }
 
 //Turns the file's compiler families into the indices script.js keeps.
@@ -527,6 +529,7 @@ if (HostBridge.isAvailable)
         showAppMessages();
     });
 
+    wireDisc();
     HostBridge.onEvent("project.changed", showSnapshot);
     HostBridge.ready.then(loadProject);
 }

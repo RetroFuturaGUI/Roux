@@ -1,10 +1,12 @@
 import { watch, type FSWatcher } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { AppEdit, AppValues, EditAnswer, ProjectEdit, ProjectSnapshot, ProjectValues, SettingsFile } from "@retrofuturagui/roux-protocol";
+import type { AppEdit, AppValues, DiscState, EditAnswer, ProjectEdit, ProjectSnapshot, ProjectValues, SettingsFile } from "@retrofuturagui/roux-protocol";
 import { parseBechaml } from "../bechaml/Parser.js";
 import type { Diagnostic, Document } from "../bechaml/Syntax.js";
+import { bannerPathMistake, discNotes, readBannerPicture } from "../disc/DiscChecks.js";
 import { editAppSettings, newAppSettingsText, readAppSettings } from "./AppSettingsFile.js";
+import { discPlatforms } from "./Catalog.js";
 import { editProject, newProjectText, projectFileName, readProject } from "./ProjectFile.js";
 import { toFileProblems } from "./Values.js";
 
@@ -30,7 +32,10 @@ export class ProjectSession
     private readonly _onOutsideChange: (snapshot: ProjectSnapshot) => void;
     //The text each file had when Roux last read or wrote it, so Roux's own writes aren't taken for outside changes.
     private readonly _knownTexts = new Map<string, FileText>();
+    //The banner pictures the discs name, each with its size and time, so a picture drawn again is an outside change too
+    private _knownPictures = new Map<string, string>();
     private readonly _watchers = new Map<string, FSWatcher>();
+    private _watchedFolders: string[] = [];
     private _queue: Promise<unknown> = Promise.resolve();
     private _changeTimer: NodeJS.Timeout | undefined;
     private _isWatching = false;
@@ -164,10 +169,44 @@ export class ProjectSession
             }
         }
 
-        if (this._isWatching)
-            this.watchFolders([this.folder, ...(app?.state.path ? [path.dirname(app.state.path)] : [])]);
+        const discs = await this.readDiscs(project.state.values);
 
-        return { snapshot: { folder: this.folder, project: project.state, app: app?.state }, project: project, app: app };
+        if (this._isWatching)
+            this.watchFolders([this.folder, ...(app?.state.path ? [path.dirname(app.state.path)] : []), ...[...this._knownPictures.keys()].map(file => path.dirname(file))]);
+
+        return { snapshot: { folder: this.folder, project: project.state, app: app?.state, discs: discs }, project: project, app: app };
+    }
+
+    //What the checks say about every disc image the project makes, and its picture for the preview
+    private async readDiscs(values: ProjectValues | undefined): Promise<Record<string, DiscState>>
+    {
+        const discs: Record<string, DiscState> = {};
+        const pictures = new Map<string, string>();
+
+        for (const platform of values ? discPlatforms.filter(name => values.platforms.includes(name)) : [])
+        {
+            const settings = values?.platformSettings[platform];
+
+            if (!values || "DiscImage" !== settings?.output)
+                continue;
+
+            const image = settings.disc?.bannerImage ?? "";
+            const picture = image && !bannerPathMistake(image) ? image : "";
+
+            if (picture)
+                pictures.set(path.join(this.folder, picture), await fileStamp(path.join(this.folder, picture)));
+
+            const bytes = picture ? (await readBannerPicture(this.folder, picture)).bytes : undefined;
+
+            discs[platform] =
+            {
+                notes: await discNotes(settings.disc, this.folder, values.name, values.authors),
+                bannerPicture: bytes ? "data:image/png;base64," + bytes.toString("base64") : ""
+            };
+        }
+
+        this._knownPictures = pictures;
+        return discs;
     }
 
     private async readKnown(file: string): Promise<FileText>
@@ -210,6 +249,8 @@ export class ProjectSession
     //are tried again on the next read.
     private watchFolders(folders: string[]): void
     {
+        this._watchedFolders = folders;
+
         for (const [folder, watcher] of this._watchers)
         {
             if (!folders.includes(folder))
@@ -251,8 +292,17 @@ export class ProjectSession
                 const before = files.map(file => this._knownTexts.get(file));
                 const texts = await Promise.all(files.map(readText));
 
-                if (texts.every((text, index) => text === before[index]))
+                const pictures = [...this._knownPictures];
+                const stamps = await Promise.all(pictures.map(([file]) => fileStamp(file)));
+
+                if (texts.every((text, index) => text === before[index]) && stamps.every((stamp, index) => stamp === pictures[index]?.[1]))
+                {
+                    //A folder a file is expected in may be there by now
+                    if (this._isWatching)
+                        this.watchFolders(this._watchedFolders);
+
                     return;
+                }
 
                 const read = await this.readAll();
 
@@ -299,6 +349,12 @@ async function readText(file: string): Promise<FileText>
     {
         return error instanceof TypeError ? null : undefined;
     }
+}
+
+//Changes when the file is written again. "" for a missing one
+async function fileStamp(file: string): Promise<string>
+{
+    return stat(file).then(info => info.size + ":" + info.mtimeMs, () => "");
 }
 
 //The folder of the project to open from start: the nearest one up with a Project.bechaml, else the nearest one up with a

@@ -350,6 +350,7 @@ body
 }
 
 .field input:not([type="checkbox"]),
+.field textarea,
 .field select,
 .field button,
 .entries button,
@@ -411,7 +412,8 @@ fieldset > button.add
     flex: 1;
 }
 
-.field.invalid input
+.field.invalid input,
+.field.invalid textarea
 {
     border-color: var(--roux-error);
 }
@@ -420,6 +422,17 @@ fieldset > button.add
 {
     color: var(--roux-error);
     font-size: 0.9em;
+}
+
+/* What a disc's checks say beside errors. The hint stays, since nothing has to be changed */
+.field.warned .message
+{
+    color: var(--roux-warning);
+}
+
+.field.noted .message
+{
+    color: var(--roux-muted);
 }
 
 /* Standards this computer can't build yet: listed, grayed out, still selectable. */
@@ -476,6 +489,99 @@ fieldset > button.add
 .features
 {
     grid-template-columns: 1fr;
+}
+
+/* A disc's data */
+.disc-id
+{
+    font-size: 1.3em;
+    letter-spacing: 0.15em;
+}
+
+.field input.disc-code
+{
+    justify-self: start;
+    width: 6em;
+    font-family: Consolas, "DejaVu Sans Mono", monospace;
+}
+
+.disc-taken,
+.disc-banner,
+.disc-languages
+{
+    grid-column: 2;
+}
+
+.disc-taken summary
+{
+    cursor: pointer;
+    color: var(--roux-muted);
+    font-size: 0.9em;
+}
+
+#disc-taken-codes
+{
+    max-height: 14em;
+    overflow-y: auto;
+    margin-top: 4px;
+    font-family: Consolas, "DejaVu Sans Mono", monospace;
+    font-size: 0.9em;
+    line-height: 1.6;
+}
+
+#disc-taken-codes p
+{
+    margin: 0;
+}
+
+#disc-taken-codes mark
+{
+    background-color: var(--roux-warning);
+    color: var(--roux-background);
+}
+
+.disc-banner
+{
+    width: 192px;
+    height: 64px;
+    image-rendering: pixelated;
+    border: 1px solid var(--roux-border);
+}
+
+.disc-languages
+{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.disc-languages button.active
+{
+    border-color: var(--roux-accent-border);
+    background-color: var(--roux-tab-active);
+}
+
+.disc-languages .error::after { content: " ✖"; color: var(--roux-error); }
+.disc-languages .warning::after { content: " ⚠"; color: var(--roux-warning); }
+
+.field .inline textarea
+{
+    flex: 1;
+    min-width: 0;
+    resize: vertical;
+}
+
+.disc-count
+{
+    flex: 0 0 8.5em;
+    align-self: center;
+    color: var(--roux-muted);
+    font-size: 0.85em;
+}
+
+.disc-count.over
+{
+    color: var(--roux-error);
 }
 
 /* The codec switch spans both columns; its warning shows only while it's on. */
@@ -1005,7 +1111,10 @@ fieldset > button.add
     .field .add,
     .field .source,
     .field .reset,
-    .field.setting > .hint
+    .field.setting > .hint,
+    .disc-taken,
+    .disc-banner,
+    .disc-languages
     {
         grid-column: 1;
     }

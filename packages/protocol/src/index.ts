@@ -143,6 +143,26 @@ export interface DiscNote
     text: string;
 }
 
+//How a platform's disc image stands, sent while its output is DiscImage
+export interface DiscState
+{
+    notes: DiscNote[];
+    bannerPicture: string; //a data: URL, "" while there's no picture of the right size
+}
+
+//What a disc can be given. Game and publisher codes are bare, without any names
+export interface DiscCatalog
+{
+    platforms: string[]; //the ones with discs
+    systems: { letter: string; name: string }[];
+    regions: { letter: string; name: string; consoles: string[]; isOfficial: boolean }[]; //consoles: those it may be made for, the default first
+    consoleRegions: string[]; //in the order of their values on the disc: 0, 1, 2
+    publishers: string[];
+    takenGames: Record<string, string[]>; //by system letter
+    languages: Record<string, string[]>; //the banner's, by console region
+    textBytes: Record<string, number>; //how many fit, by the text's name: "ShortName"
+}
+
 //What one platform's block (<Windows>) in Project.bechaml says.
 export interface PlatformSettings
 {
@@ -298,6 +318,7 @@ export interface ProjectSnapshot
     folder: string;
     project: SettingsFile<ProjectValues>;
     app?: SettingsFile<AppValues>; //missing while Project.bechaml can't be read, since it names the file.
+    discs: Record<string, DiscState>; //by platform, for those that make a disc image
 }
 
 export type ProjectEdit =
@@ -568,6 +589,7 @@ export interface Methods
     "project.load": { params: Record<string, never>; result: ProjectSnapshot };
     "project.create": { params: Record<string, never>; result: ProjectSnapshot };
     "project.edit": { params: { edit: ProjectEdit }; result: EditAnswer };
+    "disc.catalog": { params: Record<string, never>; result: DiscCatalog };
     "app.create": { params: Record<string, never>; result: ProjectSnapshot };
     "app.edit": { params: { edit: AppEdit }; result: EditAnswer };
     "build.load": { params: Record<string, never>; result: { state: BuildState; logs: Partial<Record<BuildStep, LogLine[]>> } };

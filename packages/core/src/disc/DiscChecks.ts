@@ -45,6 +45,12 @@ export function consoleOf(disc: DiscSettings): ConsoleRegion
     return consoleRegions.find(name => name === disc.consoleRegion) ?? consolesOf(disc.region)[0] ?? "America";
 }
 
+//Why the picture's path can't be one, whether or not there's a file
+export function bannerPathMistake(name: string): string
+{
+    return relativePathMistake(name) || (name.split("/").includes("..") ? "The picture lies inside the project folder." : "");
+}
+
 //What can't be right, whatever else is still to be filled in. An empty text isn't set yet
 function mistakesOf(disc: DiscSettings): Mistake[]
 {
@@ -78,10 +84,8 @@ function mistakesOf(disc: DiscSettings): Mistake[]
             wrong(field, field + " is a whole number from 0 to 255.");
     }
 
-    const pathMistake = disc.bannerImage ? relativePathMistake(disc.bannerImage) || (disc.bannerImage.split("/").includes("..") ? "The picture lies inside the project folder." : "") : "";
-
-    if (pathMistake)
-        wrong("Image", pathMistake);
+    if (disc.bannerImage && bannerPathMistake(disc.bannerImage))
+        wrong("Image", bannerPathMistake(disc.bannerImage));
 
     const twice = duplicate(disc.texts.map(text => text.language));
 
@@ -151,7 +155,7 @@ function textMistake(name: string, size: number, source: BannerSource, consoleRe
 export async function discNotes(disc: DiscSettings | undefined, projectFolder: string, projectName: string, authors: readonly string[]): Promise<DiscNote[]>
 {
     if (!disc)
-        return [{ severity: "error", field: "Disc", text: "A disc image needs a <Disc> with its Game, Region and Publisher." }];
+        return [{ severity: "error", field: "Disc", text: "A disc image needs a game code, a region and a publisher code in <Disc>." }];
 
     const notes: DiscNote[] = mistakesOf(disc).map(mistake => ({ severity: "error", ...mistake }));
     const add = (severity: DiscNote["severity"], field: string, text: string) => notes.push({ severity: severity, field: field, text: text });
@@ -197,20 +201,31 @@ export async function discNotes(disc: DiscSettings | undefined, projectFolder: s
     if (!disc.bannerImage)
         add("warning", "Image", "The disc has no banner picture, so the console's menu shows a black one.");
     else if (!notes.some(note => "Image" === note.field))
-        await checkPicture(path.join(projectFolder, disc.bannerImage), disc.bannerImage, text => add("error", "Image", text));
+    {
+        const mistake = (await readBannerPicture(projectFolder, disc.bannerImage)).mistake;
+
+        if (mistake)
+            add("error", "Image", mistake);
+    }
 
     return notes;
 }
 
-async function checkPicture(file: string, name: string, wrong: (text: string) => void): Promise<void>
+//The picture's file when the banner can take it, else why it can't
+export async function readBannerPicture(projectFolder: string, name: string): Promise<{ bytes?: Buffer; mistake: string }>
 {
-    const bytes = await readFile(file).catch(() => undefined);
-    const size = bytes && pngSize(bytes);
+    const bytes = await readFile(path.join(projectFolder, name)).catch(() => undefined);
 
     if (!bytes)
-        wrong("The banner picture " + name + " can't be read. Its path starts at the project folder.");
-    else if (!size)
-        wrong("The banner picture " + name + " isn't a PNG.");
-    else if (bannerWidth !== size.width || bannerHeight !== size.height)
-        wrong("The banner picture " + name + " is " + size.width + " x " + size.height + " pixels. It has to be " + bannerWidth + " x " + bannerHeight + ".");
+        return { mistake: "The banner picture " + name + " can't be read. Its path starts at the project folder." };
+
+    const size = pngSize(bytes);
+
+    if (!size)
+        return { mistake: "The banner picture " + name + " isn't a PNG." };
+
+    if (bannerWidth !== size.width || bannerHeight !== size.height)
+        return { mistake: "The banner picture " + name + " is " + size.width + " x " + size.height + " pixels. It has to be " + bannerWidth + " x " + bannerHeight + "." };
+
+    return { bytes: bytes, mistake: "" };
 }

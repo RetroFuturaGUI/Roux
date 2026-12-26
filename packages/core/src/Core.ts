@@ -1,5 +1,6 @@
 import type { AssetView, FontClash, FontSource } from "@retrofuturagui/roux-protocol";
 import { BuildSession, buildSteps, type BuildContext } from "./build/BuildSession.js";
+import { discCatalog } from "./disc/DiscCatalog.js";
 import { BitmapFonts } from "./fonts/BitmapFonts.js";
 import { encodingCoverage } from "./fonts/Encodings.js";
 import { fontCartographer } from "./fonts/FontCartographer.js";
@@ -124,6 +125,7 @@ export class Core
         });
 
         this.server.register("project.load", () => this.project().load());
+        this.server.register("disc.catalog", async () => discCatalog());
         this.server.register("project.create", () => this.project().createProject());
         this.server.register("app.create", () => this.project().createApp());
 

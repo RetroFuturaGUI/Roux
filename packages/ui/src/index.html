@@ -9,6 +9,7 @@
         <script src="fontchoices.js" defer></script>
         <script src="fontfinder.js" defer></script>
         <script src="app.js" defer></script>
+        <script src="disc.js" defer></script>
         <script src="project.js" defer></script>
         <script src="build.js" defer></script>
         <script src="assets.js" defer></script>
@@ -293,6 +294,99 @@ Rebuilt for other projects: none</pre>
                             <span class="label">Compiler flags</span>
                             <div class="choices" id="project-flags"></div>
                             <span class="hint">For the app and RetroFuturaGUI, written as the platform's compiler takes them. A flag the compiler has nothing like isn't offered.</span>
+                        </div>
+                        <div class="field" id="project-output-field" hidden>
+                            <label for="project-output">Output</label>
+                            <select id="project-output">
+                                <option value="Homebrew">Homebrew app (.dol)</option>
+                                <option value="DiscImage">Disc image (.iso, and the .dol)</option>
+                            </select>
+                            <span class="hint">A homebrew app has no ID, region or banner. Only a disc has them.</span>
+                        </div>
+                    </fieldset>
+
+                    <!-- Shown for a platform with discs while its output is a disc image (disc.js). data-disc is the DiscNote field shown there -->
+                    <fieldset id="project-disc" hidden>
+                        <legend>Disc</legend>
+                        <ul class="warnings" id="disc-notes" hidden></ul>
+                        <div class="field">
+                            <span class="label">Game ID</span>
+                            <code class="disc-id" id="disc-id"></code>
+                            <span class="hint">System, game, region and publisher. FZ and Fz are two codes.</span>
+                        </div>
+                        <div class="field" data-disc="System">
+                            <label for="disc-system">System</label>
+                            <select id="disc-system"></select>
+                        </div>
+                        <div class="field" data-disc="Game">
+                            <label for="disc-game">Game code</label>
+                            <input id="disc-game" class="disc-code" maxlength="2" spellcheck="false" autocomplete="off"/>
+                            <span class="hint">Two letters or digits of your own.</span>
+                            <details class="disc-taken">
+                                <summary id="disc-taken-summary"></summary>
+                                <div id="disc-taken-codes"></div>
+                            </details>
+                        </div>
+                        <div class="field" data-disc="Region">
+                            <label for="disc-region">Region</label>
+                            <select id="disc-region"></select>
+                            <span class="hint">Where the app is released. The lowercase letters and digits are for nations that never had a letter.</span>
+                        </div>
+                        <div class="field" data-disc="ConsoleRegion">
+                            <label for="disc-console">Console region</label>
+                            <select id="disc-console"></select>
+                            <span class="hint" id="disc-console-hint"></span>
+                        </div>
+                        <div class="field" data-disc="Publisher">
+                            <label for="disc-publisher">Publisher code</label>
+                            <input id="disc-publisher" class="disc-code" list="disc-publishers" maxlength="2" spellcheck="false" autocomplete="off"/>
+                            <datalist id="disc-publishers"></datalist>
+                            <span class="hint">Two letters or digits: a code in use from the list, or your own.</span>
+                        </div>
+                        <div class="field" data-disc="Number">
+                            <label for="disc-number">Disc number</label>
+                            <input id="disc-number" class="disc-code" inputmode="numeric" autocomplete="off"/>
+                            <span class="hint">Only for a game on several discs. The first is 0.</span>
+                        </div>
+                        <div class="field" data-disc="Version">
+                            <label for="disc-version">Revision</label>
+                            <input id="disc-version" class="disc-code" inputmode="numeric" autocomplete="off"/>
+                            <span class="hint">0 for the first release, up to 255.</span>
+                        </div>
+                        <div class="field" data-disc="Image">
+                            <label for="disc-image">Banner picture</label>
+                            <div class="inline">
+                                <input id="disc-image" spellcheck="false" autocomplete="off"/>
+                                <button type="button" class="change">Change</button>
+                            </div>
+                            <img class="disc-banner" id="disc-banner" alt="The disc's banner, twice its size" hidden/>
+                            <span class="hint">A PNG of 96 x 32 pixels, its path starting at the project folder: Disc/Banner.png. The console's menu and Dolphin's game list show it.</span>
+                        </div>
+                        <div class="field">
+                            <span class="label" id="disc-languages-label">Banner texts</span>
+                            <div class="disc-languages" id="disc-languages" role="group" aria-labelledby="disc-languages-label"></div>
+                            <span class="hint" id="disc-language-hint"></span>
+                        </div>
+                        <div class="field" data-disc-text="ShortName">
+                            <label for="disc-short-name">Short name</label>
+                            <div class="inline"><input id="disc-short-name"/><span class="disc-count"></span></div>
+                        </div>
+                        <div class="field" data-disc-text="LongName">
+                            <label for="disc-long-name">Full name</label>
+                            <div class="inline"><input id="disc-long-name"/><span class="disc-count"></span></div>
+                        </div>
+                        <div class="field" data-disc-text="ShortMaker">
+                            <label for="disc-short-maker">Short developer name</label>
+                            <div class="inline"><input id="disc-short-maker"/><span class="disc-count"></span></div>
+                        </div>
+                        <div class="field" data-disc-text="LongMaker">
+                            <label for="disc-long-maker">Full developer name</label>
+                            <div class="inline"><input id="disc-long-maker"/><span class="disc-count"></span></div>
+                        </div>
+                        <div class="field" data-disc-text="Description">
+                            <label for="disc-description">Description</label>
+                            <div class="inline"><textarea id="disc-description" rows="2"></textarea><span class="disc-count"></span></div>
+                            <span class="hint">Two lines at most.</span>
                         </div>
                     </fieldset>
 

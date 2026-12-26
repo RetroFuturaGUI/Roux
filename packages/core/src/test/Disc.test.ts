@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import type { DiscSettings } from "@retrofuturagui/roux-protocol";
 import { parseBechaml } from "../bechaml/Parser.js";
 import { bannerTexts, consoleOf, discMistake, discNotes } from "../disc/DiscChecks.js";
+import { discCatalog } from "../disc/DiscCatalog.js";
 import { encodeDiscText } from "../disc/DiscText.js";
 import { generateProject } from "../generate/Generator.js";
 import { editProject, isProjectEdit, newProjectText, readProject } from "../project/ProjectFile.js";
@@ -248,7 +249,7 @@ test("notes what a disc image still lacks and what doesn't fit it", async () =>
         writeFileSync(picture, pngHeader(96, 32));
         assert.deepEqual(await notesOf(freeDisc, folder), []);
 
-        assert.deepEqual(await notesOf(undefined), ["error Disc: A disc image needs a <Disc> with its Game, Region and Publisher."]);
+        assert.deepEqual(await notesOf(undefined), ["error Disc: A disc image needs a game code, a region and a publisher code in <Disc>."]);
         assert.deepEqual((await notesOf({ ...freeDisc, game: "", region: "", publisher: "" }, folder)).map(note => note.split(":")[0]), ["error Game", "error Region", "error Publisher"]);
         assert.deepEqual(await notesOf({ ...freeDisc, bannerImage: "" }), ["warning Image: The disc has no banner picture, so the console's menu shows a black one."]);
 
@@ -312,7 +313,7 @@ test("stops Generate on a disc image's errors, where they are, and only warns of
         const problems = async () => (await generateProject(folder)).problems.filter(problem => problem.file.endsWith("Project.bechaml")).map(problem => problem.line + ":" + problem.column + " " + problem.severity + " " + problem.message.slice(0, 40));
 
         project("");
-        assert.deepEqual(await problems(), ["11:9 error A disc image needs a <Disc> with its Gam"]);
+        assert.deepEqual(await problems(), ["11:9 error A disc image needs a game code, a region"]);
 
         project("        <Disc Game=\"q9\" Region=\"E\"\n              Publisher=\"my\" ConsoleRegion=\"Europe\"/>\n");
         assert.deepEqual(await problems(), ["13:30 error The region E (USA) goes with the console", "12:9 warning The disc has no banner picture, so the c"]);
@@ -324,4 +325,15 @@ test("stops Generate on a disc image's errors, where they are, and only warns of
     {
         rmSync(folder, { recursive: true, force: true });
     }
+});
+
+test("offers the page bare codes, every region with its consoles, and the bytes that fit", () =>
+{
+    const catalog = discCatalog();
+    assert.deepEqual([catalog.regions.length, new Set(catalog.regions.map(region => region.letter)).size], [62, 62]);
+    assert.deepEqual(catalog.regions.find(region => "t" === region.letter), { letter: "t", name: "Thailand", consoles: ["America", "Japan"], isOfficial: false });
+    assert.ok([...catalog.publishers, ...Object.values(catalog.takenGames).flat()].every(code => /^[A-Za-z0-9]{2}$/.test(code)));
+    assert.ok(catalog.publishers.includes("5D") && catalog.publishers.includes("5d"));
+    assert.deepEqual(catalog.languages.Europe, ["English", "German", "French", "Spanish", "Italian", "Dutch"]);
+    assert.deepEqual(catalog.textBytes, { ShortName: 31, ShortMaker: 31, LongName: 63, LongMaker: 63, Description: 127 });
 });

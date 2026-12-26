@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import type { ProjectSnapshot } from "@retrofuturagui/roux-protocol";
+import type { DiscSettings, ProjectSnapshot } from "@retrofuturagui/roux-protocol";
 import { findProjectFolder, ProjectSession } from "../project/ProjectSession.js";
 
 function temporaryFolder(): string
@@ -104,5 +104,48 @@ test("finds the project folder from a folder inside it", async () =>
     finally
     {
         rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test("says how a disc image stands, and notices its picture change", { timeout: 20000 }, async () =>
+{
+    const folder = temporaryFolder();
+    const changes: ProjectSnapshot[] = [];
+    const session = new ProjectSession(folder, "GameCube", snapshot => changes.push(snapshot));
+    const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0, bannerImage: "Disc/Banner.png", texts: [] };
+    const severities = (snapshot: ProjectSnapshot | undefined) => snapshot?.discs.GameCube?.notes.map(note => note.severity + " " + note.field);
+
+    //As much of a PNG as its size takes
+    const picture = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 96, 0, 0, 0, 32]).copy(picture);
+
+    try
+    {
+        await session.load();
+        assert.deepEqual((await session.createProject()).discs, {}, "a homebrew app has no disc");
+        assert.deepEqual(severities((await session.editProject({ key: "output", platform: "GameCube", value: "DiscImage" })).snapshot), ["error Disc"]);
+        assert.deepEqual(severities((await session.editProject({ key: "disc", platform: "GameCube", value: disc })).snapshot), ["error Image"]);
+
+        //Its folder isn't there yet either
+        mkdirSync(path.join(folder, "Disc"));
+        writeFileSync(path.join(folder, "Disc", "Banner.png"), picture);
+        const drawn = await nextChange(changes, 5000);
+        assert.deepEqual(severities(drawn), []);
+        assert.equal(drawn?.discs.GameCube?.bannerPicture, "data:image/png;base64," + picture.toString("base64"));
+
+        picture.writeUInt32BE(64, 20);
+        writeFileSync(path.join(folder, "Disc", "Banner.png"), Buffer.concat([picture, picture]));
+        const larger = await nextChange(changes, 5000);
+        assert.deepEqual(severities(larger), ["error Image"]);
+        assert.equal(larger?.discs.GameCube?.bannerPicture, "");
+
+        const refused = await session.editProject({ key: "disc", platform: "GameCube", value: { ...disc, region: "E", consoleRegion: "Europe" } });
+        assert.equal(refused.isWritten, false);
+        assert.deepEqual((await session.editProject({ key: "output", platform: "GameCube", value: "Homebrew" })).snapshot.discs, {});
+    }
+    finally
+    {
+        session.close();
+        rmSync(folder, { recursive: true, force: true });
     }
 });
