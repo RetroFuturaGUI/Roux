@@ -495,6 +495,7 @@ function showServedState(state)
     fillBuildPlatforms();
     fillBuildDevices();
     fillBuildAdmin();
+    followBuildPlatform();
     document.getElementById("build-debug").hidden = !servedTarget.canDebug;
     showSteps();
 }

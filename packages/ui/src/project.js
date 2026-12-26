@@ -237,8 +237,26 @@ function showProjectValues(values, relativePath)
         + (0 < unoffered.length ? " The file also lists " + unoffered.join(", ") + ", which this page doesn't offer yet; they stay as they are." : "");
 
     fillPlatforms();
+    followBuildPlatform();
     fillScopes();
     showDisc();
+}
+
+//The Build tab's platform the Project tab last changed to
+let followedPlatform = "";
+
+//Shows the platform chosen in the Build tab, whose settings are most likely wanted. Only when that one changes, so another picked here stays
+function followBuildPlatform()
+{
+    const platform = servedTarget?.platform ?? "";
+    const select = document.getElementById("project-platform");
+
+    if (!projectSnapshot || followedPlatform == platform || ![...select.options].some(option => option.value == platform))
+        return;
+
+    followedPlatform = platform;
+    select.value = platform;
+    select.dispatchEvent(new Event("change"));
 }
 
 //Turns the file's compiler families into the indices script.js keeps.

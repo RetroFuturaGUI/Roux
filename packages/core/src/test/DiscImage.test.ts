@@ -140,6 +140,11 @@ test("refuses a program or an apploader the console couldn't load", () =>
     assert.equal(problem({ program: program({ dataAddress: 0x81200000 - 0x40 }) }), "");
     assert.match(problem({ program: program({ dataAddress: 0x81200000 - 0x20 }) }), /too big for a disc by 1 KB: it reaches 0x81200020/);
     assert.match(problem({ program: program({ clearedSize: 0x01800000 }) }), /more memory than the console has/);
+
+    //The file table and the 8 KB from 0x440 of the disc lie at the end of memory. The program clears from 0x80004040 here
+    const free = 0x81800000 - 0x40 - 0x2000 - 0x80004040;
+    assert.equal(problem({ program: program({ clearedSize: free }) }), "");
+    assert.match(problem({ program: program({ clearedSize: free + 0x20 }) }), /needs 1 KB more memory/);
     assert.match(problem({ program: program({ dataAddress: 0x80004010 }) }), /aligned to 32 bytes/);
     assert.match(problem({ program: program({ dataSize: 0x400, sizeInFile: 0x40 }) }), /isn't a \.dol/);
     assert.match(problem({ program: Buffer.from("not a program") }), /isn't a \.dol/);

@@ -17,6 +17,7 @@ const apploaderHeaderSize = 0x20;
 const apploaderAddress = 0x81200000;
 const memoryEnd = 0x81800000;
 const memorySize = 0x01800000;
+const discInfoSize = 0x2000; //from 0x440 of the disc, which the apploader loads below the file table
 const programHeaderSize = 0x100;
 const programSectionCount = 18;
 const alignment = 0x100;
@@ -39,7 +40,7 @@ export function makeDiscImage(contents: DiscContents): { readonly image: Buffer 
     const files = [{ name: "opening.bnr", bytes: banner }];
     const tableSize = fileTable(files, 0).table.length;
     const { table, places, end } = fileTable(files, roundUp(tableOffset + tableSize, alignment));
-    const problem = programProblem(program, memoryEnd - roundUp(tableSize, 0x20));
+    const problem = programProblem(program, memoryEnd - roundUp(tableSize, 0x20) - discInfoSize);
 
     if (problem)
         return { problem: problem };
