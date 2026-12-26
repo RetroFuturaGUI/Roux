@@ -3,7 +3,9 @@ import { formatBool, formatList, formatString } from "../bechaml/Edit.js";
 import { BechamlEditor, findChild, stringAttribute, type ElementPath } from "../bechaml/Editor.js";
 import type { Diagnostic, Document } from "../bechaml/Syntax.js";
 import { compareVersions } from "../setup/Version.js";
-import { compilerFlags, featureNames, languageStandards, platformCompilers, platformLanguages, platformNames } from "./Catalog.js";
+import { discMistake } from "../disc/DiscChecks.js";
+import { compilerFlags, discPlatforms, featureNames, languageStandards, outputNames, platformCompilers, platformLanguages, platformNames } from "./Catalog.js";
+import { isDiscSettings, readDisc, writeDisc, writeOutput } from "./DiscFile.js";
 import { duplicate, isStringList, relativePathMistake, ValueReader } from "./Values.js";
 
 export const projectFileName = "Project.bechaml";
@@ -84,7 +86,8 @@ export function readProject(document: Document): { values: ProjectValues; proble
             standard: language ? stringAttribute(language, "Standard") ?? "" : "",
             compiler: reader.string(findChild(block, { name: "Compiler" }), "\"MSVC\""),
             compilerFlags: reader.strings(findChild(block, { name: "CompilerFlags" }), "{ \"Wall\", \"Werror\" }"),
-            ...(startWindow ? { startWindow: reader.string(startWindow, "\"source/code/Windows/MainWindow.bechaml\"") } : {})
+            ...(startWindow ? { startWindow: reader.string(startWindow, "\"source/code/Windows/MainWindow.bechaml\"") } : {}),
+            ...readDisc(block, reader)
         };
     }
 
@@ -185,6 +188,12 @@ export function projectEditMistake(edit: ProjectEdit): string
             return "";
         case "platform":
             return platformSettingsMistake(edit.platform, edit.value);
+        case "output":
+        case "disc":
+            if (!discPlatforms.includes(edit.platform))
+                return "Roux makes disc images for " + discPlatforms.join(", ") + " only, not for " + edit.platform + ".";
+
+            return "disc" === edit.key ? discMistake(edit.value) : "";
     }
 }
 
@@ -234,7 +243,16 @@ export function isProjectEdit(edit: unknown): edit is ProjectEdit
     if (Object.hasOwn(boolElements, key))
         return "boolean" === typeof value;
 
-    if ("platform" !== key || !("platform" in edit) || "string" !== typeof edit.platform)
+    if (!("platform" in edit) || "string" !== typeof edit.platform)
+        return false;
+
+    if ("output" === key)
+        return outputNames.some(name => name === value);
+
+    if ("disc" === key)
+        return isDiscSettings(value);
+
+    if ("platform" !== key)
         return false;
 
     const settings = value as Partial<PlatformSettings> | null;
@@ -275,6 +293,12 @@ export function editProject(document: Document, edit: ProjectEdit): { text: stri
             break;
         case "platform":
             writePlatformSettings(editor, edit.platform, edit.value);
+            break;
+        case "output":
+            writeOutput(editor, platformPath(edit.platform), edit.value);
+            break;
+        case "disc":
+            writeDisc(editor, platformPath(edit.platform), edit.value);
             break;
         default:
             editor.setValue([{ name: textElements[edit.key] }], formatString(edit.value));

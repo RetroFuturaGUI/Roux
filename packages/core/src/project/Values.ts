@@ -53,6 +53,45 @@ export class ValueReader
         return false;
     }
 
+    problem(at: { readonly start: number; readonly end: number }, message: string): void
+    {
+        this.problems.push({ start: at.start, end: at.end, message: message });
+    }
+
+    //"" for a missing attribute
+    stringAttribute(element: Element, name: string, example: string): string
+    {
+        const attribute = element.attributes.find(candidate => name === candidate.name);
+
+        if (!attribute || "String" === attribute.value?.kind)
+            return "String" === attribute?.value?.kind ? attribute.value.value : "";
+
+        this.problem(attribute.value ?? attribute, name + " is a string, such as " + example + ".");
+        return "";
+    }
+
+    //0 for a missing attribute
+    integerAttribute(element: Element, name: string): number
+    {
+        const attribute = element.attributes.find(candidate => name === candidate.name);
+
+        if (!attribute || "Integer" === attribute.value?.kind)
+            return "Integer" === attribute?.value?.kind ? attribute.value.value : 0;
+
+        this.problem(attribute.value ?? attribute, name + " is a whole number, such as 0.");
+        return 0;
+    }
+
+    //Reports every attribute and child the element doesn't have, such as a misspelled one
+    knownParts(element: Element, attributes: readonly string[], children: readonly string[]): void
+    {
+        for (const [part, names, kind] of [...element.attributes.map(attribute => [attribute, attributes, "attribute"] as const), ...element.elements.map(child => [child, children, "element"] as const)])
+        {
+            if (!names.includes(part.name))
+                this.problem(part, "<" + element.name + "> has no " + kind + " " + part.name + (0 < names.length ? ". It knows " + names.join(", ") + "." : "."));
+        }
+    }
+
     //A number as the form shows it: "25", "12.5".
     numberText(value: Value | undefined, what: string): string
     {

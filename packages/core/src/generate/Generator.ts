@@ -9,7 +9,9 @@ import type { Document, Element } from "../bechaml/Syntax.js";
 import { bitmapFontPlaces, runtimeGlyphTable } from "../fonts/BitmapFonts.js";
 import { readGlyphTable } from "../fonts/BitmapFontTable.js";
 import { readAppSettings } from "../project/AppSettingsFile.js";
+import { discNotes } from "../disc/DiscChecks.js";
 import { bitmapEncodings, bitmapFontPlatforms } from "../project/Catalog.js";
+import { discFieldOffset } from "../project/DiscFile.js";
 import { projectEditMistake, projectFileName, readProject } from "../project/ProjectFile.js";
 import { newCMakeListsText, updateRegions } from "./CMakeRegions.js";
 import { schemaVersion, type Schema } from "../schema/Schema.js";
@@ -680,7 +682,16 @@ export async function generateProject(folder: string): Promise<GenerateResult>
     for (const mistake of valueMistakes(values, document))
         at(mistake.offset, "error", mistake.message);
 
-    if (0 < problems.length)
+    for (const platform of values.platforms.filter(name => "DiscImage" === values.platformSettings[name]?.output))
+    {
+        for (const note of await discNotes(values.platformSettings[platform]?.disc, folder, values.name, values.authors))
+        {
+            if ("note" !== note.severity)
+                at(discFieldOffset(document, platform, note.field), note.severity, note.text);
+        }
+    }
+
+    if (problems.some(problem => "error" === problem.severity))
         return { hasProject: true, problems: problems, written: [], removed: [] };
 
     const staleSchema = await schemaStaleness(folder);
