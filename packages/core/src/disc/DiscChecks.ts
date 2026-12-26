@@ -6,7 +6,7 @@ import type { BannerText, DiscNote, DiscSettings } from "@retrofuturagui/roux-pr
 import { duplicate, relativePathMistake } from "../project/Values.js";
 import { discEncodingName, encodeDiscText } from "./DiscText.js";
 import { consoleRegions, consolesOf, customRegions, discSystems, officialRegions, useOfGameCode, type ConsoleRegion } from "./GameIds.js";
-import { pngSize } from "./PngImage.js";
+import { pngSize, readPng, type Picture } from "./PngImage.js";
 
 export const bannerWidth = 96;
 export const bannerHeight = 32;
@@ -211,8 +211,8 @@ export async function discNotes(disc: DiscSettings | undefined, projectFolder: s
     return notes;
 }
 
-//The picture's file when the banner can take it, else why it can't
-export async function readBannerPicture(projectFolder: string, name: string): Promise<{ bytes?: Buffer; mistake: string }>
+//The picture's file and its pixels when the banner can take it, else why it can't
+export async function readBannerPicture(projectFolder: string, name: string): Promise<{ bytes?: Buffer; picture?: Picture; mistake: string }>
 {
     const bytes = await readFile(path.join(projectFolder, name)).catch(() => undefined);
 
@@ -227,5 +227,6 @@ export async function readBannerPicture(projectFolder: string, name: string): Pr
     if (bannerWidth !== size.width || bannerHeight !== size.height)
         return { mistake: "The banner picture " + name + " is " + size.width + " x " + size.height + " pixels. It has to be " + bannerWidth + " x " + bannerHeight + "." };
 
-    return { bytes: bytes, mistake: "" };
+    const picture = readPng(bytes);
+    return picture ? { bytes: bytes, picture: picture, mistake: "" } : { mistake: "The banner picture " + name + " is damaged. Save it again." };
 }

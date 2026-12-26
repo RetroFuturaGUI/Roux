@@ -10,6 +10,7 @@ import { discCatalog } from "../disc/DiscCatalog.js";
 import { encodeDiscText } from "../disc/DiscText.js";
 import { generateProject } from "../generate/Generator.js";
 import { editProject, isProjectEdit, newProjectText, readProject } from "../project/ProjectFile.js";
+import { testPng } from "./TestPng.js";
 import { consolesOf, customRegions, discSystems, officialRegions, useOfGameCode } from "../disc/GameIds.js";
 import { publisherCodes, takenGameCodes } from "../disc/GameIdTables.js";
 
@@ -98,17 +99,6 @@ const planDisc: DiscSettings =
 const freeDisc: DiscSettings = { ...planDisc, game: "q9" };
 
 const notesOf = async (disc: DiscSettings | undefined, folder = os.tmpdir()) => (await discNotes(disc, folder, "MyApp", ["Your Name"])).map(note => note.severity + " " + note.field + ": " + note.text);
-
-//The start of a PNG, which is all its size takes
-function pngHeader(width: number, height: number): Buffer
-{
-    const bytes = Buffer.alloc(33);
-    Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13]).copy(bytes);
-    bytes.write("IHDR", 12);
-    bytes.writeUInt32BE(width, 16);
-    bytes.writeUInt32BE(height, 20);
-    return bytes;
-}
 
 test("reads the plan's <Output> and <Disc>, and writes them back unchanged", () =>
 {
@@ -244,9 +234,11 @@ test("notes what a disc image still lacks and what doesn't fit it", async () =>
         assert.deepEqual(await notesOf(freeDisc, folder), ["error Image: The banner picture Disc/Banner.png can't be read. Its path starts at the project folder."]);
         writeFileSync(picture, "GIF89a");
         assert.deepEqual(await notesOf(freeDisc, folder), ["error Image: The banner picture Disc/Banner.png isn't a PNG."]);
-        writeFileSync(picture, pngHeader(192, 64));
+        writeFileSync(picture, testPng(192, 64, () => [0, 0, 0, 255]));
         assert.deepEqual(await notesOf(freeDisc, folder), ["error Image: The banner picture Disc/Banner.png is 192 x 64 pixels. It has to be 96 x 32."]);
-        writeFileSync(picture, pngHeader(96, 32));
+        writeFileSync(picture, testPng(96, 32, () => [0, 0, 0, 255]).subarray(0, 60));
+        assert.deepEqual(await notesOf(freeDisc, folder), ["error Image: The banner picture Disc/Banner.png is damaged. Save it again."]);
+        writeFileSync(picture, testPng(96, 32, () => [0, 0, 0, 255]));
         assert.deepEqual(await notesOf(freeDisc, folder), []);
 
         assert.deepEqual(await notesOf(undefined), ["error Disc: A disc image needs a game code, a region and a publisher code in <Disc>."]);

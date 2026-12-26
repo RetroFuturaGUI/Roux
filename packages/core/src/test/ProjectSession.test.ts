@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { DiscSettings, ProjectSnapshot } from "@retrofuturagui/roux-protocol";
 import { findProjectFolder, ProjectSession } from "../project/ProjectSession.js";
+import { testPng } from "./TestPng.js";
 
 function temporaryFolder(): string
 {
@@ -115,9 +116,7 @@ test("says how a disc image stands, and notices its picture change", { timeout: 
     const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0, bannerImage: "Disc/Banner.png", texts: [] };
     const severities = (snapshot: ProjectSnapshot | undefined) => snapshot?.discs.GameCube?.notes.map(note => note.severity + " " + note.field);
 
-    //As much of a PNG as its size takes
-    const picture = Buffer.alloc(33);
-    Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 96, 0, 0, 0, 32]).copy(picture);
+    const picture = testPng(96, 32, x => [x, 0, 0, 255]);
 
     try
     {
@@ -133,8 +132,7 @@ test("says how a disc image stands, and notices its picture change", { timeout: 
         assert.deepEqual(severities(drawn), []);
         assert.equal(drawn?.discs.GameCube?.bannerPicture, "data:image/png;base64," + picture.toString("base64"));
 
-        picture.writeUInt32BE(64, 20);
-        writeFileSync(path.join(folder, "Disc", "Banner.png"), Buffer.concat([picture, picture]));
+        writeFileSync(path.join(folder, "Disc", "Banner.png"), testPng(96, 64, x => [x, 0, 0, 255]));
         const larger = await nextChange(changes, 5000);
         assert.deepEqual(severities(larger), ["error Image"]);
         assert.equal(larger?.discs.GameCube?.bannerPicture, "");
