@@ -3,11 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import type { DiscOutput } from "@retrofuturagui/roux-protocol";
 import { newCMakeListsText, updateRegions, type RegionContent } from "../generate/CMakeRegions.js";
 import { generateNeed, generateProject } from "../generate/Generator.js";
 import { cmakeRegions, cmakeString, projectCMakeText } from "../generate/ProjectCMake.js";
 import { parseBechaml } from "../bechaml/Parser.js";
-import { newProjectText, readProject } from "../project/ProjectFile.js";
+import { defaultPlatformSettings, newProjectText, readProject } from "../project/ProjectFile.js";
 
 const contents: RegionContent[] =
 [
@@ -268,6 +269,10 @@ test("asks Windows for administrator rights through the program's manifest, only
     const start = lines.indexOf("    if(WIN32 AND ROUX_REQUIRE_ADMINISTRATOR)");
     assert.ok(lines.indexOf("    add_executable(\"App\" ${ROUX_SOURCES})") < start);
     assert.ok(lines.join("\n").includes("    if(NINTENDO_GAMECUBE)\n        ogc_create_dol(\"App\")\n    endif()"), "the GameCube's .dol is made with the program");
+    //Only a disc needs the program that loads it
+    const discLines = (output: string) => cmakeRegions({ ...values, platforms: ["GameCube"], platformSettings: { GameCube: { ...defaultPlatformSettings("GameCube"), output: output as DiscOutput } } }, files).find(region => "target" === region.name)?.lines.join("\n") ?? "";
+    assert.equal(discLines("Homebrew"), lines.join("\n"));
+    assert.ok(discLines("DiscImage").includes("        include(\"${CMAKE_CURRENT_SOURCE_DIR}/RetroFuturaGUI/cmake/Apploader.cmake\")\n        rfg_add_apploader(\"App\")\n    endif()"));
     assert.equal(lines[start + 2], "            target_link_options(\"App\" PRIVATE \"/MANIFESTUAC:level='requireAdministrator'\")");
     assert.ok(lines.includes("        <requestedExecutionLevel level='requireAdministrator' uiAccess='false'/>"));
     assert.ok(lines.includes("            target_sources(\"App\" PRIVATE \"${CMAKE_CURRENT_BINARY_DIR}/RequireAdministrator.rc\")"));

@@ -61,7 +61,7 @@ const libraryFolderName = "RetroFuturaGUI";
 const codeFolder = "source/code";
 
 //Raised whenever Roux writes other text from the same files, so a newer Roux generates again.
-const generatorRevision = 6;
+const generatorRevision = 7;
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 

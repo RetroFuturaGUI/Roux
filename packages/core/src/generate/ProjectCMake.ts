@@ -1,5 +1,6 @@
 import type { PlatformSettings, ProjectValues } from "@retrofuturagui/roux-protocol";
 import { compilerFlags, flagLanguages } from "../project/Catalog.js";
+import { makesDiscImage } from "../disc/DiscBuild.js";
 import { defaultPlatformSettings } from "../project/ProjectFile.js";
 import type { RegionContent } from "./CMakeRegions.js";
 
@@ -308,6 +309,14 @@ export function cmakeRegions(values: ProjectValues, files: ProjectFiles): Region
                 "    # The GameCube starts a .dol, made from the .elf after every link. Dolphin runs either",
                 "    if(NINTENDO_GAMECUBE)",
                 "        ogc_create_dol(" + target + ")",
+                ...(makesDiscImage(values, "GameCube")
+                    ? [
+                        "",
+                        "        # A disc starts with a small program that loads the app. Roux puts both on the .iso after the build (roux disc)",
+                        "        include(\"${CMAKE_CURRENT_SOURCE_DIR}/RetroFuturaGUI/cmake/Apploader.cmake\")",
+                        "        rfg_add_apploader(" + target + ")"
+                    ]
+                    : []),
                 "    endif()",
                 "endif()",
                 "",

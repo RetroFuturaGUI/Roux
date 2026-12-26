@@ -4,6 +4,7 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import type { BuildState, BuildStep, BuildTarget, Events, LogLine, ProjectValues, StepStatus, TargetDevice } from "@retrofuturagui/roux-protocol";
 import { defaultAbi, findAndroidSdk, isAppRunning, listDevices, minimumApiLevel, startEmulator, tripletOf } from "./AndroidDevices.js";
+import { buildDiscImage, makesDiscImage, type DiscBuild } from "../disc/DiscBuild.js";
 import { generateNeed, generateProject } from "../generate/Generator.js";
 import { isSharedLibrary } from "../generate/ProjectCMake.js";
 import { hostPlatform } from "../project/Catalog.js";
@@ -324,7 +325,7 @@ export class BuildSession
         if ("configure" === step)
             return this.configure(folder, buildFolder, target, toolset, context.values);
 
-        return this.build(buildFolder, target, toolset);
+        return this.build(folder, buildFolder, target, toolset, context.values);
     }
 
     //The tools Setup chose, and on Windows the chosen Visual Studio's vcvars64 environment around them.
@@ -539,7 +540,7 @@ export class BuildSession
         return this.finish("generate", "ok", [done, problems].filter(Boolean).join(", "));
     }
 
-    private async build(buildFolder: string, target: BuildTarget, toolset: Toolset): Promise<boolean>
+    private async build(folder: string, buildFolder: string, target: BuildTarget, toolset: Toolset, values: ProjectValues | undefined): Promise<boolean>
     {
         if (!existsSync(path.join(buildFolder, "CMakeCache.txt")))
         {
@@ -553,7 +554,36 @@ export class BuildSession
         const code = await this.execute("build", toolset.cmake, ["--build", buildFolder], buildFolder, toolset.environment, buildFolder);
         const log = this._logs.get("build") ?? [];
         const upToDate = log.some(line => /^ninja: no work to do/.test(line.text));
-        return this.finishProcess("build", code, code => 0 === code ? (upToDate ? "up to date" : "built") : "");
+        let disc: DiscBuild | undefined;
+
+        if (0 === code && !this._isStopping && values && makesDiscImage(values, target.platform))
+        {
+            disc = await this.makeDisc("build", folder, buildFolder, target, values);
+
+            if (disc.problem)
+            {
+                this._counts.delete("build");
+                return this.finish("build", "failed", "no disc image");
+            }
+        }
+
+        return this.finishProcess("build", code, code => 0 === code ? (upToDate && !disc?.isWritten ? "up to date" : "built") : "");
+    }
+
+    //Puts the built program on its disc image. Generate has told the warnings already, at their places in Project.bechaml
+    private async makeDisc(step: BuildStep, folder: string, buildFolder: string, target: BuildTarget, values: ProjectValues): Promise<DiscBuild>
+    {
+        const disc = await buildDiscImage(folder, buildFolder, values, target.platform);
+
+        for (const note of disc.notes.filter(candidate => "error" === candidate.severity))
+            this.log(step, { text: note.text, severity: "error" });
+
+        if (disc.problem)
+            this.log(step, { text: disc.problem, severity: "error" });
+        else if (disc.isWritten)
+            this.log(step, { text: "Wrote " + disc.file + ".", severity: "note" });
+
+        return disc;
     }
 
     private async runProgram(buildFolder: string, target: BuildTarget, values: ProjectValues | undefined): Promise<boolean>
@@ -562,7 +592,7 @@ export class BuildSession
             return this.runOnAndroid(buildFolder, target, values);
 
         if (libogcConsoles[target.platform])
-            return this.runInDolphin(buildFolder, target);
+            return this.runInDolphin(buildFolder, target, values);
 
         const language = values?.platformSettings[target.platform]?.language;
 
@@ -592,9 +622,10 @@ export class BuildSession
         return this.finishProcess("run", code, code => "exited with code " + code);
     }
 
-    //Runs the .elf in Dolphin until its window closes. The .elf rather than the .dol, as it has the debug symbols. When
-    //debugging, Dolphin waits for the debugger, which the host connects. VS Code its own, any other the one named in the log
-    private async runInDolphin(buildFolder: string, target: BuildTarget): Promise<boolean>
+    //Runs the program in Dolphin until its window closes: the disc image when the project makes one, else the .elf, which
+    //has the debug symbols the .dol lacks. Debugging always takes the .elf. Dolphin then waits for the debugger, which the
+    //host connects. VS Code its own, any other the one named in the log
+    private async runInDolphin(buildFolder: string, target: BuildTarget, values: ProjectValues | undefined): Promise<boolean>
     {
         const executable = await findExecutable(buildFolder);
 
@@ -633,7 +664,20 @@ export class BuildSession
             this._emit("build.debuggerAwaited", { platform: target.platform, program: executable.file, folder: context.folder ?? "", debugger: debuggerFile, address: address });
         });
 
-        const args = await dolphinArguments(buildFolder, executable.file, port);
+        let program = executable.file;
+
+        //Made again here, as the project may have been built without Roux, or the disc's settings changed since
+        if (!this._isDebugging && values && makesDiscImage(values, target.platform))
+        {
+            const disc = await this.makeDisc("run", context.folder ?? "", buildFolder, target, values);
+
+            if (disc.problem)
+                return this.finish("run", "failed", "no disc image");
+
+            program = disc.file;
+        }
+
+        const args = await dolphinArguments(buildFolder, program, port);
         log.start();
         const code = await this.execute("run", paths.Dolphin, args, buildFolder, this._environment.variables, buildFolder, true);
         log.stop();

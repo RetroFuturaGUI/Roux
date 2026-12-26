@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { DiscSettings, ProjectValues } from "@retrofuturagui/roux-protocol";
+import { buildDiscImage, makesDiscImage } from "../disc/DiscBuild.js";
+import { testApploader, testProgram } from "./TestDisc.js";
+import { testPng } from "./TestPng.js";
+
+const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0, bannerImage: "", texts: [] };
+const project = (output: string, settings: DiscSettings | undefined = disc) => ({ name: "MyApp", authors: [], platforms: ["GameCube", "Windows"], platformSettings: { GameCube: { output: output, disc: settings }, Windows: { output: output } } }) as unknown as ProjectValues;
+
+test("makes a disc image only for a platform with discs that asks for one", () =>
+{
+    assert.equal(makesDiscImage(project("DiscImage"), "GameCube"), true);
+    assert.equal(makesDiscImage(project("Homebrew"), "GameCube"), false);
+    assert.equal(makesDiscImage(project("DiscImage"), "Windows"), false);
+    assert.equal(makesDiscImage({ ...project("DiscImage"), platforms: ["Windows"] }, "GameCube"), false, "a platform the project left keeps its settings");
+    assert.equal(makesDiscImage(undefined, "GameCube"), false);
+});
+
+test("puts a built program on its disc, and writes it again only when something changed", async () =>
+{
+    const folder = mkdtempSync(path.join(os.tmpdir(), "roux-disc-"));
+    const build = path.join(folder, "build");
+    const file = path.join(build, "MyApp.iso");
+    const make = (settings: DiscSettings | undefined = disc) => buildDiscImage(folder, build, project("DiscImage", settings), "GameCube");
+
+    try
+    {
+        mkdirSync(build);
+        assert.match((await make()).problem, /no MyApp\.dol in .*build the project first/);
+        writeFileSync(path.join(build, "MyApp.dol"), testProgram());
+        assert.match((await make()).problem, /no Apploader\.img in .*run Generate/);
+        writeFileSync(path.join(build, "Apploader.img"), testApploader());
+
+        const first = await make();
+        assert.deepEqual([first.problem, first.isWritten, first.file], ["", true, file]);
+        assert.equal(readFileSync(file).toString("latin1", 0, 6), "Gq9pmy");
+        assert.ok(first.notes.some(note => "warning" === note.severity && "Image" === note.field), "no picture yet");
+
+        const before = new Date(2020, 0, 1);
+        utimesSync(file, before, before);
+        assert.equal((await make()).isWritten, false);
+        assert.equal(statSync(file).mtimeMs, before.getTime());
+
+        //A picture, a setting and the program each make another image
+        writeFileSync(path.join(folder, "Banner.png"), testPng(96, 32, () => [255, 255, 255, 255]));
+        const withPicture = { ...disc, bannerImage: "Banner.png" };
+        const pictured = await make(withPicture);
+        assert.deepEqual([pictured.problem, pictured.isWritten, pictured.notes], ["", true, []]);
+        assert.equal((await make({ ...withPicture, version: 1 })).isWritten, true);
+        writeFileSync(path.join(build, "MyApp.dol"), testProgram({ clearedSize: 0x2000 }));
+        assert.equal((await make({ ...withPicture, version: 1 })).isWritten, true);
+
+        //With a mistake the last image stays as it was
+        const last = readFileSync(file);
+        const wrong = await make({ ...disc, consoleRegion: "Japan" });
+        assert.match(wrong.problem, /have errors/);
+        assert.ok(wrong.notes.some(note => "error" === note.severity && "ConsoleRegion" === note.field));
+        assert.match((await buildDiscImage(folder, build, { ...project("DiscImage"), platformSettings: {} }, "GameCube")).problem, /have errors/);
+        assert.ok(last.equals(readFileSync(file)));
+
+        rmSync(file);
+        mkdirSync(file);
+        assert.match((await make()).problem, /^Can't write .*open in Dolphin/);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});

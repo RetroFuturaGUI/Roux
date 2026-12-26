@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import path from "node:path";
-import { Core, currentEnvironment, findClang, findProjectFolder, generateProject, makeSchema, schemaPath } from "@retrofuturagui/roux-core";
+import { buildDiscImage, Core, currentEnvironment, findClang, findProjectFolder, generateProject, makesDiscImage, makeSchema, parseBechaml, projectFileName, readProject, schemaPath } from "@retrofuturagui/roux-core";
 import { checkPaths } from "./Check.js";
 import { ServeHost } from "./ServeHost.js";
 
@@ -25,6 +25,9 @@ Commands:
                                         Writes source/generated/RetroFuturaGUI/Schema.json from RetroFuturaGUI's headers
                                         through Clang, with the flags of a configured build (the newest under build/ when
                                         none is named)
+  disc [--project <folder>] [--build <folder>]
+                                        Puts a built GameCube program on its disc image, <Name>.iso beside the .dol, for
+                                        builds made without Roux (the newest under build/ when none is named)
   build                                 Generate, configure and build (not built yet)
   run                                   Build, then start the program (not built yet)`;
 
@@ -44,6 +47,8 @@ async function main(args: string[]): Promise<number>
             return generate(options);
         case "schema":
             return schema(options);
+        case "disc":
+            return disc(options);
         case "build":
         case "run":
             console.error("roux " + command + " isn't built yet.");
@@ -232,32 +237,38 @@ async function generate(options: string[]): Promise<number>
     return failed ? 1 : 0;
 }
 
-async function schema(options: string[]): Promise<number>
+//--project <folder> and --build <folder>, which schema and disc take. undefined when anything else is there
+function projectAndBuild(command: string, options: string[]): { projectFolder?: string; buildFolder?: string } | undefined
 {
-    let projectFolder: string | undefined;
-    let buildFolder: string | undefined;
+    const folders: { projectFolder?: string; buildFolder?: string } = {};
 
-    for (let index = 0; options.length > index; ++index)
+    for (let index = 0; options.length > index; index += 2)
     {
         const option = options[index];
         const value = options[index + 1];
 
         if (("--project" !== option && "--build" !== option) || !value)
         {
-            console.error("schema takes --project <folder> and --build <folder>.\n\n" + usage);
-            return 1;
+            console.error(command + " takes --project <folder> and --build <folder>.\n\n" + usage);
+            return undefined;
         }
 
-        if ("--project" === option)
-            projectFolder = value;
-        else
-            buildFolder = value;
-
-        ++index;
+        folders["--project" === option ? "projectFolder" : "buildFolder"] = value;
     }
 
+    return folders;
+}
+
+async function schema(options: string[]): Promise<number>
+{
+    const folders = projectAndBuild("schema", options);
+
+    if (!folders)
+        return 1;
+
+    const { projectFolder, buildFolder } = folders;
     const folder = await findProjectFolder(projectFolder ?? process.cwd());
-    const compileCommandsFile = buildFolder ? path.join(path.resolve(buildFolder), "compile_commands.json") : await newestCompileCommands(path.join(folder, "build"));
+    const compileCommandsFile = buildFolder ? path.join(path.resolve(buildFolder), "compile_commands.json") : await newestBuildFile(path.join(folder, "build"), "compile_commands.json");
 
     if (!compileCommandsFile)
     {
@@ -290,14 +301,71 @@ async function schema(options: string[]): Promise<number>
     return 0;
 }
 
-//The compile_commands.json of the most recently configured build folder
-async function newestCompileCommands(buildRoot: string): Promise<string | undefined>
+async function disc(options: string[]): Promise<number>
+{
+    const folders = projectAndBuild("disc", options);
+
+    if (!folders)
+        return 1;
+
+    const platform = "GameCube";
+    const folder = await findProjectFolder(folders.projectFolder ?? process.cwd());
+    const projectFile = path.join(folder, projectFileName);
+    const text = await readFile(projectFile, "utf8").catch(() => undefined);
+
+    if (undefined === text)
+    {
+        console.error("There's no " + projectFileName + " in " + folder + ".");
+        return 1;
+    }
+
+    const document = parseBechaml(text);
+    const { values, problems } = readProject(document);
+
+    if (0 < document.diagnostics.length + problems.length)
+    {
+        console.error(projectFileName + " has errors: roux generate lists them.");
+        return 1;
+    }
+
+    if (!makesDiscImage(values, platform))
+    {
+        console.error(projectFileName + " doesn't ask for a disc image: set <Output> to \"DiscImage\" in <" + platform + ">.");
+        return 1;
+    }
+
+    const program = await newestBuildFile(path.join(folder, "build"), values.name + ".dol");
+    const buildFolder = folders.buildFolder ? path.resolve(folders.buildFolder) : program ? path.dirname(program) : undefined;
+
+    if (!buildFolder)
+    {
+        console.error("No build under " + path.join(folder, "build") + " has a " + values.name + ".dol: build the project first, or name its folder with --build.");
+        return 1;
+    }
+
+    const result = await buildDiscImage(folder, buildFolder, values, platform);
+
+    for (const note of result.notes.filter(candidate => "note" !== candidate.severity))
+        console.log(note.severity + ": " + note.text);
+
+    if (result.problem)
+    {
+        console.error(result.problem);
+        return 1;
+    }
+
+    console.log((result.isWritten ? "Wrote " : "Up to date: ") + (path.relative(process.cwd(), result.file) || result.file) + ".");
+    return 0;
+}
+
+//The file of that name in the build folder where it's the newest
+async function newestBuildFile(buildRoot: string, name: string): Promise<string | undefined>
 {
     let newest: { file: string; time: number } | undefined;
 
     for (const entry of await readdir(buildRoot, { withFileTypes: true }).catch(() => []))
     {
-        const file = path.join(buildRoot, entry.name, "compile_commands.json");
+        const file = path.join(buildRoot, entry.name, name);
         const time = (await stat(file).catch(() => undefined))?.mtimeMs;
 
         if (entry.isDirectory() && undefined !== time && (!newest || newest.time < time))

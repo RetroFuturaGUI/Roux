@@ -8,6 +8,7 @@ export { LineMap, type Position } from "./bechaml/LineMap.js";
 export { parseBechaml, parseBechamlValue } from "./bechaml/Parser.js";
 export * from "./bechaml/Syntax.js";
 export { BechamlEditor, findChild, stringAttribute, type ElementPath, type PathStep } from "./bechaml/Editor.js";
+export { projectFileName, readProject } from "./project/ProjectFile.js";
 export { findProjectFolder, ProjectSession } from "./project/ProjectSession.js";
 export { generateNeed, generateProject, type GenerateNeed, type GenerateProblem, type GenerateResult } from "./generate/Generator.js";
 export { cmakeString, projectCMakeText, cmakeRegions, projectCMakePath, type ProjectFiles } from "./generate/ProjectCMake.js";
@@ -15,4 +16,5 @@ export { newCMakeListsText, updateRegions, type RegionContent, type RegionProble
 export { makeSchema, schemaFile, schemaFileName, schemaPath, splitDump, headersHash, type SchemaRequest, type SchemaResult } from "./schema/SchemaFile.js";
 export { buildSchema, readTags, type AstNode, type BuiltSchema } from "./schema/SchemaBuilder.js";
 export * from "./schema/Schema.js";
+export { buildDiscImage, makesDiscImage, type DiscBuild } from "./disc/DiscBuild.js";
 export { findClang } from "./setup/Clang.js";

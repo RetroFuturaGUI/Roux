@@ -4,35 +4,11 @@ import type { DiscSettings } from "@retrofuturagui/roux-protocol";
 import { makeBanner, rgb5a3 } from "../disc/Banner.js";
 import { makeDiscImage, type DiscContents } from "../disc/DiscImage.js";
 import { readPng } from "../disc/PngImage.js";
+import { testApploader as apploader, testProgram as program } from "./TestDisc.js";
 import { testPng } from "./TestPng.js";
 
 const noText = { shortName: "", longName: "", shortMaker: "", longMaker: "", description: "" };
 const disc: DiscSettings = { system: "", game: "Ma", region: "p", publisher: "my", consoleRegion: "", number: 1, version: 2, bannerImage: "", texts: [] };
-
-//A .dol with a text and a data section, and what it clears
-function program(change: { dataAddress?: number; dataSize?: number; clearedSize?: number; sizeInFile?: number } = {}): Buffer
-{
-    const { dataAddress = 0x80004000, dataSize = 0x40, clearedSize = 0x1000, sizeInFile = dataSize } = change;
-    const file = Buffer.alloc(0x100 + 0x20 + sizeInFile, 0xAB);
-    file.fill(0, 0, 0x100);
-    file.writeUInt32BE(0x100, 0x00);
-    file.writeUInt32BE(0x80003100, 0x48);
-    file.writeUInt32BE(0x20, 0x90);
-    file.writeUInt32BE(0x120, 0x1C);
-    file.writeUInt32BE(dataAddress, 0x64);
-    file.writeUInt32BE(dataSize, 0xAC);
-    file.writeUInt32BE(dataAddress + dataSize, 0xD8);
-    file.writeUInt32BE(clearedSize, 0xDC);
-    file.writeUInt32BE(0x80003100, 0xE0);
-    return file;
-}
-
-function apploader(): Buffer
-{
-    const file = Buffer.alloc(0x120, 0xCD);
-    file.writeUInt32BE(0x100, 0x14);
-    return file;
-}
 
 const contents = (change: Partial<DiscContents> = {}): DiscContents => ({ disc: disc, title: "MyApp", program: program(), apploader: apploader(), banner: makeBanner(disc, undefined, "MyApp", []), ...change });
 

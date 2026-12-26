@@ -9,6 +9,7 @@ import { findExecutable, writeCodeModelQuery } from "../build/CMakeFileApi.js";
 import { DolphinLog, dolphinArguments, dolphinLogFile } from "../build/LibogcBuild.js";
 import { problemSummary, readLogLine } from "../build/LogLines.js";
 import { readBuildTarget, writeBuildTarget } from "../build/ProjectUserFile.js";
+import { testApploader, testProgram } from "./TestDisc.js";
 import { isSameCompiler, withoutDeveloperEnvironment } from "../build/Toolset.js";
 import { newProjectText } from "../project/ProjectFile.js";
 import type { MachineEnvironment } from "../setup/Environment.js";
@@ -217,7 +218,7 @@ test("builds for the GameCube with devkitPro's toolchain file, and runs the prog
 {
     const folder = mkdtempSync(path.join(os.tmpdir(), "roux-gamecube-"));
     const events: { method: string; params: unknown }[] = [];
-    const values = { platforms: ["GameCube"], platformSettings: { GameCube: { language: "C++", standard: "23", compiler: "devkitPPC", compilerFlags: [] } }, features: [], allowNonRoyaltyFreeCodecs: false } as unknown as ProjectValues;
+    const values = { name: "App", authors: [], platforms: ["GameCube"], platformSettings: { GameCube: { language: "C++", standard: "23", compiler: "devkitPPC", compilerFlags: [] } }, features: [], allowNonRoyaltyFreeCodecs: false } as unknown as ProjectValues;
     const tools: Record<string, string> = { CMake: process.execPath, Ninja: "ninja", devkitPro: "/opt/devkitpro", "GameCube/Toolchain": "GameCube.cmake" };
 
     //Only what's installed has a path as SetupChecks answers
@@ -231,10 +232,10 @@ test("builds for the GameCube with devkitPro's toolchain file, and runs the prog
     const linux: MachineEnvironment = { platform: "linux", variables: process.env, homeDirectory: folder };
     const emit = <E extends keyof Events>(event: E, params: Events[E]) => { events.push({ method: event, params: params }); };
     const session = new BuildSession(linux, setup, async () => ({ folder: folder, values: values, setup: { requiredCMakeVersion: "3.16", hasTrackerModules: false, platforms: [{ name: "GameCube" }] } }), emit);
-    const run = async (step: BuildStep) =>
+    const run = async (step: BuildStep, isDebugging = false) =>
     {
         events.length = 0;
-        assert.deepEqual(await session.start([step]), { isStarted: true, message: "" });
+        assert.deepEqual(await session.start([step], isDebugging), { isStarted: true, message: "" });
         const status = (await waitUntilDone(events)).steps.find(entry => step === entry.step);
         return { summary: status?.summary ?? "", lines: events.filter(event => "build.log" === event.method).flatMap(event => (event.params as { lines: LogLine[] }).lines) };
     };
@@ -274,6 +275,44 @@ test("builds for the GameCube with devkitPro's toolchain file, and runs the prog
         writeFileSync(settings, "[Core]\n");
         await run("run");
         assert.equal(readFileSync(settings, "utf8"), "[Core]\n", "what the user set in Dolphin stays");
+
+        //A disc image is made by Build, and by Run when it's out of date. The shell stands in for CMake: it takes any arguments and ends
+        const image = path.join(buildFolder, "App.iso");
+        const gameCube = values.platformSettings.GameCube;
+        assert.ok(gameCube);
+        gameCube.output = "DiscImage";
+        gameCube.disc = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0, bannerImage: "", texts: [] };
+        tools.CMake = process.env.ComSpec ?? "true";
+        writeFileSync(path.join(buildFolder, "CMakeCache.txt"), "");
+        writeFileSync(path.join(buildFolder, "App.dol"), testProgram());
+
+        const withoutApploader = await run("build");
+        assert.equal(withoutApploader.summary, "no disc image", JSON.stringify(withoutApploader.lines));
+        assert.ok(withoutApploader.lines.some(line => "error" === line.severity && line.text.includes("Apploader.img")));
+        assert.equal((await run("run")).summary, "no disc image", "Run doesn't start the .elf instead");
+
+        writeFileSync(path.join(buildFolder, "Apploader.img"), testApploader());
+        const built = await run("build");
+        assert.equal(built.summary, "built");
+        assert.ok(built.lines.some(line => "note" === line.severity && line.text === "Wrote " + image + "."));
+        assert.equal(readFileSync(image).toString("latin1", 0, 6), "Gq9pmy");
+
+        gameCube.disc.version = 3;
+        const fromDisc = await run("run");
+        assert.ok(fromDisc.lines.find(line => "command" === line.severity)?.text.endsWith(" -e " + image), JSON.stringify(fromDisc.lines));
+        assert.equal(readFileSync(image)[7], 3, "what changed since the build is on the disc");
+
+        tools["GameCube/Debugger"] = "powerpc-eabi-gdb";
+        const debugged = await run("run", true);
+        assert.ok(debugged.lines.find(line => "command" === line.severity)?.text.endsWith(" -e " + path.join(buildFolder, "App.elf")), "the debugger needs the .elf's symbols");
+
+        gameCube.disc.consoleRegion = "Japan";
+        const wrong = await run("run");
+        assert.equal(wrong.summary, "no disc image");
+        assert.ok(wrong.lines.some(line => "error" === line.severity && line.text.startsWith("The region p (")), JSON.stringify(wrong.lines));
+
+        gameCube.output = "Homebrew";
+        assert.ok((await run("run")).lines.find(line => "command" === line.severity)?.text.endsWith(" -e " + path.join(buildFolder, "App.elf")));
     }
     finally
     {
