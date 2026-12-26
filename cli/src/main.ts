@@ -211,7 +211,10 @@ async function generate(options: string[]): Promise<number>
     }
 
     const folder = await findProjectFolder(projectFolder ?? process.cwd());
-    const result = await generateProject(folder);
+    //Only a store's package has its fonts looked up
+    let core: Core | undefined;
+    const result = await generateProject(folder, font => (core ??= new Core(currentEnvironment(), { projectFolder: folder })).sourceLicense(font));
+    core?.close();
     const relative = (file: string) => path.relative(process.cwd(), file) || file;
 
     if (!result.hasProject)

@@ -1,5 +1,6 @@
-import type { AssetView, FontClash, FontSource } from "@retrofuturagui/roux-protocol";
+import type { AssetView, BitmapFontSource, FontClash, FontLicense, FontSource } from "@retrofuturagui/roux-protocol";
 import { BuildSession, buildSteps, type BuildContext } from "./build/BuildSession.js";
+import { fontNotes } from "./depot/FontNotes.js";
 import { discCatalog } from "./disc/DiscCatalog.js";
 import { BitmapFonts } from "./fonts/BitmapFonts.js";
 import { encodingCoverage } from "./fonts/Encodings.js";
@@ -94,7 +95,7 @@ export class Core
             return this._setup.runFix(params.component, params.fixId, await this.setupContext());
         });
 
-        this._build = new BuildSession(environment, this._setup, () => this.buildContext(), (event, params) => this.server.emit(event, params));
+        this._build = new BuildSession(environment, this._setup, () => this.buildContext(), (event, params) => this.server.emit(event, params), font => this.sourceLicense(font));
         this.server.register("build.load", () => this._build.load());
         this.server.register("build.stop", () => this._build.stop());
         this.server.register("build.clean", () => this._build.clean());
@@ -126,6 +127,16 @@ export class Core
 
         this.server.register("project.load", () => this.project().load());
         this.server.register("disc.catalog", async () => discCatalog());
+
+        this.server.register("depot.fontNotes", async params =>
+        {
+            if ("string" !== typeof params?.platform)
+                throw new InvalidParamsError("depot.fontNotes needs a platform.");
+
+            const { folder, project } = await this.project().load();
+            return { notes: project.values ? await fontNotes(folder, project.values, params.platform, font => this.sourceLicense(font)) : [] };
+        });
+
         this.server.register("project.create", () => this.project().createProject());
         this.server.register("app.create", () => this.project().createApp());
 
@@ -352,6 +363,12 @@ export class Core
     }
 
     //Stops watching the project's files, and removes uploads that never ended
+    //What a font a bitmap font is baked from says about its license. Throws when it isn't on this computer
+    sourceLicense(font: BitmapFontSource): Promise<FontLicense>
+    {
+        return this.fonts().sourceLicense(font);
+    }
+
     close(): void
     {
         this._project?.close();

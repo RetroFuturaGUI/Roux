@@ -3,10 +3,13 @@ import { formatBool, formatList, formatString } from "../bechaml/Edit.js";
 import { BechamlEditor, findChild, stringAttribute, type ElementPath } from "../bechaml/Editor.js";
 import type { Diagnostic, Document } from "../bechaml/Syntax.js";
 import { compareVersions } from "../setup/Version.js";
+import { depotMistake } from "../depot/DepotChecks.js";
 import { bannerMistake } from "../disc/BannerChecks.js";
 import { discMistake } from "../disc/DiscChecks.js";
 import { compilerFlags, discPlatforms, featureNames, languageStandards, outputNames, platformCompilers, platformLanguages, platformNames } from "./Catalog.js";
-import { isBannerSettings, isDiscSettings, readOutput, writeBanner, writeDisc, writeOutput } from "./DiscFile.js";
+import { isDepotSettings, writeDepot } from "./DepotFile.js";
+import { isBannerSettings, isDiscSettings, writeBanner, writeDisc } from "./DiscFile.js";
+import { readOutput, writeOutput } from "./OutputFile.js";
 import { duplicate, isStringList, relativePathMistake, ValueReader } from "./Values.js";
 
 export const projectFileName = "Project.bechaml";
@@ -192,10 +195,11 @@ export function projectEditMistake(edit: ProjectEdit): string
         case "output":
         case "banner":
         case "disc":
+        case "depot":
             if (!discPlatforms.includes(edit.platform))
-                return "Roux makes disc images for " + discPlatforms.join(", ") + " only, not for " + edit.platform + ".";
+                return "Roux makes disc images and store packages for " + discPlatforms.join(", ") + " only, not for " + edit.platform + ".";
 
-            return "disc" === edit.key ? discMistake(edit.value) : "banner" === edit.key ? bannerMistake(edit.value) : "";
+            return "disc" === edit.key ? discMistake(edit.value) : "banner" === edit.key ? bannerMistake(edit.value) : "depot" === edit.key ? depotMistake(edit.value) : "";
     }
 }
 
@@ -257,6 +261,9 @@ export function isProjectEdit(edit: unknown): edit is ProjectEdit
     if ("disc" === key)
         return isDiscSettings(value);
 
+    if ("depot" === key)
+        return isDepotSettings(value);
+
     if ("platform" !== key)
         return false;
 
@@ -307,6 +314,9 @@ export function editProject(document: Document, edit: ProjectEdit): { text: stri
             break;
         case "disc":
             writeDisc(editor, platformPath(edit.platform), edit.value);
+            break;
+        case "depot":
+            writeDepot(editor, platformPath(edit.platform), edit.value);
             break;
         default:
             editor.setValue([{ name: textElements[edit.key] }], formatString(edit.value));

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import type { DiscSettings, ProjectSnapshot } from "@retrofuturagui/roux-protocol";
+import type { DepotSettings, DiscSettings, ProjectSnapshot } from "@retrofuturagui/roux-protocol";
 import { findProjectFolder, ProjectSession } from "../project/ProjectSession.js";
 import { testPng } from "./TestPng.js";
 
@@ -114,14 +114,14 @@ test("says how a disc image stands, and notices its picture change", { timeout: 
     const changes: ProjectSnapshot[] = [];
     const session = new ProjectSession(folder, "GameCube", snapshot => changes.push(snapshot));
     const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0 };
-    const severities = (snapshot: ProjectSnapshot | undefined) => snapshot?.discs.GameCube?.notes.map(note => note.severity + " " + note.field);
+    const severities = (snapshot: ProjectSnapshot | undefined) => snapshot?.outputs.GameCube?.notes.map(note => note.severity + " " + note.field);
 
     const picture = testPng(96, 32, x => [x, 0, 0, 255]);
 
     try
     {
         await session.load();
-        assert.deepEqual((await session.createProject()).discs, {}, "a homebrew app has no disc");
+        assert.deepEqual((await session.createProject()).outputs, {}, "a homebrew app has no disc");
         assert.deepEqual(severities((await session.editProject({ key: "output", platform: "GameCube", value: "DiscImage" })).snapshot), ["error Disc"]);
         assert.deepEqual(severities((await session.editProject({ key: "disc", platform: "GameCube", value: disc })).snapshot), ["warning Image"]);
         assert.deepEqual(severities((await session.editProject({ key: "banner", platform: "GameCube", value: { image: "Disc/Banner.png", texts: [] } })).snapshot), ["error Image"]);
@@ -131,16 +131,43 @@ test("says how a disc image stands, and notices its picture change", { timeout: 
         writeFileSync(path.join(folder, "Disc", "Banner.png"), picture);
         const drawn = await nextChange(changes, 5000);
         assert.deepEqual(severities(drawn), []);
-        assert.equal(drawn?.discs.GameCube?.bannerPicture, "data:image/png;base64," + picture.toString("base64"));
+        assert.equal(drawn?.outputs.GameCube?.bannerPicture, "data:image/png;base64," + picture.toString("base64"));
 
         writeFileSync(path.join(folder, "Disc", "Banner.png"), testPng(96, 64, x => [x, 0, 0, 255]));
         const larger = await nextChange(changes, 5000);
         assert.deepEqual(severities(larger), ["error Image"]);
-        assert.equal(larger?.discs.GameCube?.bannerPicture, "");
+        assert.equal(larger?.outputs.GameCube?.bannerPicture, "");
 
         const refused = await session.editProject({ key: "disc", platform: "GameCube", value: { ...disc, region: "E", consoleRegion: "Europe" } });
         assert.equal(refused.isWritten, false);
-        assert.deepEqual((await session.editProject({ key: "output", platform: "GameCube", value: "Homebrew" })).snapshot.discs, {});
+        assert.deepEqual((await session.editProject({ key: "output", platform: "GameCube", value: "Homebrew" })).snapshot.outputs, {});
+    }
+    finally
+    {
+        session.close();
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("says how a store's package stands, and notices its pictures change", { timeout: 20000 }, async () =>
+{
+    const folder = temporaryFolder();
+    const changes: ProjectSnapshot[] = [];
+    const session = new ProjectSession(folder, "GameCube", snapshot => changes.push(snapshot));
+    const depot: DepotSettings = { slug: "", category: "demos", summary: "An app", description: "", host: "GitHub", repository: "owner/my-app", permission: "Yes", consoles: [], peripherals: [], screenshots: ["Menu.png"], hero: "" };
+    const fields = (snapshot: ProjectSnapshot | undefined) => snapshot?.outputs.GameCube?.notes.map(note => note.severity + " " + note.field) ?? [];
+
+    try
+    {
+        await session.load();
+        await session.createProject();
+        assert.ok(fields((await session.editProject({ key: "output", platform: "GameCube", value: "DolphinDepot" })).snapshot).includes("error DolphinDepot"));
+        assert.ok(fields((await session.editProject({ key: "depot", platform: "GameCube", value: depot })).snapshot).includes("error Screenshots"));
+
+        writeFileSync(path.join(folder, "Menu.png"), testPng(640, 480, () => [0, 0, 0, 255]));
+        const drawn = await nextChange(changes, 5000);
+        assert.ok(drawn, "the new picture is noticed");
+        assert.ok(!fields(drawn).includes("error Screenshots"), fields(drawn).join(", "));
     }
     finally
     {

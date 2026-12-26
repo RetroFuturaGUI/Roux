@@ -1,7 +1,7 @@
 //The disc image of a built project, beside its program (.bechaml/Plan.md 3.4). Build and Run make it, and roux disc for builds made without Roux
 import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { DiscNote, ProjectValues } from "@retrofuturagui/roux-protocol";
+import type { OutputNote, ProjectValues } from "@retrofuturagui/roux-protocol";
 import { discPlatforms } from "../project/Catalog.js";
 import { makeBanner } from "./Banner.js";
 import { readBannerPicture } from "./BannerChecks.js";
@@ -12,7 +12,7 @@ export interface DiscBuild
 {
     readonly file: string; //the image, whether or not it could be made
     readonly isWritten: boolean; //false when it already was as it should be
-    readonly notes: readonly DiscNote[];
+    readonly notes: readonly OutputNote[];
     readonly problem: string; //why there's no image, else empty
 }
 

@@ -2,7 +2,7 @@
 //Whatever can't be right is refused by the Project tab as an edit, the rest becomes a note, as with a disc (DiscChecks.ts)
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import type { BannerSettings, BannerText, DiscNote } from "@retrofuturagui/roux-protocol";
+import type { BannerSettings, BannerText, OutputNote } from "@retrofuturagui/roux-protocol";
 import { duplicate, relativePathMistake } from "../project/Values.js";
 import { discEncodingName, encodeDiscText } from "./DiscText.js";
 import type { ConsoleRegion } from "./GameIds.js";
@@ -119,10 +119,10 @@ function textMistake(name: string, size: number, source: BannerSource, consoleRe
 }
 
 //Everything to say about a banner for one region's consoles. undefined when the project has no <Banner>, whose texts then all come from the project
-export async function bannerNotes(banner: BannerSettings | undefined, consoleRegion: ConsoleRegion, projectFolder: string, projectName: string, authors: readonly string[]): Promise<DiscNote[]>
+export async function bannerNotes(banner: BannerSettings | undefined, consoleRegion: ConsoleRegion, projectFolder: string, projectName: string, authors: readonly string[]): Promise<OutputNote[]>
 {
-    const notes: DiscNote[] = (banner ? mistakesOf(banner) : []).map(mistake => ({ severity: "error", ...mistake }));
-    const add = (severity: DiscNote["severity"], field: string, text: string) => notes.push({ severity: severity, field: field, text: text });
+    const notes: OutputNote[] = (banner ? mistakesOf(banner) : []).map(mistake => ({ severity: "error", ...mistake }));
+    const add = (severity: OutputNote["severity"], field: string, text: string) => notes.push({ severity: severity, field: field, text: text });
     const reported = new Set<string>();
 
     for (const language of bannerLanguages[consoleRegion])

@@ -106,8 +106,8 @@ export interface FileProblem
     message: string;
 }
 
-//What a console's build makes. The program alone (a GameCube's .dol), or a disc image with it as well
-export type DiscOutput = "Homebrew" | "DiscImage";
+//What a console's build makes. The program alone (a GameCube's .dol), or with it a disc image or a package for the homebrew store Dolphin Depot
+export type PlatformOutput = "Homebrew" | "DiscImage" | "DolphinDepot";
 
 //The banner's texts in one language. "" for one that's left out
 export interface BannerText
@@ -139,19 +139,35 @@ export interface DiscSettings
     version: number;
 }
 
-//Something to say about the disc's settings or the banner's. field is an attribute of <Disc> or <Banner> ("Region", "Image"), or a text's
-//("Text/English/ShortName"). An error keeps the image from being made
-export interface DiscNote
+//What the store shows and where it finds the app (.bechaml plan 3.5). "" or no items for what isn't set
+export interface DepotSettings
+{
+    slug: string; //the app's folder in the store, made from the project's name when not set
+    category: string; //"demos"
+    summary: string; //one line, the banner's English description when not set
+    description: string;
+    host: string; //"GitHub", "GitLab" or "Codeberg", where the .dol is published
+    repository: string; //"owner/my-app"
+    permission: string; //what the license allows
+    consoles: string[]; //the registry's words: "gamecube"
+    peripherals: string[];
+    screenshots: string[]; //relative to the project, as the hero picture
+    hero: string;
+}
+
+//Something to say about what an output needs: the disc's, the package's or the banner's settings. field is an attribute or element
+//there ("Region", "Image", "Release"), or a banner text's ("Text/English/ShortName"). An error keeps the output from being made
+export interface OutputNote
 {
     severity: "error" | "warning" | "note";
     field: string;
     text: string;
 }
 
-//How a platform's disc image stands, sent while its output is DiscImage
-export interface DiscState
+//How a platform's disc image or package stands, sent while its output is one of them
+export interface OutputState
 {
-    notes: DiscNote[];
+    notes: OutputNote[];
     bannerPicture: string; //a data: URL, "" while there's no picture of the right size
 }
 
@@ -176,9 +192,10 @@ export interface PlatformSettings
     compiler: string;
     compilerFlags: string[]; //Names out of the core's compilerFlags, such as "Wall"; only C and C++ use them.
     startWindow?: string; //The platform's own <StartWindow>, in place of the project's, such as a one-screen window on Android
-    output?: DiscOutput; //GameCube only. Homebrew when missing. A "platform" edit leaves this, banner and disc as they are
+    output?: PlatformOutput; //GameCube only. Homebrew when missing. A "platform" edit leaves this, banner, disc and depot as they are
     banner?: BannerSettings;
     disc?: DiscSettings;
+    depot?: DepotSettings;
 }
 
 export type RemovedSlots = "Delete" | "CommentOut";
@@ -324,7 +341,7 @@ export interface ProjectSnapshot
     folder: string;
     project: SettingsFile<ProjectValues>;
     app?: SettingsFile<AppValues>; //missing while Project.bechaml can't be read, since it names the file.
-    discs: Record<string, DiscState>; //by platform, for those that make a disc image
+    outputs: Record<string, OutputState>; //by platform, for those that make a disc image or a package
 }
 
 export type ProjectEdit =
@@ -333,9 +350,10 @@ export type ProjectEdit =
     | { key: "platforms" | "features" | "assets" | "authors"; value: string[] }
     | { key: "allowNonRoyaltyFreeCodecs" | "requireAdministrator"; value: boolean }
     | { key: "platform"; platform: string; value: PlatformSettings }
-    | { key: "output"; platform: string; value: DiscOutput }
+    | { key: "output"; platform: string; value: PlatformOutput }
     | { key: "banner"; platform: string; value: BannerSettings }
-    | { key: "disc"; platform: string; value: DiscSettings };
+    | { key: "disc"; platform: string; value: DiscSettings }
+    | { key: "depot"; platform: string; value: DepotSettings };
 
 export type AppEdit =
     | { kind: "set"; scope: string; key: string; value: AppSettingValue }
@@ -597,6 +615,7 @@ export interface Methods
     "project.create": { params: Record<string, never>; result: ProjectSnapshot };
     "project.edit": { params: { edit: ProjectEdit }; result: EditAnswer };
     "disc.catalog": { params: Record<string, never>; result: DiscCatalog };
+    "depot.fontNotes": { params: { platform: string }; result: { notes: OutputNote[] } }; //the bitmap fonts whose licenses may not allow giving them away. Apart from the snapshot, since listing the installed fonts takes a while
     "app.create": { params: Record<string, never>; result: ProjectSnapshot };
     "app.edit": { params: { edit: AppEdit }; result: EditAnswer };
     "build.load": { params: Record<string, never>; result: { state: BuildState; logs: Partial<Record<BuildStep, LogLine[]>> } };

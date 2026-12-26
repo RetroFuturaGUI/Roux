@@ -1,10 +1,9 @@
-//<Output>, <Banner> and <Disc> in a platform's block of Project.bechaml (.bechaml/Plan.md 3.4)
-import type { BannerSettings, BannerText, DiscOutput, DiscSettings } from "@retrofuturagui/roux-protocol";
+//<Banner> and <Disc> in a platform's block of Project.bechaml (.bechaml/Plan.md 3.4)
+import type { BannerSettings, BannerText, DiscSettings } from "@retrofuturagui/roux-protocol";
 import { formatInteger, formatString } from "../bechaml/Edit.js";
 import { findChild, stringAttribute, type BechamlEditor, type ElementPath } from "../bechaml/Editor.js";
 import type { Document, Element } from "../bechaml/Syntax.js";
 import { bannerFields } from "../disc/BannerChecks.js";
-import { discPlatforms, outputNames } from "./Catalog.js";
 import type { ValueReader } from "./Values.js";
 
 type IdKey = "system" | "game" | "region" | "publisher" | "consoleRegion";
@@ -24,38 +23,7 @@ const idKeys = Object.keys(idAttributes) as IdKey[];
 const numberKeys = Object.keys(numberAttributes) as NumberKey[];
 const nameFields = bannerFields.filter(field => "description" !== field.key);
 
-//The elements' values, each left out where the block doesn't have it
-export function readOutput(block: Element, reader: ValueReader): { output?: DiscOutput; banner?: BannerSettings; disc?: DiscSettings }
-{
-    const outputElement = findChild(block, { name: "Output" });
-    const bannerElement = findChild(block, { name: "Banner" });
-    const discElement = findChild(block, { name: "Disc" });
-
-    if (!discPlatforms.includes(block.name))
-    {
-        for (const element of [outputElement, bannerElement, discElement])
-        {
-            if (element)
-                reader.problem(element.nameToken ?? element, "<" + element.name + "> is for " + discPlatforms.join(", ") + " only, not for " + block.name + ".");
-        }
-
-        return {};
-    }
-
-    const outputText = reader.string(outputElement, "\"DiscImage\"");
-    const output = outputNames.find(name => name === outputText);
-
-    if (outputElement && outputText && !output)
-        reader.problem(outputElement.value ?? outputElement, "There's no output " + outputText + ". It's " + outputNames.join(" or ") + ".");
-
-    return {
-        ...(output ? { output: output } : {}),
-        ...(bannerElement ? { banner: readBanner(bannerElement, reader) } : {}),
-        ...(discElement ? { disc: readDisc(discElement, reader) } : {})
-    };
-}
-
-function readBanner(element: Element, reader: ValueReader): BannerSettings
+export function readBanner(element: Element, reader: ValueReader): BannerSettings
 {
     reader.knownParts(element, ["Image"], ["Text"]);
 
@@ -65,7 +33,7 @@ function readBanner(element: Element, reader: ValueReader): BannerSettings
     };
 }
 
-function readDisc(element: Element, reader: ValueReader): DiscSettings
+export function readDisc(element: Element, reader: ValueReader): DiscSettings
 {
     //Where it was at first, until packages came to need one without a disc
     const misplaced = findChild(element, { name: "Banner" });
@@ -113,15 +81,6 @@ export function isDiscSettings(value: unknown): value is DiscSettings
 
     const disc = value as Record<string, unknown>;
     return idKeys.every(key => "string" === typeof disc[key]) && numberKeys.every(key => "number" === typeof disc[key]);
-}
-
-//"Homebrew" is what a block without an <Output> means, so it's only written over another one
-export function writeOutput(editor: BechamlEditor, block: ElementPath, output: DiscOutput): void
-{
-    const path = [...block, { name: "Output", after: ["Language", "Compiler", "CompilerFlags"] }];
-
-    if ("Homebrew" !== output || editor.find(path))
-        editor.setValue(path, formatString(output));
 }
 
 //Both write what differs from the file and take out what's empty, so the rest keeps its layout and comments
@@ -190,7 +149,7 @@ function writeText(editor: BechamlEditor, path: ElementPath, name: string, text:
         editor.removeAttribute(path, name);
 }
 
-//Where a DiscNote's field is written: its attribute, else the nearest element around it. An element that isn't there leaves <Output>, which asks for it
+//Where a OutputNote's field is written. Its attribute, else the nearest element around it. An element that isn't there leaves <Output>, which asks for it
 export function discFieldOffset(document: Document, platform: string, field: string): number
 {
     const root = document.root;

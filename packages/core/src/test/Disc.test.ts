@@ -210,7 +210,7 @@ test("reports what a block can't have", () =>
     assert.deepEqual(problems("    <Wii>\n        <Output>\"DiscImage\"</Output>\n        <Banner/>\n        <Disc/>\n    </Wii>"), ["<Output> is for GameCube only, not for Wii.", "<Banner> is for GameCube only, not for Wii.", "<Disc> is for GameCube only, not for Wii."]);
     assert.deepEqual(problems("    <GameCube>\n        <Output>\"Iso\"</Output>\n        <Disc Region=1 Number=\"1\" Gmae=\"Ma\">\n            <Baner/>\n        </Disc>\n    </GameCube>"),
     [
-        "There's no output Iso. It's Homebrew or DiscImage.",
+        "There's no output Iso. They are Homebrew, DiscImage, DolphinDepot.",
         "<Disc> has no attribute Gmae. It knows System, Game, Region, Publisher, ConsoleRegion, Number, Version.",
         "<Disc> has no element Baner.",
         "Region is a string, such as \"p\".",
@@ -231,7 +231,7 @@ test("checks the shape of disc edits, and refuses what can't be right", () =>
     assert.ok(!isProjectEdit({ key: "disc", value: planDisc }));
     assert.ok(isProjectEdit({ key: "output", platform: "GameCube", value: "DiscImage" }));
     assert.ok(!isProjectEdit({ key: "output", platform: "GameCube", value: "Iso" }));
-    assert.deepEqual(editProject(parseBechaml(projectWith(planBlock)), { key: "output", platform: "Wii", value: "DiscImage" }), { message: "Roux makes disc images for GameCube only, not for Wii." });
+    assert.deepEqual(editProject(parseBechaml(projectWith(planBlock)), { key: "output", platform: "Wii", value: "DiscImage" }), { message: "Roux makes disc images and store packages for GameCube only, not for Wii." });
 
     const mistake = (value: Partial<DiscSettings>) => discMistake({ ...planDisc, ...value });
     assert.equal(mistake({}), "");

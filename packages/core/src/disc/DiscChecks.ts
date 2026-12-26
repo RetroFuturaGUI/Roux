@@ -1,6 +1,6 @@
 //What a project says about its disc, checked (.bechaml/Plan.md 3.4). Whatever can't be right is refused by the Project
 //tab as an edit. What is still missing, or doesn't fit the disc, becomes a note, so the tab can show it and be used to fix it
-import type { BannerSettings, DiscNote, DiscSettings } from "@retrofuturagui/roux-protocol";
+import type { BannerSettings, OutputNote, DiscSettings } from "@retrofuturagui/roux-protocol";
 import { bannerNotes, type Mistake } from "./BannerChecks.js";
 import { consoleRegions, consolesOf, customRegions, discSystems, officialRegions, useOfGameCode, type ConsoleRegion } from "./GameIds.js";
 
@@ -53,15 +53,15 @@ export function discMistake(disc: DiscSettings): string
 }
 
 //Everything to say about a disc image's settings, its banner's last. Each is undefined when the project doesn't have it yet
-export async function discNotes(disc: DiscSettings | undefined, banner: BannerSettings | undefined, projectFolder: string, projectName: string, authors: readonly string[]): Promise<DiscNote[]>
+export async function discNotes(disc: DiscSettings | undefined, banner: BannerSettings | undefined, projectFolder: string, projectName: string, authors: readonly string[]): Promise<OutputNote[]>
 {
     const ofBanner = (consoleRegion: ConsoleRegion) => bannerNotes(banner, consoleRegion, projectFolder, projectName, authors);
 
     if (!disc)
         return [{ severity: "error", field: "Disc", text: "A disc image needs a game code, a region and a publisher code in <Disc>." }, ...(banner ? await ofBanner("America") : [])];
 
-    const notes: DiscNote[] = mistakesOf(disc).map(mistake => ({ severity: "error", ...mistake }));
-    const add = (severity: DiscNote["severity"], field: string, text: string) => notes.push({ severity: severity, field: field, text: text });
+    const notes: OutputNote[] = mistakesOf(disc).map(mistake => ({ severity: "error", ...mistake }));
+    const add = (severity: OutputNote["severity"], field: string, text: string) => notes.push({ severity: severity, field: field, text: text });
 
     for (const [field, value, what] of [["Game", disc.game, "game code, two letters or digits"], ["Region", disc.region, "region, one letter or digit"], ["Publisher", disc.publisher, "publisher code, two letters or digits"]] as const)
     {

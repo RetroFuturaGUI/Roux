@@ -5,6 +5,7 @@ import path from "node:path";
 import type { BuildState, BuildStep, BuildTarget, Events, LogLine, ProjectValues, StepStatus, TargetDevice } from "@retrofuturagui/roux-protocol";
 import { defaultAbi, findAndroidSdk, isAppRunning, listDevices, minimumApiLevel, startEmulator, tripletOf } from "./AndroidDevices.js";
 import { buildDiscImage, makesDiscImage, type DiscBuild } from "../disc/DiscBuild.js";
+import type { FindLicense } from "../depot/FontNotes.js";
 import { generateNeed, generateProject } from "../generate/Generator.js";
 import { isSharedLibrary } from "../generate/ProjectCMake.js";
 import { hostPlatform } from "../project/Catalog.js";
@@ -51,6 +52,7 @@ export class BuildSession
     private readonly _environment: MachineEnvironment;
     private readonly _setup: SetupChecks;
     private readonly _emit: Emit;
+    private readonly _findLicense: FindLicense | undefined;
     private readonly _context: () => Promise<BuildContext>;
     private readonly _steps = new Map<BuildStep, StepStatus>();
     private readonly _logs = new Map<BuildStep, LogLine[]>();
@@ -70,8 +72,9 @@ export class BuildSession
     //The Android devices as last listed. On loading the tab and on choosing a target, not on every state, since asking adb takes a moment
     private _androidDevices: TargetDevice[] = [];
 
-    constructor(environment: MachineEnvironment, setup: SetupChecks, context: () => Promise<BuildContext>, emit: Emit)
+    constructor(environment: MachineEnvironment, setup: SetupChecks, context: () => Promise<BuildContext>, emit: Emit, findLicense?: FindLicense)
     {
+        this._findLicense = findLicense;
         this._environment = environment;
         this._setup = setup;
         this._context = context;
@@ -501,7 +504,7 @@ export class BuildSession
             return this.finish("generate", "skipped", "nothing changed");
         }
 
-        const result = await generateProject(folder);
+        const result = await generateProject(folder, this._findLicense);
 
         if (!result.hasProject)
         {

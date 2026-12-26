@@ -1,9 +1,10 @@
 import { watch, type FSWatcher } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { AppEdit, AppValues, DiscState, EditAnswer, ProjectEdit, ProjectSnapshot, ProjectValues, SettingsFile } from "@retrofuturagui/roux-protocol";
+import type { AppEdit, AppValues, OutputState, EditAnswer, ProjectEdit, ProjectSnapshot, ProjectValues, SettingsFile } from "@retrofuturagui/roux-protocol";
 import { parseBechaml } from "../bechaml/Parser.js";
 import type { Diagnostic, Document } from "../bechaml/Syntax.js";
+import { depotNotes, depotPathMistake } from "../depot/DepotChecks.js";
 import { bannerPathMistake, readBannerPicture } from "../disc/BannerChecks.js";
 import { discNotes } from "../disc/DiscChecks.js";
 import { editAppSettings, newAppSettingsText, readAppSettings } from "./AppSettingsFile.js";
@@ -33,7 +34,7 @@ export class ProjectSession
     private readonly _onOutsideChange: (snapshot: ProjectSnapshot) => void;
     //The text each file had when Roux last read or wrote it, so Roux's own writes aren't taken for outside changes.
     private readonly _knownTexts = new Map<string, FileText>();
-    //The banner pictures the discs name, each with its size and time, so a picture drawn again is an outside change too
+    //The pictures the discs and packages name, each with its size and time, so a picture drawn again is an outside change too
     private _knownPictures = new Map<string, string>();
     private readonly _watchers = new Map<string, FSWatcher>();
     private _watchedFolders: string[] = [];
@@ -170,26 +171,31 @@ export class ProjectSession
             }
         }
 
-        const discs = await this.readDiscs(project.state.values);
+        const outputs = await this.readOutputs(project.state.values);
 
         if (this._isWatching)
             this.watchFolders([this.folder, ...(app?.state.path ? [path.dirname(app.state.path)] : []), ...[...this._knownPictures.keys()].map(file => path.dirname(file))]);
 
-        return { snapshot: { folder: this.folder, project: project.state, app: app?.state, discs: discs }, project: project, app: app };
+        return { snapshot: { folder: this.folder, project: project.state, app: app?.state, outputs: outputs }, project: project, app: app };
     }
 
-    //What the checks say about every disc image the project makes, and its picture for the preview
-    private async readDiscs(values: ProjectValues | undefined): Promise<Record<string, DiscState>>
+    //What the checks say about every disc image and package the project makes, and its banner's picture for the preview
+    private async readOutputs(values: ProjectValues | undefined): Promise<Record<string, OutputState>>
     {
-        const discs: Record<string, DiscState> = {};
+        const outputs: Record<string, OutputState> = {};
         const pictures = new Map<string, string>();
 
         for (const platform of values ? discPlatforms.filter(name => values.platforms.includes(name)) : [])
         {
             const settings = values?.platformSettings[platform];
 
-            if (!values || "DiscImage" !== settings?.output)
+            if (!values || !settings?.output || "Homebrew" === settings.output)
                 continue;
+
+            const isPackage = "DolphinDepot" === settings.output;
+
+            for (const name of isPackage ? [...settings.depot?.screenshots ?? [], settings.depot?.hero ?? ""].filter(candidate => candidate && !depotPathMistake(candidate)) : [])
+                pictures.set(path.join(this.folder, name), await fileStamp(path.join(this.folder, name)));
 
             const image = settings.banner?.image ?? "";
             const picture = image && !bannerPathMistake(image) ? image : "";
@@ -199,15 +205,15 @@ export class ProjectSession
 
             const bytes = picture ? (await readBannerPicture(this.folder, picture)).bytes : undefined;
 
-            discs[platform] =
+            outputs[platform] =
             {
-                notes: await discNotes(settings.disc, settings.banner, this.folder, values.name, values.authors),
+                notes: isPackage ? await depotNotes(settings.depot, settings.banner, values, this.folder) : await discNotes(settings.disc, settings.banner, this.folder, values.name, values.authors),
                 bannerPicture: bytes ? "data:image/png;base64," + bytes.toString("base64") : ""
             };
         }
 
         this._knownPictures = pictures;
-        return discs;
+        return outputs;
     }
 
     private async readKnown(file: string): Promise<FileText>

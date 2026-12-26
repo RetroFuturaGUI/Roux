@@ -6,11 +6,13 @@ import { findChild } from "../bechaml/Editor.js";
 import { LineMap } from "../bechaml/LineMap.js";
 import { parseBechaml } from "../bechaml/Parser.js";
 import type { Document, Element } from "../bechaml/Syntax.js";
-import { bitmapFontPlaces, runtimeGlyphTable } from "../fonts/BitmapFonts.js";
-import { readGlyphTable } from "../fonts/BitmapFontTable.js";
-import { readAppSettings } from "../project/AppSettingsFile.js";
+import { bitmapFontPlaces } from "../fonts/BitmapFonts.js";
+import { platformBitmapFonts } from "../fonts/PlatformFonts.js";
+import { depotNotes } from "../depot/DepotChecks.js";
+import { fontNotes, type FindLicense } from "../depot/FontNotes.js";
 import { discNotes } from "../disc/DiscChecks.js";
-import { bitmapEncodings, bitmapFontPlatforms } from "../project/Catalog.js";
+import { bitmapFontPlatforms } from "../project/Catalog.js";
+import { depotFieldOffset } from "../project/DepotFile.js";
 import { discFieldOffset } from "../project/DiscFile.js";
 import { projectEditMistake, projectFileName, readProject } from "../project/ProjectFile.js";
 import { newCMakeListsText, updateRegions } from "./CMakeRegions.js";
@@ -114,43 +116,6 @@ async function bitmapFontInputs(folder: string): Promise<string[]>
 
     const tables = (await bitmapFontPlaces(folder, values.assets)).map(place => place.folder + "/" + place.name + ".txt");
     return [...(values.appSettings ? [values.appSettings] : []), ...tables];
-}
-
-//A baked font. Its folder in the project, and its glyph table's path at run time
-interface BakedFont
-{
-    readonly folder: string;
-    readonly table: string;
-}
-
-//Per bitmap platform of the project, the baked fonts its text can name. Those in the encoding App Settings give it. One
-//in another encoding would show wrong characters there
-async function platformBitmapFonts(folder: string, values: ProjectValues): Promise<Map<string, readonly BakedFont[]>>
-{
-    const platforms = values.platforms.filter(platform => bitmapFontPlatforms.includes(platform));
-
-    if (0 === platforms.length)
-        return new Map();
-
-    const settingsText = values.appSettings ? await readText(path.join(folder, ...values.appSettings.split("/"))) : undefined;
-    const scopes = settingsText ? readAppSettings(parseBechaml(settingsText), values.appSettings).values.scopes : {};
-    const fonts: (BakedFont & { encoding: string })[] = [];
-
-    for (const place of await bitmapFontPlaces(folder, values.assets))
-    {
-        const text = await readText(path.join(folder, ...place.folder.split("/"), place.name + ".txt"));
-        const table = text ? readGlyphTable(text) : undefined;
-
-        //A font not baked yet, or damaged: the Extras tab says so
-        if (table && !("problem" in table))
-            fonts.push({ folder: place.folder, table: runtimeGlyphTable(place), encoding: table.encoding });
-    }
-
-    return new Map(platforms.map(platform =>
-    {
-        const encoding = scopes[platform]?.["encoding"] ?? bitmapEncodings[0];
-        return [platform, fonts.filter(font => encoding === font.encoding)] as const;
-    }));
 }
 
 async function markupFiles(folder: string): Promise<string[]>
@@ -647,7 +612,8 @@ function placedPrefabs(element: Element | undefined): Element[]
 
 //Generate's first part (Roux plan, 6.1 and 6.2): Project.bechaml becomes source/generated/Project.cmake and Roux's
 //regions in CMakeLists.txt. Nothing is written while anything has an error, and an unchanged file isn't written.
-export async function generateProject(folder: string): Promise<GenerateResult>
+//findLicense looks up the fonts a store's package is baked from. Without it they aren't checked
+export async function generateProject(folder: string, findLicense?: FindLicense): Promise<GenerateResult>
 {
     const projectFile = path.join(folder, projectFileName);
     const projectText = await readText(projectFile);
@@ -690,6 +656,17 @@ export async function generateProject(folder: string): Promise<GenerateResult>
         {
             if ("note" !== note.severity)
                 at(discFieldOffset(document, platform, note.field), note.severity, note.text);
+        }
+    }
+
+    for (const platform of values.platforms.filter(name => "DolphinDepot" === values.platformSettings[name]?.output))
+    {
+        const settings = values.platformSettings[platform];
+
+        for (const note of [...await depotNotes(settings?.depot, settings?.banner, values, folder), ...(findLicense ? await fontNotes(folder, values, platform, findLicense) : [])])
+        {
+            if ("note" !== note.severity)
+                at(depotFieldOffset(document, platform, note.field), note.severity, note.text);
         }
     }
 

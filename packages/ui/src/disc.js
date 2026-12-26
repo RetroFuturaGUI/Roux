@@ -39,7 +39,7 @@ const discInputs =
 
 const discTextKeys = { ShortName: "shortName", LongName: "longName", ShortMaker: "shortMaker", LongMaker: "longMaker", Description: "description" };
 
-//Why a field's last input wasn't written, by its DiscNote field. Such an input keeps what was typed
+//Why a field's last input wasn't written, by its OutputNote field. Such an input keeps what was typed
 const discRefusals = new Map();
 let shownDiscPlatform = "";
 let shownLanguage = "English";
@@ -61,7 +61,7 @@ function currentBanner()
 
 function currentDiscNotes()
 {
-    return projectSnapshot?.discs[currentPlatform()]?.notes ?? [];
+    return projectSnapshot?.outputs[currentPlatform()]?.notes ?? [];
 }
 
 function consolesOfRegion(letter)
@@ -105,7 +105,7 @@ function showDisc()
 
     showDiscSelects(disc);
 
-    const picture = projectSnapshot?.discs[platform]?.bannerPicture ?? "";
+    const picture = projectSnapshot?.outputs[platform]?.bannerPicture ?? "";
     const banner = document.getElementById("disc-banner");
     banner.hidden = !picture;
 
@@ -329,7 +329,7 @@ function showDiscNotes()
     showTakenCodes();
 }
 
-//Writes one change to the disc or the banner. name is the DiscNote field it belongs to
+//Writes one change to the disc or the banner. name is the OutputNote field it belongs to
 function editDisc(name, change, isTyped)
 {
     editDiscBlock("disc", emptyDisc, name, change, isTyped);

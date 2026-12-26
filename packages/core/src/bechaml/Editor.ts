@@ -9,6 +9,8 @@ export interface PathStep
     readonly key?: { readonly attribute: string; readonly value: string };
     //When the element is added: the siblings it goes after, the last of them. Its own name when left out
     readonly after?: readonly string[];
+    //Without any of those siblings it goes in front of all others instead of behind them
+    readonly isElseFirst?: boolean;
 }
 
 //Steps from the root element, which isn't named in the path
@@ -70,7 +72,7 @@ export class BechamlEditor
 
             const parent = this.find(path.slice(0, length - 1));
 
-            if (!parent || !this.insertChild(parent, "<" + step.name + keyText(step) + "/>", step.after ?? [step.name]))
+            if (!parent || !this.insertChild(parent, "<" + step.name + keyText(step) + "/>", step))
                 return undefined;
         }
 
@@ -94,7 +96,7 @@ export class BechamlEditor
             if (!step || !parent)
                 return this.refuse("There's no element to set the value in.");
 
-            return this.insertChild(parent, "<" + step.name + keyText(step) + ">" + valueText + "</" + step.name + ">", step.after ?? [step.name]);
+            return this.insertChild(parent, "<" + step.name + keyText(step) + ">" + valueText + "</" + step.name + ">", step);
         }
 
         if (element.value)
@@ -148,7 +150,7 @@ export class BechamlEditor
     append(path: ElementPath, elementText: string): boolean
     {
         const parent = this.ensure(path);
-        return parent ? this.insertChild(parent, elementText, []) : this.refuse("There's no element to add the child to.");
+        return parent ? this.insertChild(parent, elementText) : this.refuse("There's no element to add the child to.");
     }
 
     //Removes the attribute and the spaces before it. A missing one is fine: there's nothing to remove
@@ -205,13 +207,14 @@ export class BechamlEditor
         return true;
     }
 
-    //Puts the new element on a line of its own, indented like its siblings: after the last sibling named in afterNames, else
-    //after the last child, else as the first child.
-    private insertChild(parent: Element, elementText: string, afterNames: readonly string[]): boolean
+    //Puts the new element on a line of its own, indented like its siblings: after the last of the siblings its step
+    //names, else after the last child or, when the step says so or there are no children, as the first child
+    private insertChild(parent: Element, elementText: string, step?: PathStep): boolean
     {
         const source = this.text;
         const lineEnding = source.includes("\r\n") ? "\r\n" : "\n";
-        const anchor = parent.elements.findLast(element => afterNames.includes(element.name)) ?? parent.elements[parent.elements.length - 1];
+        const afterNames = step ? step.after ?? [step.name] : [];
+        const anchor = parent.elements.findLast(element => afterNames.includes(element.name)) ?? (step?.isElseFirst ? undefined : parent.elements[parent.elements.length - 1]);
 
         if (anchor)
         {

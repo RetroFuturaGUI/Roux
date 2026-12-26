@@ -29,9 +29,9 @@ export const bitmapEncodings: readonly string[] =
 //glyph table without a format means
 export const bitmapFormats: Readonly<Record<string, readonly number[]>> = { "PNG": [8, 4, 2, 1], "I4": [4] };
 
-//Platforms that can be built as a disc image besides the program itself (.bechaml plan 3.4), and what <Output> may say, the default first
+//Platforms that can be built as a disc image or a store's package besides the program itself (.bechaml plan 3.4 and 3.5), and what <Output> may say, the default first
 export const discPlatforms: readonly string[] = ["GameCube"];
-export const outputNames = ["Homebrew", "DiscImage"] as const;
+export const outputNames = ["Homebrew", "DiscImage", "DolphinDepot"] as const;
 
 //Every standard of each language, oldest first. Old ones stay, for legacy projects
 export const languageStandards: Record<string, readonly string[]> =
