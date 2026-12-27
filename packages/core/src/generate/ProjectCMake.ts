@@ -20,14 +20,14 @@ export interface ProjectFiles
     readonly includeDirectories: readonly string[]; //source, source/generated, source/code and Roux's folders with headers.
     readonly assetFolders: readonly string[]; //The asset folders that exist, in the Project's order.
     readonly leftOut: ReadonlyMap<string, readonly string[]>; //Per platform, the sources of the scenes no window shows there.
-    readonly embedded: ReadonlyMap<string, readonly EmbeddedFolder[]>; //Per console, the asset folders built into its program.
+    readonly embedded: ReadonlyMap<string, readonly EmbeddedAsset[]>; //Per console, the assets built into its program.
 }
 
-//An asset folder built into a console's program. Where it is in the project, and the name its files open under
-export interface EmbeddedFolder
+//A folder or a file built into a console's program. Where it is in the project, and the name it, or its files, open under
+export interface EmbeddedAsset
 {
-    readonly folder: string;
-    readonly runtimeFolder: string;
+    readonly place: string;
+    readonly runtimeName: string;
 }
 
 export const sourceExtensions = [".cpp", ".cc", ".cxx", ".c"];
@@ -215,21 +215,22 @@ function leftOutLines(leftOut: ReadonlyMap<string, readonly string[]>): string[]
     ];
 }
 
-//The folders a console's program carries, each by its place in the project and its name in the program (rfg_embed_assets)
-function embeddedLines(embedded: ReadonlyMap<string, readonly EmbeddedFolder[]>): string[]
+//The folders and files a console's program carries, each by its place in the project and its name in the program (rfg_embed_assets)
+function embeddedLines(embedded: ReadonlyMap<string, readonly EmbeddedAsset[]>): string[]
 {
-    const platforms = [...embedded].filter(([, folders]) => 0 < folders.length);
+    const platforms = [...embedded].filter(([, assets]) => 0 < assets.length);
 
     if (0 === platforms.length)
         return [];
 
     return [
-        "# A console starts one file, so its baked fonts are built into the program: each folder and its name in there.",
-        ...platforms.flatMap(([platform, folders], index) =>
+        "# A console starts one file, so its baked fonts and its converted pictures are built into the program: each folder",
+        "# or file and its name in there.",
+        ...platforms.flatMap(([platform, assets], index) =>
         [
             (0 === index ? "if" : "elseif") + "(ROUX_PLATFORM STREQUAL " + cmakeString(platform) + ")",
             "    set(ROUX_EMBEDDED_ASSETS",
-            ...folders.map(({ folder, runtimeFolder }) => "        " + projectPath(folder) + " " + cmakeString(runtimeFolder)),
+            ...assets.map(({ place, runtimeName }) => "        " + projectPath(place) + " " + cmakeString(runtimeName)),
             "    )"
         ]),
         "endif()",

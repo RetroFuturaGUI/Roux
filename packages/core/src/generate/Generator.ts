@@ -19,7 +19,8 @@ import { newCMakeListsText, updateRegions } from "./CMakeRegions.js";
 import { schemaVersion, type Schema } from "../schema/Schema.js";
 import { headersHash, schemaFile, schemaFileName, schemaPath } from "../schema/SchemaFile.js";
 import { cmakeRegions, headerExtensions, libraryGeneratedFolder, projectCMakePath, projectCMakeText, skippedFolders, sourceExtensions, type ProjectFiles } from "./ProjectCMake.js";
-import { generatedMark } from "./MarkupGenerator.js";
+import { generatedMark, type FileUse } from "./MarkupGenerator.js";
+import { embedPictures, writePictures } from "../pictures/EmbeddedPictures.js";
 import { orientationsHolding, projectConditionPlatforms, type ConditionPlatforms } from "./ConditionCode.js";
 import { generatePrefab, generatedPrefabsFolder, libraryPrefabsFolder, prefabName, type PrefabModel, type PrefabProject } from "./PrefabGenerator.js";
 import { generateScene, generatedSceneBase, sceneName, type SceneInput } from "./SceneGenerator.js";
@@ -63,7 +64,7 @@ const libraryFolderName = "RetroFuturaGUI";
 const codeFolder = "source/code";
 
 //Raised whenever Roux writes other text from the same files, so a newer Roux generates again.
-const generatorRevision = 7;
+const generatorRevision = 8;
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -73,17 +74,25 @@ export async function generateNeed(folder: string): Promise<GenerateNeed>
         return "noProject";
 
     const remembered = await readText(path.join(folder, ...inputsPath.split("/")));
-    const current = await inputsText(folder);
+    const pictures = rememberedPictures(remembered);
+    const current = await inputsText(folder, pictures);
 
-    if (current !== remembered || !await isFile(path.join(folder, ...projectCMakePath.split("/"))))
+    for (const written of [projectCMakePath, ...Object.values(pictures)])
+    {
+        if (!await isFile(path.join(folder, ...written.split("/"))))
+            return "changed";
+    }
+
+    if (current !== remembered)
         return "changed";
 
     return "unchanged";
 }
 
 //The inputs' hashes as Generate keeps them: the fixed ones, every .bechaml file in source/code/ and the .hpp and .cpp
-//next to each, since Roux looks into those for slots. For a bitmap platform also App Settings and the baked fonts' tables
-async function inputsText(folder: string): Promise<string>
+//next to each, since Roux looks into those for slots. For a bitmap platform also App Settings and the baked fonts' tables,
+//and the pictures converted for a console by their files with the converted ones
+async function inputsText(folder: string, pictures: Readonly<Record<string, string>>): Promise<string>
 {
     const hashes: Record<string, string> = {};
     const markup = (await markupFiles(folder)).map(file => path.relative(folder, file).split(path.sep).join("/"));
@@ -92,13 +101,26 @@ async function inputsText(folder: string): Promise<string>
     const libraryFolder = path.join(folder, libraryFolderName);
     const libraryInputs = [...await libraryPrefabFiles(libraryFolder), ...await libraryStyleFiles(libraryFolder)].map(file => path.relative(folder, file).split(path.sep).join("/"));
 
-    for (const file of [...inputFiles, ...markup, ...companions, ...libraryInputs, ...await bitmapFontInputs(folder)])
+    for (const file of [...inputFiles, ...markup, ...companions, ...libraryInputs, ...await bitmapFontInputs(folder), ...Object.keys(pictures)])
     {
         const bytes = await readFile(path.join(folder, ...file.split("/"))).catch(() => undefined);
         hashes[file] = bytes ? createHash("sha256").update(bytes).digest("hex") : "";
     }
 
-    return JSON.stringify({ revision: generatorRevision, files: hashes }, undefined, 4) + "\n";
+    return JSON.stringify({ revision: generatorRevision, pictures: pictures, files: hashes }, undefined, 4) + "\n";
+}
+
+//The pictures the last Generate converted. None when it wrote nothing that can be read
+function rememberedPictures(remembered: string | null | undefined): Readonly<Record<string, string>>
+{
+    try
+    {
+        return (JSON.parse(remembered ?? "{}") as { pictures?: Record<string, string> }).pictures ?? {};
+    }
+    catch
+    {
+        return {};
+    }
 }
 
 //What the bitmap platforms' fonts are chosen from: App Settings with the encodings, and every glyph table. None without a bitmap platform
@@ -127,16 +149,19 @@ interface MarkupOutputs
 {
     readonly outputs: Map<string, string>;
     readonly leftOut: ReadonlyMap<string, readonly string[]>;
+    readonly files: ReadonlyMap<string, readonly FileUse[]>;
 }
 
 //The scenes' and windows' files and the start function (Roux plan, 6.2.1): every .bechaml in source/code/ whose root is
 //<Scene> or <Window>, generated with Schema.json, and Start.cpp when Project.bechaml names a start window. Files with
 //another root are other kinds, read by later steps. startWindow is reported at <StartWindow>. leftOut: per platform, the
-//sources of the scenes its windows don't show
+//sources of the scenes its windows don't show. files: the files named by the markup it shows (platform-specific)
 async function markupOutputs(folder: string, namespace: string, startWindow: string, platformStartWindows: ReadonlyMap<string, string>, assetFolders: readonly string[], features: readonly string[], conditionPlatforms: ConditionPlatforms, bitmapFonts: ReadonlyMap<string, readonly string[]>, startWindowMistake: (message: string) => void, problems: GenerateProblem[]): Promise<MarkupOutputs>
 {
     const outputs = new Map<string, string>();
     const leftOut = new Map<string, readonly string[]>();
+    const files = new Map<string, FileUse[]>();
+    const nothing = { outputs: outputs, leftOut: leftOut, files: files };
     const scenes: { file: string; text: string; document: Document }[] = [];
     const windows: { file: string; text: string; document: Document }[] = [];
     const projectPrefabs: SceneInput[] = [];
@@ -166,7 +191,7 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
         if (startWindow)
             startWindowMistake("<StartWindow> names " + startWindow + ", which isn't a window file.");
 
-        return { outputs: outputs, leftOut: leftOut };
+        return nothing;
     }
 
     const first = ([...scenes, ...windows, ...projectPrefabs, ...styleFiles][0] as { file: string }).file;
@@ -178,13 +203,13 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
     {
         const message = schema ? path.relative(folder, schemaSource).split(path.sep).join("/") + " was made by another Roux: run roux schema." : "Scenes and windows are generated with " + schemaPath + ", which is missing: run roux schema.";
         problems.push({ file: schema ? schemaSource : first, line: 1, column: 1, severity: "error", message: message });
-        return { outputs: outputs, leftOut: leftOut };
+        return nothing;
     }
 
     if (!/^[A-Za-z_]\w*$/.test(namespace))
     {
         problems.push({ file: path.join(folder, projectFileName), line: 1, column: 1, severity: "error", message: "The project's Name " + namespace + " can't name the C++ namespace of its scenes and windows." });
-        return { outputs: outputs, leftOut: leftOut };
+        return nothing;
     }
 
     //The flavors and Aesthetics first, so every scene, prefab and window can check the ones it names. RetroFuturaGUI's, whose
@@ -193,7 +218,8 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
     const library = await libraryStyles(path.join(folder, libraryFolderName), folder, schema, conditionPlatforms, styleNames, problems);
     library.outputs.forEach((text, file) => outputs.set(file, text));
 
-    const registerFunctions = generateStyleFiles(styleFiles, folder, schema, assetFolders, conditionPlatforms, flavorNames => projectStyleTarget(folder, namespace, flavorNames), styleNames, problems, outputs);
+    const anywhere = [...library.files]; //Named outside a scene. The flavors which any scene may use and the windows
+    const registerFunctions = generateStyleFiles(styleFiles, folder, schema, assetFolders, conditionPlatforms, flavorNames => projectStyleTarget(folder, namespace, flavorNames), styleNames, problems, outputs, anywhere);
     const flavorNames = styleNames.flavors;
     const aestheticNames = styleNames.aesthetics;
 
@@ -226,6 +252,7 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
 
     const loads = new Map<string, readonly string[]>();
     const sceneSources = new Map<string, readonly string[]>();
+    const sceneFiles = new Map<string, readonly FileUse[]>();
 
     //Every window file's window, for a scene's Slots.OpenWindow(Windows.X), known before any window is generated
     const openableWindows = new Set(windows.map(window => sceneName(window.document)).filter((name): name is string => undefined !== name));
@@ -245,6 +272,7 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
             continue;
 
         loads.set(result.name, result.loads);
+        sceneFiles.set(result.name, result.files);
         const sources = [...result.outputs.keys(), scene.file.replace(/\.bechaml$/i, ".cpp")].filter(file => ".cpp" === path.extname(file));
         sceneSources.set(result.name, [...new Set(sources)].map(file => path.relative(folder, file).split(path.sep).join("/")).sort(byName));
     }
@@ -272,6 +300,7 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
             problems.push({ file: window.file, line: 1, column: 1, severity: "error", message: "Another window is named " + result.name + " already: " + windowNames.get(result.name) + "." });
 
         windowNames.set(result.name, window.file);
+        anywhere.push(...result.files);
 
         for (const scene of result.scenes)
         {
@@ -293,6 +322,8 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
     {
         const unshown = [...shownOn].filter(([, platforms]) => !platforms.has(platform)).map(([name]) => name).sort(byName);
         leftOut.set(platform, unshown.flatMap(name => sceneSources.get(name) ?? []));
+        const shown = [...sceneFiles].filter(([name]) => shownOn.get(name)?.has(platform)).flatMap(([, uses]) => uses);
+        files.set(platform, [...anywhere, ...shown].filter(use => use.platforms.includes(platform)));
     }
 
     if (0 < scenes.length)
@@ -347,7 +378,7 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
             problems.push({ file: file, line: 1, column: 1, severity: "error", message: "Roux didn't write this file, so it doesn't overwrite it: move it away, or rename the scene." });
     }
 
-    return { outputs: outputs, leftOut: leftOut };
+    return { outputs: outputs, leftOut: leftOut, files: files };
 }
 
 //RetroFuturaGUI's predefined prefabs: source/Prefabs/<Name>/<Name>.bechaml, each in a folder of its own
@@ -394,8 +425,8 @@ interface StyleNames
 
 //Generates style files for one target and adds their names to the known ones, a name given twice being an error. The
 //Flavors files go first, so an Aesthetic's entries are checked against every flavor they may borrow. Returns the
-//functions RegisterStyles calls
-function generateStyleFiles(inputs: readonly StyleInput[], folder: string, schema: Schema, assetFolders: readonly string[], conditionPlatforms: ConditionPlatforms, target: (flavorNames: ReadonlySet<string>) => StyleTarget, names: StyleNames, problems: GenerateProblem[], outputs: Map<string, string>): string[]
+//functions RegisterStyles calls. The files their markup names go into files
+function generateStyleFiles(inputs: readonly StyleInput[], folder: string, schema: Schema, assetFolders: readonly string[], conditionPlatforms: ConditionPlatforms, target: (flavorNames: ReadonlySet<string>) => StyleTarget, names: StyleNames, problems: GenerateProblem[], outputs: Map<string, string>, files: FileUse[]): string[]
 {
     const registerFunctions: string[] = [];
     const isAesthetic = (input: StyleInput) => "Aesthetic" === input.document.root?.name;
@@ -405,6 +436,7 @@ function generateStyleFiles(inputs: readonly StyleInput[], folder: string, schem
         const result = generateStyles(input, folder, schema, assetFolders, target(new Set(names.flavors.keys())), conditionPlatforms);
         const known = "Aesthetic" === result.kind ? names.aesthetics : names.flavors;
         problems.push(...result.problems);
+        files.push(...result.files);
         result.outputs.forEach((text, file) => outputs.set(file, text));
 
         if (result.registerFunction)
@@ -426,15 +458,16 @@ function generateStyleFiles(inputs: readonly StyleInput[], folder: string, schem
 
 //RetroFuturaGUI's own flavors and Aesthetics, generated into the project's source/generated/RetroFuturaGUI/Styles/, with
 //RegisterStyles in RetroFuturaGuiStyles.cpp. Their names go into names. Nothing when the library has no style files
-async function libraryStyles(libraryFolder: string, folder: string, schema: Schema, conditionPlatforms: ConditionPlatforms, names: StyleNames, problems: GenerateProblem[]): Promise<{ outputs: Map<string, string>; hasStyles: boolean }>
+async function libraryStyles(libraryFolder: string, folder: string, schema: Schema, conditionPlatforms: ConditionPlatforms, names: StyleNames, problems: GenerateProblem[]): Promise<{ outputs: Map<string, string>; files: readonly FileUse[]; hasStyles: boolean }>
 {
     const outputs = new Map<string, string>();
+    const files: FileUse[] = [];
     const inputs = await readInputs(await libraryStyleFiles(libraryFolder), problems);
 
     if (0 === inputs.length)
-        return { outputs: outputs, hasStyles: false };
+        return { outputs: outputs, files: files, hasStyles: false };
 
-    const registerFunctions = generateStyleFiles(inputs, folder, schema, [], conditionPlatforms, flavorNames => libraryStyleTarget(folder, flavorNames), names, problems, outputs);
+    const registerFunctions = generateStyleFiles(inputs, folder, schema, [], conditionPlatforms, flavorNames => libraryStyleTarget(folder, flavorNames), names, problems, outputs, files);
     stylesFiles(libraryStyleTarget(folder), registerFunctions).forEach((text, file) => outputs.set(file, text));
 
     //The library's flavors start with the name of the Aesthetic they're made for (7.1), so a project's names rarely clash
@@ -446,7 +479,7 @@ async function libraryStyles(libraryFolder: string, folder: string, schema: Sche
             problems.push({ file: path.join(folder, file), line: 1, column: 1, severity: "warning", message: "RetroFuturaGUI's flavor " + name + " doesn't start with the name of one of its Aesthetics" + (aestheticNames.length ? " (" + aestheticNames.join(", ") + ")" : "") + ", as the library's flavors do: " + (aestheticNames[0] ?? "Synthwave") + name + "." });
     }
 
-    return { outputs: outputs, hasStyles: true };
+    return { outputs: outputs, files: files, hasStyles: true };
 }
 
 async function readInputs(files: readonly string[], problems: GenerateProblem[]): Promise<SceneInput[]>
@@ -682,9 +715,16 @@ export async function generateProject(folder: string, findLicense?: FindLicense)
     const platformStartWindows = new Map(values.platforms.flatMap(platform => values.platformSettings[platform]?.startWindow ? [[platform, values.platformSettings[platform]?.startWindow ?? ""] as [string, string]] : []));
     const bitmapFonts = await platformBitmapFonts(folder, values);
     const fontTables = new Map([...bitmapFonts].map(([platform, fonts]) => [platform, fonts.map(font => font.table)] as const));
-    //The folders by where they are in the project and in the program
-    const embedded = new Map([...bitmapFonts].map(([platform, fonts]) => [platform, fonts.map(font => ({ folder: font.folder, runtimeFolder: path.posix.dirname(font.table) }))] as const));
-    const { outputs, leftOut } = await markupOutputs(folder, values.name, values.startWindow, platformStartWindows, values.assets, values.features, projectConditionPlatforms(values), fontTables, message => at(elementOffset(document, "StartWindow"), "error", message), problems);
+    const { outputs, leftOut, files: namedFiles } = await markupOutputs(folder, values.name, values.startWindow, platformStartWindows, values.assets, values.features, projectConditionPlatforms(values), fontTables, message => at(elementOffset(document, "StartWindow"), "error", message), problems);
+    const pictures = await embedPictures(folder, namedFiles);
+    problems.push(...pictures.problems);
+
+    //The fonts' folders and the converted pictures by where they are in the project and in the program
+    const embedded = new Map([...new Set([...bitmapFonts.keys(), ...pictures.byPlatform.keys()])].map(platform => [platform,
+    [
+        ...(bitmapFonts.get(platform) ?? []).map(font => ({ place: font.folder, runtimeName: path.posix.dirname(font.table) })),
+        ...(pictures.byPlatform.get(platform) ?? []).map(picture => ({ place: picture.file, runtimeName: picture.runtimeFile }))
+    ]] as const));
     const stale = await staleFiles(folder, outputs);
     const files = { ...await projectFiles(folder, values, [...outputs.keys()], stale, leftOut), embedded: embedded };
 
@@ -731,17 +771,19 @@ export async function generateProject(folder: string, findLicense?: FindLicense)
         written.push(file);
     }
 
+    written.push(...await writePictures(pictures));
+
     for (const file of stale)
         await rm(file, { force: true });
 
     //Kept after the writes, so it holds CMakeLists.txt as Roux left it. It isn't reported: it's Roux's own bookkeeping.
     const inputsFile = path.join(folder, ...inputsPath.split("/"));
-    const inputs = await inputsText(folder);
+    const inputs = await inputsText(folder, pictures.sources);
 
     if (inputs !== await readText(inputsFile))
         await writeFile(inputsFile, inputs, "utf8");
 
-    return { hasProject: true, problems: problems, written: written, removed: stale };
+    return { hasProject: true, problems: problems, written: written, removed: [...stale, ...pictures.stale] };
 }
 
 //Values that read fine but can't be generated from, such as a version written by hand that isn't one. The Project tab

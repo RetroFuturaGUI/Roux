@@ -15,6 +15,9 @@ export const platformGroups: Record<string, readonly string[]> =
 //(.bechaml plan 4.1). Their RAM is small, so a bitmap holds only what its use needs
 export const bitmapFontPlatforms: readonly string[] = ["GameCube", "Wii", "Dreamcast"];
 
+//The platforms with GX whose pictures are converted and built into the program. SVGs aren't shown there, since turning them into pixels takes their processors too long
+export const gxPlatforms: readonly string[] = ["GameCube", "Wii"];
+
 //What a bitmap platform's <Encoding> may name. How its text is stored, so which characters its bitmaps can hold at all.
 //The names come from FontCartographer. ASCII (the first) is what a platform without <Encoding> stores
 export const bitmapEncodings: readonly string[] =

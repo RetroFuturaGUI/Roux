@@ -1,10 +1,9 @@
 import path from "node:path";
 import type { Attribute, Element, Value } from "../bechaml/Syntax.js";
-import type { AssetKind } from "../project/Assets.js";
 import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import type { ConditionPlatforms } from "./ConditionCode.js";
-import { builtInArguments, CppWriter, generatedMark, lowerFirst, valueTypes, type Statement } from "./MarkupGenerator.js";
+import { builtInArguments, CppWriter, generatedMark, lowerFirst, valueTypes, type FileUse, type Statement } from "./MarkupGenerator.js";
 import { libraryGeneratedFolder } from "./ProjectCMake.js";
 import { entriesReaching, reachedWidgets, SceneGenerator, type SceneInput, type SignalTarget, type WidgetNode } from "./SceneGenerator.js";
 
@@ -23,7 +22,7 @@ export interface PrefabModel
     readonly cpp: string; //RetroFuturaGUI::Prefabs::StepperSlider
     readonly header: string; //StepperSlider_prefab.hpp
     readonly children: ReadonlyMap<string, PrefabChild>; //Every widget of the prefab by name, its root container first
-    readonly files: ReadonlyMap<string, AssetKind | undefined>; //What its markup names, which the scenes placing it queue
+    readonly files: readonly FileUse[]; //What its markup names and which the scenes placing it queue
 }
 
 export interface PrefabChild
@@ -228,7 +227,7 @@ class PrefabGenerator extends SceneGenerator
             children.set(widget.name, { name: widget.name, type: widget.type, schemaClass: widget.schemaClass, member: "_" + widget.name, valueType: valueType, ...(widget.prefab ? { prefab: this.placedModel(widget, widget.prefab) } : {}) });
         }
 
-        return result({ name: name, cpp: this._prefabProject.namespace + "::" + name, header: name + "_prefab.hpp", children: children, files: new Map(this._files) });
+        return result({ name: name, cpp: this._prefabProject.namespace + "::" + name, header: name + "_prefab.hpp", children: children, files: [...this._files] });
     }
 
     //A prefab placed in this one as this one leaves it. A widget whose Type="…" an entry changes keeps that type, so a scene's

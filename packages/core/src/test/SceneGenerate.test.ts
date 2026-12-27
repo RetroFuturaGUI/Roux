@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -7,6 +7,7 @@ import { generateNeed, generateProject } from "../generate/Generator.js";
 import { newProjectText } from "../project/ProjectFile.js";
 import { schemaVersion, type Schema, type SchemaClass } from "../schema/Schema.js";
 import { headersHash } from "../schema/SchemaFile.js";
+import { testPng } from "./TestPng.js";
 
 const signal = { connect: "Connect_OnClick", slot: "typename Signal<>::Slot" };
 
@@ -172,6 +173,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                     FontSize: [{ call: "SetFontSize", params: [{ name: "size", type: "f32" }, { name: "sizeUnit", type: "FontSizeUnit" }], group: ["FontSize", "FontUnit"], defaults: { sizeUnit: "Pixels" } }],
                     Colors: [colors],
                     Image: [{ call: "SetImage", params: [{ name: "path", type: "std::string_view" }] }],
+                    ImageFit: [{ call: "SetImageFit", params: [{ name: "fit", type: "std::string_view" }] }],
                     GlyphJitter: [glyphJitter]
                 }
             }),
@@ -1586,6 +1588,93 @@ test("lists a window's scene only on the platforms where its condition's branch 
     finally
     {
         rmSync(mistaken, { recursive: true, force: true });
+    }
+});
+
+test("converts the pictures a console's scenes name and builds them in, and warns about those it can't show", async () =>
+{
+    const scene = [
+        "<Scene Name=\"MenuScene\">",
+        "    <Lasagna Name=\"RootLasagna\" Rows=2 Columns=1>",
+        "        <Button Name=\"PlainButton\" Row=0 Column=0><Text Image=Assets.Images.Logo.png/></Button>",
+        "        <Button Name=\"TiledButton\" Row=1 Column=0><Text Image=Assets.Images.Tile.png ImageFit=\"Repeat\"/></Button>",
+        "        <if TargetPlatform is \"GameCube\">",
+        "            <Button Name=\"ConsoleButton\" Row=0 Column=0><Text Image=Assets.Images.Sign.svg/></Button>",
+        "        <else>",
+        "            <Button Name=\"DesktopButton\" Row=0 Column=0><Text Image=Assets.Images.Desktop.png/></Button>",
+        "        <endif>",
+        "        <if TargetPlatform is \"GameCube\">",
+        "            <Button Name=\"BrokenButton\" Row=1 Column=0><Text Image=Assets.Images.Broken.png/></Button>",
+        "        <endif>",
+        "    </Lasagna>",
+        "</Scene>",
+        ""].join("\n");
+
+    const other = [
+        "<Scene Name=\"OtherScene\">",
+        "    <Lasagna Name=\"RootLasagna\" Rows=1 Columns=1>",
+        "        <Button Name=\"OtherButton\" Row=0 Column=0><Text Image=Assets.Images.Other.png/></Button>",
+        "    </Lasagna>",
+        "</Scene>",
+        ""].join("\n");
+
+    const window = appWindow.replace("    <Scene Name=\"OtherScene\"/>", "    <if TargetPlatform not \"GameCube\">\n        <Scene Name=\"OtherScene\"/>\n    <endif>");
+    const folder = await windowProject(window);
+    const images = path.join(folder, "Assets", "Images");
+    const converted = path.join(folder, "source", "generated", "Pictures", "Assets", "Images");
+
+    try
+    {
+        writeFileSync(path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml"), scene);
+        writeFileSync(path.join(folder, "source", "code", "Scenes", "OtherScene.bechaml"), other);
+        const project = path.join(folder, "Project.bechaml");
+        writeFileSync(project, readFileSync(project, "utf8").replace("<Assets>{ }</Assets>", "<Assets>{ \"Assets\" }</Assets>"));
+        mkdirSync(images, { recursive: true });
+        writeFileSync(path.join(images, "Logo.png"), testPng(6, 5, x => [x * 40, 0, 0, 255]));
+        writeFileSync(path.join(images, "Tile.png"), testPng(24, 16, x => [x, x, x, 255]));
+
+        for (const name of ["Desktop.png", "Other.png", "Broken.png", "Sign.svg"])
+            writeFileSync(path.join(images, name), "");
+
+        withPlatforms(folder, ["Windows"]);
+        assert.deepEqual((await generateProject(folder)).problems.filter(problem => "error" === problem.severity), []);
+        assert.ok(!existsSync(converted), "Windows reads the pictures themselves");
+
+        withPlatforms(folder, ["Windows", "GameCube"]);
+        const result = await generateProject(folder);
+        assert.deepEqual(result.problems.map(problem => [problem.severity, problem.line, problem.message.split(",")[0]]),
+        [
+            ["warning", 4, "The GameCube repeats only pictures whose sides are powers of two"],
+            ["warning", 6, "The GameCube doesn't show SVGs"],
+            ["warning", 11, "Assets/Images/Broken.png can't be converted for the GameCube"]
+        ]);
+        assert.deepEqual(readdirSync(converted).sort(), ["Logo.png.gx", "Tile.png.gx"], "not what only Windows shows");
+        assert.ok(result.written.includes(path.join(converted, "Logo.png.gx")));
+
+        const projectCMake = read(folder, "source/generated/Project.cmake");
+        assert.ok(projectCMake.includes("    set(ROUX_EMBEDDED_ASSETS\n        \"${PROJECT_SOURCE_DIR}/source/generated/Pictures/Assets/Images/Logo.png.gx\" \"Assets/Images/Logo.png\"\n        \"${PROJECT_SOURCE_DIR}/source/generated/Pictures/Assets/Images/Tile.png.gx\" \"Assets/Images/Tile.png\"\n    )\n"), projectCMake);
+
+        const setup = readCode(folder, "source/generated/impl/Scenes/MenuScene_setup.cpp");
+        const queued = (name: string, kind: string) => "    RetroFuturaGUI::SceneLoader::AddAsset(sceneID, \"Assets/Images/" + name + "\", RetroFuturaGUI::AssetKind::" + kind + ");\n";
+        assert.ok(setup.includes(queued("Logo.png", "Texture") + queued("Tile.png", "Texture")), setup);
+        assert.ok(setup.includes("#if defined(TARGET_PLATFORM_WINDOWS)\n" + queued("Desktop.png", "Texture") + "#endif\n"), setup);
+        assert.ok(!setup.includes(queued("Sign.svg", "Svg")), "only the GameCube names it, which doesn't load it");
+
+        assert.equal(await generateNeed(folder), "unchanged");
+        assert.deepEqual((await generateProject(folder)).written, [], "converted once");
+        writeFileSync(path.join(images, "Logo.png"), testPng(6, 5, x => [0, x * 40, 0, 255]));
+        assert.equal(await generateNeed(folder), "changed", "the picture was painted over");
+        assert.deepEqual((await generateProject(folder)).written, [path.join(converted, "Logo.png.gx")]);
+        rmSync(path.join(converted, "Tile.png.gx"));
+        assert.equal(await generateNeed(folder), "changed", "a converted picture is gone");
+
+        writeFileSync(path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml"), scene.replace("Image=Assets.Images.Tile.png ImageFit=\"Repeat\"", "Image=Assets.Images.Logo.png"));
+        await generateProject(folder);
+        assert.deepEqual(readdirSync(converted), ["Logo.png.gx"], "nothing names the tile any more");
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
     }
 });
 

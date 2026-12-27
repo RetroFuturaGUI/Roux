@@ -2,7 +2,7 @@ import path from "node:path";
 import type { Document, Element, Value } from "../bechaml/Syntax.js";
 import type { Schema } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
-import { CppWriter, generatedMark, MarkupGenerator, type Statement } from "./MarkupGenerator.js";
+import { CppWriter, generatedMark, MarkupGenerator, type FileUse, type Statement } from "./MarkupGenerator.js";
 import { libraryStylesHeader } from "./StylesGenerator.js";
 import { platformDefine, type ConditionPlatforms } from "./ConditionCode.js";
 
@@ -38,6 +38,7 @@ export interface WindowResult
 {
     readonly name: string | undefined;
     readonly scenes: readonly { name: string; element: Element }[]; //The scenes it lists, so no other window lists them too.
+    readonly files: readonly FileUse[]; //What its markup names
     readonly outputs: Map<string, string>;
     readonly problems: GenerateProblem[];
 }
@@ -576,7 +577,7 @@ class WindowGenerator extends MarkupGenerator
 
     constructor(window: WindowInput, project: WindowProject)
     {
-        super(window.file, window.text, project.folder, project.schema, project.assetFolders);
+        super(window.file, window.text, window.document.root, project.folder, project.schema, project.assetFolders);
         this._window = window;
         this._project = project;
         this._flavorNames = project.flavorNames;
@@ -589,7 +590,7 @@ class WindowGenerator extends MarkupGenerator
     generate(): WindowResult
     {
         const outputs = new Map<string, string>();
-        const result = (name: string | undefined): WindowResult => ({ name: name, scenes: this._scenes, outputs: outputs, problems: this._problems });
+        const result = (name: string | undefined): WindowResult => ({ name: name, scenes: this._scenes, files: this._files, outputs: outputs, problems: this._problems });
         const root = this._window.document.root;
 
         for (const diagnostic of this._window.document.diagnostics)

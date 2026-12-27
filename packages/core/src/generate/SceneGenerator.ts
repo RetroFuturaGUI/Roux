@@ -5,8 +5,8 @@ import { isStateGuard } from "../bechaml/Conditions.js";
 import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { GenerateProblem } from "./Generator.js";
 import type { PrefabChild, PrefabModel } from "./PrefabGenerator.js";
-import { builtInArguments, ConversionError, cppKeywords, CppWriter, generatedMark, headerName, integerTypes, lowerFirst, MarkupGenerator, trueValue, upperFirst, type SlotDeclaration, type Statement } from "./MarkupGenerator.js";
-import type { ConditionPlatforms, PlatformTarget } from "./ConditionCode.js";
+import { builtInArguments, ConversionError, cppKeywords, CppWriter, generatedMark, headerName, integerTypes, lowerFirst, MarkupGenerator, trueValue, upperFirst, type FileUse, type SlotDeclaration, type Statement } from "./MarkupGenerator.js";
+import { platformsCondition, type ConditionPlatforms, type PlatformTarget } from "./ConditionCode.js";
 import { readMeshNames } from "../models/ModelFile.js";
 import { featureSceneParts } from "../project/Catalog.js";
 
@@ -44,6 +44,7 @@ export interface SceneResult
 {
     readonly name: string | undefined;
     readonly loads: readonly string[]; //The scenes its Slots.LoadScene(Scenes.X) load, so the windows showing it can check they list them
+    readonly files: readonly FileUse[]; //What its markup names, its prefabs' included
     readonly outputs: Map<string, string>; //Absolute paths.
     readonly problems: GenerateProblem[];
 }
@@ -415,7 +416,7 @@ export class SceneGenerator extends MarkupGenerator
 
     constructor(scene: SceneInput, project: SceneProject)
     {
-        super(scene.file, scene.text, project.folder, project.schema, project.assetFolders);
+        super(scene.file, scene.text, scene.document.root, project.folder, project.schema, project.assetFolders);
         this._scene = scene;
         this._project = project;
         this._flavorNames = project.flavorNames;
@@ -428,7 +429,7 @@ export class SceneGenerator extends MarkupGenerator
     generate(): SceneResult
     {
         const outputs = new Map<string, string>();
-        const result = (name: string | undefined): SceneResult => ({ name: name, loads: [...this._loads], outputs: outputs, problems: this._problems });
+        const result = (name: string | undefined): SceneResult => ({ name: name, loads: [...this._loads], files: this._files, outputs: outputs, problems: this._problems });
         const root = this._scene.document.root;
 
         for (const diagnostic of this._scene.document.diagnostics)
@@ -1070,7 +1071,11 @@ export class SceneGenerator extends MarkupGenerator
         const node: WidgetNode = { element: element, type: element.name, schemaClass: prefabClass, name: name, member: this.memberOf(name), local: lowerFirst(name), parent: parent, index: index, children: [], parts: [], prefab: prefab, prefabEntries: entries };
         this._widgets.push(node);
         this._headers.add(prefab.header);
-        prefab.files.forEach((kind, file) => this._files.set(file, kind));
+
+        //There only where the prefab is placed
+        const guards = this.guardsOf(element, parent);
+        const placedOn = this._platforms.platforms.filter(target => this.holdsOn(guards, target)).map(target => target.platform);
+        prefab.files.forEach(use => this.addFileUse({ ...use, platforms: use.platforms.filter(platform => placedOn.includes(platform)) }));
         return node;
     }
 
@@ -2219,13 +2224,23 @@ export class SceneGenerator extends MarkupGenerator
         writer.write("");
         writer.write("void " + name + "::QueueAssets()");
         writer.write("{");
-        const queued = [...this._files].filter(([, kind]) => undefined !== kind);
+        const queued = this.queuedFiles();
 
         if (0 < queued.length)
             writer.write("    const u32 sceneID { RetroFuturaGUI::SceneLoader::GetSceneID(" + JSON.stringify(this._name) + ") };");
 
-        for (const [file, kind] of queued)
+        for (const { file, kind, platforms } of queued)
+        {
+            const condition = platformsCondition(platforms, this._platforms);
+
+            if (condition)
+                writer.write("#if " + condition);
+
             writer.write("    RetroFuturaGUI::SceneLoader::AddAsset(sceneID, " + JSON.stringify(file) + ", RetroFuturaGUI::AssetKind::" + kind + ");");
+
+            if (condition)
+                writer.write("#endif");
+        }
 
         writer.write("}");
         writer.write("");

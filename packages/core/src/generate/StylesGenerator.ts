@@ -3,7 +3,7 @@ import type { Document, Element, Value } from "../bechaml/Syntax.js";
 import type { Schema, SchemaClass } from "../schema/Schema.js";
 import type { ConditionPlatforms } from "./ConditionCode.js";
 import type { GenerateProblem } from "./Generator.js";
-import { CppWriter, generatedMark, MarkupGenerator, type Statement } from "./MarkupGenerator.js";
+import { CppWriter, generatedMark, MarkupGenerator, type FileUse, type Statement } from "./MarkupGenerator.js";
 import { libraryGeneratedFolder } from "./ProjectCMake.js";
 
 export const generatedStylesFolder = "source/generated/impl/Styles";
@@ -47,6 +47,7 @@ export interface StyleResult
     readonly kind: "Flavors" | "Aesthetic";
     readonly names: readonly { name: string; element: Element }[]; //The flavors the file defines (Default included), or its Aesthetic
     readonly registerFunction: string | undefined; //What Styles.cpp calls to register them. Undefined after an error
+    readonly files: readonly FileUse[]; //What its markup names
     readonly outputs: Map<string, string>; //Absolute paths
     readonly problems: GenerateProblem[];
 }
@@ -103,7 +104,7 @@ class StylesGenerator extends MarkupGenerator
 
     constructor(input: StyleInput, folder: string, schema: Schema, assetFolders: readonly string[], target: StyleTarget, conditionPlatforms: ConditionPlatforms | undefined)
     {
-        super(input.file, input.text, folder, schema, assetFolders);
+        super(input.file, input.text, input.document.root, folder, schema, assetFolders);
         this._input = input;
         this._target = target;
         this._flavorNames = target.flavorNames;
@@ -124,7 +125,7 @@ class StylesGenerator extends MarkupGenerator
         const names: { name: string; element: Element }[] = [];
         const root = this._input.document.root;
         const kind = "Aesthetic" === root?.name ? "Aesthetic" : "Flavors";
-        const result = (registerFunction: string | undefined): StyleResult => ({ kind: kind, names: names, registerFunction: registerFunction, outputs: outputs, problems: this._problems });
+        const result = (registerFunction: string | undefined): StyleResult => ({ kind: kind, names: names, registerFunction: registerFunction, files: this._files, outputs: outputs, problems: this._problems });
 
         for (const diagnostic of this._input.document.diagnostics)
             this.error(diagnostic, diagnostic.message);
