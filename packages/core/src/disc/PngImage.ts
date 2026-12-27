@@ -98,6 +98,14 @@ export function readPng(bytes: Uint8Array): Picture | undefined
             if (!unfilter(filter, line, above, Math.max(1, bitsPerPixel >> 3)))
                 return undefined;
 
+            //The most common kind is stored as it is wanted, which matters for a big picture
+            if (6 === colorType && 8 === depth && 1 === passes.length)
+            {
+                pixels.set(line, row * size.width * 4);
+                above = line;
+                continue;
+            }
+
             for (let column = 0; width > column; ++column)
             {
                 const values = Array.from({ length: type.channels }, (_, channel) => readValue(line, column * type.channels + channel, depth));
@@ -138,8 +146,7 @@ function unfilter(filter: number, line: Uint8Array, above: Uint8Array, pixelByte
     {
         const left = line[index - pixelBytes] ?? 0;
         const up = above[index] ?? 0;
-        const upLeft = above[index - pixelBytes] ?? 0;
-        const guess = [0, left, up, (left + up) >> 1, nearest(left, up, upLeft)][filter] ?? 0;
+        const guess = 1 === filter ? left : 2 === filter ? up : 3 === filter ? (left + up) >> 1 : 4 === filter ? nearest(left, up, above[index - pixelBytes] ?? 0) : 0;
         line[index] = (line[index] ?? 0) + guess;
     }
 
@@ -150,7 +157,9 @@ function unfilter(filter: number, line: Uint8Array, above: Uint8Array, pixelByte
 function nearest(left: number, up: number, upLeft: number): number
 {
     const guess = left + up - upLeft;
-    const [toLeft, toUp, toUpLeft] = [Math.abs(guess - left), Math.abs(guess - up), Math.abs(guess - upLeft)];
+    const toLeft = Math.abs(guess - left);
+    const toUp = Math.abs(guess - up);
+    const toUpLeft = Math.abs(guess - upLeft);
     return toLeft <= toUp && toLeft <= toUpLeft ? left : toUp <= toUpLeft ? up : upLeft;
 }
 
