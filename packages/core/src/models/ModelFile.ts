@@ -136,7 +136,8 @@ function textureNames(mtl: string): string[]
     return mtl.split(/\r?\n/).flatMap(line =>
     {
         const match = /^\s*(?:map_\w+|bump|norm|disp|decal|refl)\s+(.+?)\s*$/i.exec(line);
-        return match ? [match[1]!.replace(/^(?:-\w+(?:\s+-?[\d.]+)*\s+)*/, "")] : [];
+        const name = match?.[1]?.replace(/^(?:-\w+(?:\s+(?:-?[\d.]+|on|off|[rgbmlz]|sphere|cube_\w+)(?=\s))*\s+)*/, "");
+        return name ? [name] : [];
     });
 }
 

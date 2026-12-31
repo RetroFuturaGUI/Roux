@@ -6,7 +6,7 @@ import { configuredCompiler, isSameCompiler, visualStudioEnvironment, withVariab
 import type { MachineEnvironment } from "./Environment.js";
 
 //The programs Roux builds for itself. PlatformBridge, which lists the installed fonts, and FontCartographer, which bakes
-//the bitmap fonts. Each is built the first time it's needed and again when its sources change
+//the bitmap fonts, and Polygonomicon, which converts models for consoles. Each is built the first time it's needed and again when its sources change
 
 //The tools Setup chose (CMake, Ninja, the compiler, which is the Visual Studio folder on Windows, and VCPKG_ROOT for a
 //program that needs it), or why they're missing
@@ -126,7 +126,10 @@ export function runTool(file: string, args: string[], environment: NodeJS.Proces
     });
 }
 
-function lastLines(output: string): string
+//The compiler's errors, which ninja's other steps can push far up. Without any, how the output ends
+export function lastLines(output: string): string
 {
-    return output.trim().split(/\r?\n/).slice(-6).join("\n");
+    const lines = output.trim().split(/\r?\n/);
+    const errors = lines.filter(line => /\berror(?: \w+)?:/i.test(line));
+    return (0 < errors.length ? errors.slice(0, 6) : lines.slice(-6)).join("\n");
 }

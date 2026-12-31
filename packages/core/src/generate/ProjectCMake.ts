@@ -224,7 +224,7 @@ function embeddedLines(embedded: ReadonlyMap<string, readonly EmbeddedAsset[]>):
         return [];
 
     return [
-        "# A console starts one file, so its baked fonts and its converted pictures are built into the program: each folder",
+        "# A console starts one file, so its baked fonts and its converted pictures and models are built into the program: each folder",
         "# or file and its name in there.",
         ...platforms.flatMap(([platform, assets], index) =>
         [

@@ -217,9 +217,10 @@ async function generate(options: string[]): Promise<number>
     }
 
     const folder = await findProjectFolder(projectFolder ?? process.cwd());
-    //Only a store's package has its fonts looked up
+    //Only a store's package has its fonts looked up, and only a console its models converted
     let core: Core | undefined;
-    const result = await generateProject(folder, font => (core ??= new Core(currentEnvironment(), { projectFolder: folder })).sourceLicense(font));
+    const openCore = () => core ??= new Core(currentEnvironment(), { projectFolder: folder });
+    const result = await generateProject(folder, font => openCore().sourceLicense(font), (source, root) => openCore().modelConverter(text => console.log(text))(source, root));
     core?.close();
     const relative = (file: string) => path.relative(process.cwd(), file) || file;
 

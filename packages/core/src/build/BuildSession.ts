@@ -8,6 +8,7 @@ import { buildDiscImage, makesDiscImage, type DiscBuild } from "../disc/DiscBuil
 import { buildDepotPackage, makesDepotPackage } from "../depot/DepotBuild.js";
 import type { FindLicense } from "../depot/FontNotes.js";
 import { generateNeed, generateProject } from "../generate/Generator.js";
+import type { MakeModelConverter } from "../models/Polygonomicon.js";
 import { isSharedLibrary } from "../generate/ProjectCMake.js";
 import { hostPlatform } from "../project/Catalog.js";
 import type { MachineEnvironment } from "../setup/Environment.js";
@@ -54,6 +55,7 @@ export class BuildSession
     private readonly _setup: SetupChecks;
     private readonly _emit: Emit;
     private readonly _findLicense: FindLicense | undefined;
+    private readonly _modelConverter: MakeModelConverter | undefined;
     private readonly _context: () => Promise<BuildContext>;
     private readonly _steps = new Map<BuildStep, StepStatus>();
     private readonly _logs = new Map<BuildStep, LogLine[]>();
@@ -73,9 +75,10 @@ export class BuildSession
     //The Android devices as last listed. On loading the tab and on choosing a target, not on every state, since asking adb takes a moment
     private _androidDevices: TargetDevice[] = [];
 
-    constructor(environment: MachineEnvironment, setup: SetupChecks, context: () => Promise<BuildContext>, emit: Emit, findLicense?: FindLicense)
+    constructor(environment: MachineEnvironment, setup: SetupChecks, context: () => Promise<BuildContext>, emit: Emit, findLicense?: FindLicense, modelConverter?: MakeModelConverter)
     {
         this._findLicense = findLicense;
+        this._modelConverter = modelConverter;
         this._environment = environment;
         this._setup = setup;
         this._context = context;
@@ -505,7 +508,7 @@ export class BuildSession
             return this.finish("generate", "skipped", "nothing changed");
         }
 
-        const result = await generateProject(folder, this._findLicense);
+        const result = await generateProject(folder, this._findLicense, this._modelConverter?.(text => this.log("generate", { text: text, severity: "note" })));
 
         if (!result.hasProject)
         {

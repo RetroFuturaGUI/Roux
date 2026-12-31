@@ -26,6 +26,7 @@ export interface FileUse
     readonly kind: AssetKind | undefined;
     readonly platforms: readonly string[];
     readonly isRepeated: boolean; //Tiled: ImageFit="Repeat" beside Image=
+    readonly linePlatforms: readonly string[]; //Those of its platforms where a model shows its wireframe
     readonly markup: string; //The .bechaml (absolute)
     readonly line: number;
     readonly column: number;
@@ -1231,9 +1232,37 @@ export abstract class MarkupGenerator
         const { line, column } = this._lineMap.position(value.start);
         const elements = this.elementsAt(value);
         const guards = elements.map(element => element.guard);
-        const platforms = this._platforms.platforms.filter(target => 0 < orientationsHolding(guards, target, this._platforms.host).length).map(target => target.platform);
-        this.addFileUse({ file: file, source: source, kind: assetKinds[path.extname(file).toLowerCase()], platforms: platforms, isRepeated: this.isRepeated(value, elements.at(-1)), markup: this._file, line: line, column: column });
+        const platforms = this.platformsHolding(guards);
+        const linePlatforms = this.platformsWithLines(elements.at(-1)).filter(platform => platforms.includes(platform));
+        this.addFileUse({ file: file, source: source, kind: assetKinds[path.extname(file).toLowerCase()], platforms: platforms, isRepeated: this.isRepeated(value, elements.at(-1)), linePlatforms: linePlatforms, markup: this._file, line: line, column: column });
         return JSON.stringify(file);
+    }
+
+    private platformsHolding(guards: readonly (Guard | undefined)[]): string[]
+    {
+        return this._platforms.platforms.filter(target => 0 < orientationsHolding(guards, target, this._platforms.host).length).map(target => target.platform);
+    }
+
+    //The platforms where a Model shows its wireframe or one of its meshes', by <Wireframe Shown> or DrawMask
+    private platformsWithLines(model: Element | undefined): string[]
+    {
+        if (!model)
+            return [];
+
+        const mask = model.attributes.find(attribute => "DrawMask" === attribute.setter)?.value;
+        const modes = "List" === mask?.kind ? mask.items : [mask];
+
+        if (modes.some(mode => "String" === mode?.kind && "Wireframe" === mode.value))
+            return this._platforms.platforms.map(target => target.platform);
+
+        return model.elements.flatMap(element =>
+        {
+            const shown = "Wireframe" === element.name ? element.attributes.find(attribute => "Shown" === attribute.setter) : undefined;
+            const isShown = shown && (!shown.value || ("Bool" === shown.value.kind && shown.value.value));
+            const inside = element.name.startsWith("@") ? this.platformsWithLines(element) : [];
+            const holding = this.platformsHolding([element.guard]);
+            return isShown ? holding : inside.filter(platform => holding.includes(platform));
+        });
     }
 
     //Code made once per platform reads the same markup several times which stays one use
@@ -1263,7 +1292,7 @@ export abstract class MarkupGenerator
     }
 
     //The files a loading thread can prepare. Each with the platforms it's queued on. A console with GX has its pictures
-    //only. Its SVGs aren't shown and its models aren't there yet
+    //only. Its SVGs aren't shown, and its models lie in its program ready to be drawn
     protected queuedFiles(): { file: string; kind: AssetKind; platforms: string[] }[]
     {
         const queued = new Map<string, { file: string; kind: AssetKind; platforms: Set<string> }>();

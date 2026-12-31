@@ -20,7 +20,10 @@ import { schemaVersion, type Schema } from "../schema/Schema.js";
 import { headersHash, schemaFile, schemaFileName, schemaPath } from "../schema/SchemaFile.js";
 import { cmakeRegions, headerExtensions, libraryGeneratedFolder, projectCMakePath, projectCMakeText, skippedFolders, sourceExtensions, type ProjectFiles } from "./ProjectCMake.js";
 import { generatedMark, type FileUse } from "./MarkupGenerator.js";
-import { embedPictures, writePictures } from "../pictures/EmbeddedPictures.js";
+import { embedModels, embeddedModelsFolder } from "../models/EmbeddedModels.js";
+import { polygonomiconFolder, polygonomiconSources, type ModelConverter } from "../models/Polygonomicon.js";
+import { writeConverted } from "../pictures/ConvertedFiles.js";
+import { embedPictures } from "../pictures/EmbeddedPictures.js";
 import { orientationsHolding, projectConditionPlatforms, type ConditionPlatforms } from "./ConditionCode.js";
 import { generatePrefab, generatedPrefabsFolder, libraryPrefabsFolder, prefabName, type PrefabModel, type PrefabProject } from "./PrefabGenerator.js";
 import { generateScene, generatedSceneBase, sceneName, type SceneInput } from "./SceneGenerator.js";
@@ -64,7 +67,7 @@ const libraryFolderName = "RetroFuturaGUI";
 const codeFolder = "source/code";
 
 //Raised whenever Roux writes other text from the same files, so a newer Roux generates again.
-const generatorRevision = 8;
+const generatorRevision = 9;
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -79,7 +82,7 @@ export async function generateNeed(folder: string): Promise<GenerateNeed>
 
     for (const written of [projectCMakePath, ...Object.values(pictures)])
     {
-        if (!await isFile(path.join(folder, ...written.split("/"))))
+        if (written && !await isFile(path.join(folder, ...written.split("/"))))
             return "changed";
     }
 
@@ -91,7 +94,8 @@ export async function generateNeed(folder: string): Promise<GenerateNeed>
 
 //The inputs' hashes as Generate keeps them: the fixed ones, every .bechaml file in source/code/ and the .hpp and .cpp
 //next to each, since Roux looks into those for slots. For a bitmap platform also App Settings and the baked fonts' tables,
-//and the pictures converted for a console by their files with the converted ones
+//and the pictures and models converted for a console by their files with the converted ones. With models also the sources of
+//Polygonomicon, as RetroFuturaGUI reads only what its own version of it wrote
 async function inputsText(folder: string, pictures: Readonly<Record<string, string>>): Promise<string>
 {
     const hashes: Record<string, string> = {};
@@ -99,9 +103,11 @@ async function inputsText(folder: string, pictures: Readonly<Record<string, stri
     const companions = markup.flatMap(file => [".hpp", ".cpp"].map(extension => file.replace(/\.bechaml$/, extension)));
 
     const libraryFolder = path.join(folder, libraryFolderName);
+    const hasModels = Object.values(pictures).some(file => file.startsWith(embeddedModelsFolder + "/"));
+    const converterInputs = hasModels ? polygonomiconSources(path.join(folder, ...polygonomiconFolder.split("/"))).map(file => polygonomiconFolder + "/" + file) : [];
     const libraryInputs = [...await libraryPrefabFiles(libraryFolder), ...await libraryStyleFiles(libraryFolder)].map(file => path.relative(folder, file).split(path.sep).join("/"));
 
-    for (const file of [...inputFiles, ...markup, ...companions, ...libraryInputs, ...await bitmapFontInputs(folder), ...Object.keys(pictures)])
+    for (const file of [...inputFiles, ...markup, ...companions, ...libraryInputs, ...await bitmapFontInputs(folder), ...converterInputs, ...Object.keys(pictures)])
     {
         const bytes = await readFile(path.join(folder, ...file.split("/"))).catch(() => undefined);
         hashes[file] = bytes ? createHash("sha256").update(bytes).digest("hex") : "";
@@ -110,7 +116,7 @@ async function inputsText(folder: string, pictures: Readonly<Record<string, stri
     return JSON.stringify({ revision: generatorRevision, pictures: pictures, files: hashes }, undefined, 4) + "\n";
 }
 
-//The pictures the last Generate converted. None when it wrote nothing that can be read
+//The pictures and models the last Generate converted. None when it wrote nothing that can be read
 function rememberedPictures(remembered: string | null | undefined): Readonly<Record<string, string>>
 {
     try
@@ -646,7 +652,7 @@ function placedPrefabs(element: Element | undefined): Element[]
 //Generate's first part (Roux plan, 6.1 and 6.2): Project.bechaml becomes source/generated/Project.cmake and Roux's
 //regions in CMakeLists.txt. Nothing is written while anything has an error, and an unchanged file isn't written.
 //findLicense looks up the fonts a store's package is baked from. Without it they aren't checked
-export async function generateProject(folder: string, findLicense?: FindLicense): Promise<GenerateResult>
+export async function generateProject(folder: string, findLicense?: FindLicense, convertModel?: ModelConverter): Promise<GenerateResult>
 {
     const projectFile = path.join(folder, projectFileName);
     const projectText = await readText(projectFile);
@@ -716,14 +722,15 @@ export async function generateProject(folder: string, findLicense?: FindLicense)
     const bitmapFonts = await platformBitmapFonts(folder, values);
     const fontTables = new Map([...bitmapFonts].map(([platform, fonts]) => [platform, fonts.map(font => font.table)] as const));
     const { outputs, leftOut, files: namedFiles } = await markupOutputs(folder, values.name, values.startWindow, platformStartWindows, values.assets, values.features, projectConditionPlatforms(values), fontTables, message => at(elementOffset(document, "StartWindow"), "error", message), problems);
-    const pictures = await embedPictures(folder, namedFiles);
-    problems.push(...pictures.problems);
+    const models = await embedModels(folder, namedFiles, convertModel);
+    const pictures = await embedPictures(folder, namedFiles, models.sizes);
+    problems.push(...models.problems, ...pictures.problems);
 
-    //The fonts' folders and the converted pictures by where they are in the project and in the program
-    const embedded = new Map([...new Set([...bitmapFonts.keys(), ...pictures.byPlatform.keys()])].map(platform => [platform,
+    //The fonts' folders and the converted pictures and models by where they are in the project and in the program
+    const embedded = new Map([...new Set([...bitmapFonts.keys(), ...pictures.byPlatform.keys(), ...models.byPlatform.keys()])].map(platform => [platform,
     [
         ...(bitmapFonts.get(platform) ?? []).map(font => ({ place: font.folder, runtimeName: path.posix.dirname(font.table) })),
-        ...(pictures.byPlatform.get(platform) ?? []).map(picture => ({ place: picture.file, runtimeName: picture.runtimeFile }))
+        ...[...(pictures.byPlatform.get(platform) ?? []), ...(models.byPlatform.get(platform) ?? [])].map(converted => ({ place: converted.file, runtimeName: converted.runtimeFile }))
     ]] as const));
     const stale = await staleFiles(folder, outputs);
     const files = { ...await projectFiles(folder, values, [...outputs.keys()], stale, leftOut), embedded: embedded };
@@ -771,19 +778,19 @@ export async function generateProject(folder: string, findLicense?: FindLicense)
         written.push(file);
     }
 
-    written.push(...await writePictures(pictures));
+    written.push(...await writeConverted(pictures), ...await writeConverted(models));
 
     for (const file of stale)
         await rm(file, { force: true });
 
     //Kept after the writes, so it holds CMakeLists.txt as Roux left it. It isn't reported: it's Roux's own bookkeeping.
     const inputsFile = path.join(folder, ...inputsPath.split("/"));
-    const inputs = await inputsText(folder, pictures.sources);
+    const inputs = await inputsText(folder, { ...models.sources, ...pictures.sources });
 
     if (inputs !== await readText(inputsFile))
         await writeFile(inputsFile, inputs, "utf8");
 
-    return { hasProject: true, problems: problems, written: written, removed: [...stale, ...pictures.stale] };
+    return { hasProject: true, problems: problems, written: written, removed: [...stale, ...pictures.stale, ...models.stale] };
 }
 
 //Values that read fine but can't be generated from, such as a version written by hand that isn't one. The Project tab

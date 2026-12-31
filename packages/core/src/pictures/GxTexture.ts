@@ -5,13 +5,13 @@ import type { Picture } from "../disc/PngImage.js";
 export const gxFormats = { I8: 1, RGB565: 4, RGB5A3: 5, CMPR: 14 } as const;
 export type GxFormat = keyof typeof gxFormats;
 
-//Starts every file. "RFGX", width and height (16 bits each), the format (32 bits), the size before it was scaled down (16 bits each), then a stamp of what it was made from.
+//Starts every file. "RFGX", width and height (16 bits each), how many smaller copies follow (8 bits), the format (24 bits), the size before it was scaled down (16 bits each), then a stamp of what it was made from
 //32 bytes, so the pixels after it lie where GX wants them
 export const gxMark = "RFGX";
 export const gxHeaderSize = 32;
 export const gxStampSize = 16;
-
 export const gxMaximumSide = 1024;
+export const gxMaximumModelSide = 512; //enough for a model on a television and a quarter of the memory
 const largestUncompressed = 256; //the side up to which an opaque picture keeps its own colors
 
 //How many pixels one of GX's blocks spans. A block is 32 bytes
@@ -45,23 +45,57 @@ export function gxSize(width: number, height: number): { readonly width: number;
 
 export function gxTexture(picture: Picture, stamp: Uint8Array): Buffer
 {
-    const shown = shrink(picture);
+    const { width, height } = gxSize(picture.width, picture.height);
+    return gxFile(picture, [resize(picture, width, height)], stamp);
+}
+
+//A model's picture. Its sides are powers of two, so it can repeat, and smaller copies follow it, each half as large as the one before, which GX shows farther away
+export function gxModelTexture(picture: Picture, stamp: Uint8Array): Buffer
+{
+    const { width, height } = gxModelSize(picture.width, picture.height);
+    const levels = [resize(picture, width, height)];
+
+    for (let last: Picture | undefined = levels[0]; last && 1 < Math.max(last.width, last.height); last = levels.at(-1))
+        levels.push(resize(last, Math.max(1, last.width >> 1), Math.max(1, last.height >> 1)));
+
+    return gxFile(picture, levels, stamp);
+}
+
+//The nearest powers of two to the size it has on the console, where a model's picture has at most 512 pixels a side
+export function gxModelSize(width: number, height: number): { readonly width: number; readonly height: number }
+{
+    const factor = Math.min(1, gxMaximumModelSide / Math.max(width, height));
+    const nearest = (side: number) => 2 ** Math.max(0, Math.round(Math.log2(side * factor)));
+    return { width: nearest(width), height: nearest(height) };
+}
+
+//levels. The picture as it's shown, then its smaller copies
+function gxFile(picture: Picture, levels: readonly Picture[], stamp: Uint8Array): Buffer
+{
+    const shown = levels[0] ?? picture;
     const format = gxFormatFor(shown);
+    const header = Buffer.alloc(gxHeaderSize);
+    header.write(gxMark, 0, "latin1");
+    header.writeUInt16BE(shown.width, 4);
+    header.writeUInt16BE(shown.height, 6);
+    header.writeUInt32BE(gxFormats[format], 8);
+    header.writeUInt8(levels.length - 1, 8);
+    header.writeUInt16BE(Math.min(picture.width, 0xFFFF), 12);
+    header.writeUInt16BE(Math.min(picture.height, 0xFFFF), 14);
+    header.set(stamp.subarray(0, gxStampSize), 16);
+    return Buffer.concat([header, ...levels.map(level => gxPixels(level, format))]);
+}
+
+function gxPixels(shown: Picture, format: GxFormat): Buffer
+{
     const [blockWidth, blockHeight] = blockSides[format];
     const [across, down] = [Math.ceil(shown.width / blockWidth), Math.ceil(shown.height / blockHeight)];
-    const file = Buffer.alloc(gxHeaderSize + across * down * 32);
-    file.write(gxMark, 0, "latin1");
-    file.writeUInt16BE(shown.width, 4);
-    file.writeUInt16BE(shown.height, 6);
-    file.writeUInt32BE(gxFormats[format], 8);
-    file.writeUInt16BE(Math.min(picture.width, 0xFFFF), 12);
-    file.writeUInt16BE(Math.min(picture.height, 0xFFFF), 14);
-    file.set(stamp.subarray(0, gxStampSize), 16);
+    const file = Buffer.alloc(across * down * 32);
 
     //Past the edges the last pixels go on, so nothing foreign is blended in there
     const pixelAt = (x: number, y: number) => (Math.min(y, shown.height - 1) * shown.width + Math.min(x, shown.width - 1)) * 4;
     const { pixels } = shown;
-    let at = gxHeaderSize;
+    let at = 0;
 
     for (let block = 0; across * down > block; ++block)
     {
@@ -89,11 +123,9 @@ export function gxTexture(picture: Picture, stamp: Uint8Array): Buffer
     return file;
 }
 
-//Smaller pictures stay as they are. Each pixel is the average of those it covers. See-through ones count less, or their hidden color would show at the edges
-function shrink(picture: Picture): Picture
+//A picture of that size stays as it is. Each pixel is the average of those it covers. See-through ones count less, or their hidden color would show at the edges
+function resize(picture: Picture, width: number, height: number): Picture
 {
-    const { width, height } = gxSize(picture.width, picture.height);
-
     if (width === picture.width && height === picture.height)
         return picture;
 

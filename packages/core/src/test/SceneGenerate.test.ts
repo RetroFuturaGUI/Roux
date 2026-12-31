@@ -7,6 +7,7 @@ import { generateNeed, generateProject } from "../generate/Generator.js";
 import { newProjectText } from "../project/ProjectFile.js";
 import { schemaVersion, type Schema, type SchemaClass } from "../schema/Schema.js";
 import { headersHash } from "../schema/SchemaFile.js";
+import { standInConverter } from "./StandInConverter.js";
 import { testPng } from "./TestPng.js";
 
 const signal = { connect: "Connect_OnClick", slot: "typename Signal<>::Slot" };
@@ -98,6 +99,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
             }),
             Model: schemaClass("Model", "Widgets/Model.hpp", "widget",
             {
+                parts: { Wireframe: { getter: "GetWireframe", type: "Wireframe" } },
                 setters: { ModelPath: [{ call: "LoadModel", params: [{ name: "path", type: "std::string_view" }] }] },
                 namedPart: { getter: "GetMesh", type: "ModelMesh" }
             }),
@@ -114,6 +116,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                 signals: { OnClick: signal },
                 slots: { StartMotions: { call: "StartMotions", params: [] }, StopMotions: { call: "StopMotions", params: [] } }
             }),
+            Wireframe: schemaClass("Wireframe", "Widgets/Parts/Wireframe.hpp", "part", { setters: { Shown: [{ call: "Show", params: [{ name: "show", type: "bool" }] }] } }),
             ComboBox: schemaClass("ComboBox", "Widgets/ComboBox.hpp", "widget",
             {
                 setters:
@@ -1665,12 +1668,106 @@ test("converts the pictures a console's scenes name and builds them in, and warn
         writeFileSync(path.join(images, "Logo.png"), testPng(6, 5, x => [0, x * 40, 0, 255]));
         assert.equal(await generateNeed(folder), "changed", "the picture was painted over");
         assert.deepEqual((await generateProject(folder)).written, [path.join(converted, "Logo.png.gx")]);
+        writeFileSync(path.join(images, "Broken.png"), testPng(2, 2, () => [0, 0, 0, 255]));
+        assert.equal(await generateNeed(folder), "changed", "the damaged picture was repaired");
+        writeFileSync(path.join(images, "Broken.png"), "");
         rmSync(path.join(converted, "Tile.png.gx"));
         assert.equal(await generateNeed(folder), "changed", "a converted picture is gone");
 
         writeFileSync(path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml"), scene.replace("Image=Assets.Images.Tile.png ImageFit=\"Repeat\"", "Image=Assets.Images.Logo.png"));
         await generateProject(folder);
         assert.deepEqual(readdirSync(converted), ["Logo.png.gx"], "nothing names the tile any more");
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("converts the models a console's scenes name with their pictures, and warns about what they lose there", async () =>
+{
+    const scene = [
+        "<Scene Name=\"MenuScene\">",
+        "    <Lasagna Name=\"RootLasagna\" Rows=2 Columns=2>",
+        "        <Model Name=\"Box\" Row=0 Column=0 ModelPath=Assets.Models.Box.obj>",
+        "            <if TargetPlatform not \"GameCube\">",
+        "                <Wireframe Shown/>",
+        "            <endif>",
+        "        </Model>",
+        "        <Model Name=\"Tape\" Row=0 Column=1 ModelPath=Assets.Models.Tape.obj>",
+        "            <Wireframe Shown/>",
+        "        </Model>",
+        "        <Model Name=\"Robot\" Row=1 Column=0 ModelPath=Assets.Models.Robot.fbx/>",
+        "        <Model Name=\"Empty\" Row=1 Column=1 ModelPath=Assets.Models.Empty.obj/>",
+        "    </Lasagna>",
+        "</Scene>",
+        ""].join("\n");
+
+    const folder = await windowProject(appWindow);
+    const models = path.join(folder, "Assets", "Models");
+    const converted = path.join(folder, "source", "generated", "Models", "Assets", "Models");
+    const shape = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nusemtl Wood\nf 1/1 2/1 3/1\n";
+
+    try
+    {
+        writeFileSync(path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml"), scene);
+        const project = path.join(folder, "Project.bechaml");
+        writeFileSync(project, readFileSync(project, "utf8").replace("<Assets>{ }</Assets>", "<Assets>{ \"Assets\" }</Assets>"));
+        mkdirSync(models, { recursive: true });
+        writeFileSync(path.join(models, "Box.obj"), "mtllib Box.mtl\n" + shape);
+        writeFileSync(path.join(models, "Box.mtl"), "newmtl Wood\nmap_Kd wood.png\n");
+        writeFileSync(path.join(models, "wood.png"), testPng(6, 5, x => [x * 40, 0, 0, 255]));
+        writeFileSync(path.join(models, "Tape.obj"), "mtllib Tape.mtl\n" + shape);
+        writeFileSync(path.join(models, "Tape.mtl"), "newmtl Wood\nmap_Kd lost.png\n");
+        writeFileSync(path.join(models, "Robot.fbx"), "");
+        writeFileSync(path.join(models, "Empty.obj"), "");
+
+        withPlatforms(folder, ["Windows"]);
+        assert.deepEqual((await generateProject(folder, undefined, standInConverter)).problems.filter(problem => "error" === problem.severity), []);
+        assert.ok(!existsSync(converted), "Windows reads the models themselves");
+
+        withPlatforms(folder, ["Windows", "GameCube"]);
+        const result = await generateProject(folder, undefined, standInConverter);
+        assert.deepEqual(result.problems.map(problem => [problem.severity, problem.line, problem.message.split(",")[0]]),
+        [
+            ["warning", 8, "The picture lost.png of Assets/Models/Tape.obj is missing. Its meshes show their material's color there."],
+            ["warning", 8, "The GameCube doesn't draw a model's wireframe yet"],
+            ["warning", 11, "Only OBJ models are converted for the GameCube so far"],
+            ["warning", 12, "Assets/Models/Empty.obj can't be converted for the GameCube"]
+        ]);
+        assert.deepEqual(readdirSync(converted).sort(), ["Box.obj.plgn", "Tape.obj.plgn", "wood.png.gx"]);
+
+        const projectCMake = read(folder, "source/generated/Project.cmake");
+        const embedded = (file: string, name: string) => "        \"${PROJECT_SOURCE_DIR}/source/generated/Models/Assets/Models/" + file + "\" \"Assets/Models/" + name + "\"\n";
+        assert.ok(projectCMake.includes("    set(ROUX_EMBEDDED_ASSETS\n" + embedded("Box.obj.plgn", "Box.obj") + embedded("Tape.obj.plgn", "Tape.obj") + embedded("wood.png.gx", "wood.png.model") + "    )\n"), projectCMake);
+
+        assert.equal(await generateNeed(folder), "unchanged");
+        assert.deepEqual((await generateProject(folder, undefined, standInConverter)).written, [], "converted once");
+        writeFileSync(path.join(models, "Box.mtl"), "newmtl Wood\nKd 1 0 0\n");
+        assert.equal(await generateNeed(folder), "changed", "the model's materials are part of it");
+        assert.deepEqual((await generateProject(folder, undefined, standInConverter)).written.filter(file => file.startsWith(converted)), [path.join(converted, "Box.obj.plgn")]);
+        assert.deepEqual(readdirSync(converted).sort(), ["Box.obj.plgn", "Tape.obj.plgn"], "nothing shows the wood any more");
+
+        assert.equal(await generateNeed(folder), "unchanged");
+        writeFileSync(path.join(models, "lost.png"), testPng(4, 4, () => [0, 0, 0, 255]));
+        assert.equal(await generateNeed(folder), "changed", "the missing picture was added");
+        await generateProject(folder, undefined, standInConverter);
+        assert.equal(await generateNeed(folder), "unchanged");
+        writeFileSync(path.join(models, "Empty.obj"), shape);
+        assert.equal(await generateNeed(folder), "changed", "the model without triangles got some");
+        await generateProject(folder, undefined, standInConverter);
+
+        mkdirSync(path.join(folder, "RetroFuturaGUI", "Polygonomicon", "Source"), { recursive: true });
+        writeFileSync(path.join(folder, "RetroFuturaGUI", "Polygonomicon", "CMakeLists.txt"), "");
+        writeFileSync(path.join(folder, "RetroFuturaGUI", "Polygonomicon", "Source", "Main.cpp"), "");
+        assert.equal(await generateNeed(folder), "changed", "another version of Polygonomicon writes other files");
+        await generateProject(folder, undefined, standInConverter);
+        assert.equal(await generateNeed(folder), "unchanged");
+
+        const without = await generateProject(folder);
+        assert.equal(without.problems.filter(problem => problem.message.includes("shows no models for now")).length, 1);
+        assert.deepEqual(readdirSync(converted), []);
+        assert.equal(await generateNeed(folder), "changed", "Generate tries again");
     }
     finally
     {

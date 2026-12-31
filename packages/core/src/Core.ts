@@ -10,6 +10,7 @@ import { FontSession } from "./fonts/FontSession.js";
 import { GoogleFonts } from "./fonts/GoogleFonts.js";
 import { InstalledFonts, rouxFolder } from "./fonts/InstalledFonts.js";
 import { InvalidParamsError, JsonRpcServer } from "./JsonRpcServer.js";
+import { polygonomicon, type MakeModelConverter } from "./models/Polygonomicon.js";
 import { isAppEdit } from "./project/AppSettingsFile.js";
 import { AssetSession } from "./project/Assets.js";
 import { isBitmapFontBlock, isBitmapFontRecipe, isBitmapFontSource } from "./project/BitmapFontFile.js";
@@ -29,7 +30,7 @@ export interface CoreOptions
     projectFolder?: string;
     machineFile?: string; //Machine.bechaml. The user's profile by default
     fixRunner?: FixRunner; //What runs fixes. Tests pass one that installs nothing
-    rouxFolder?: string; //where PlatformBridge and FontCartographer are built, for the installed and the bitmap fonts. Roux's own folder by default
+    rouxFolder?: string; //where PlatformBridge, FontCartographer and Polygonomicon are built, for the installed fonts, the bitmap fonts and the models. Roux's own folder by default
 }
 
 const fontSources: readonly string[] = ["project", "installed", "google"] satisfies FontSource[];
@@ -42,6 +43,7 @@ const isSubfolder = (subfolder: unknown): subfolder is string | undefined => und
 export class Core
 {
     readonly server = new JsonRpcServer();
+    readonly modelConverter: MakeModelConverter;
     private readonly _environment: MachineEnvironment;
     private readonly _project: ProjectSession | undefined;
     private readonly _assets: AssetSession | undefined;
@@ -96,7 +98,8 @@ export class Core
             return this._setup.runFix(params.component, params.fixId, await this.setupContext());
         });
 
-        this._build = new BuildSession(environment, this._setup, () => this.buildContext(), (event, params) => this.server.emit(event, params), font => this.sourceLicense(font));
+        this.modelConverter = polygonomicon(environment, options.rouxFolder ?? rouxFolder, options.projectFolder, async () => this._setup.chosenTools(await this.setupContext(), ["CMake", "Ninja", "Compiler"]));
+        this._build = new BuildSession(environment, this._setup, () => this.buildContext(), (event, params) => this.server.emit(event, params), font => this.sourceLicense(font), this.modelConverter);
         this.server.register("build.load", () => this._build.load());
         this.server.register("build.stop", () => this._build.stop());
         this.server.register("build.clean", () => this._build.clean());
