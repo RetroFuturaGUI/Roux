@@ -23,7 +23,7 @@ export interface ExtraAsset
     readonly isNamed: boolean; //by the entry itself, not by a folder around it
 }
 
-//A disc holds the files anyway. An SD card's file can't be read yet, so a homebrew app and a package carry theirs unless they're told otherwise
+//A disc holds the files anyway. A homebrew app carries them unless it's told otherwise, so it stays one file. A package carries them until it can hold more than the program
 export function assetPlaceOf(settings: Pick<PlatformSettings, "output" | "assetPlace"> | undefined): AssetPlace
 {
     return settings?.assetPlace ?? ("DiscImage" === settings?.output ? "BesideApp" : "InProgram");
@@ -45,14 +45,14 @@ export function extraAssetsMistake(names: readonly string[]): string
 }
 
 //What's to say about the two settings. Generate also checks the name of every file
-export async function assetNotes(platform: string, settings: PlatformSettings | undefined, folder: string, assetFolders: readonly string[]): Promise<OutputNote[]>
+export async function assetNotes(settings: PlatformSettings | undefined, folder: string, assetFolders: readonly string[]): Promise<OutputNote[]>
 {
     const notes: OutputNote[] = [];
     const names = settings?.extraAssets ?? [];
     const mistake = extraAssetsMistake(names);
 
-    if ("BesideApp" === settings?.assetPlace && "DiscImage" !== settings.output)
-        notes.push({ severity: "warning", field: "AssetPlace", text: "A " + platform + " app can't read files from an SD card yet. Until then it finds these in Dolphin only, where Roux puts them on a disc for it." });
+    if ("BesideApp" === settings?.assetPlace && "DolphinDepot" === settings.output)
+        notes.push({ severity: "warning", field: "AssetPlace", text: "A Dolphin Depot package holds only the program so far, so the installed app won't find these files. Leave them in the program until Roux can pack them." });
 
     if (mistake)
         return [...notes, { severity: "error", field: "ExtraAssets", text: mistake }];

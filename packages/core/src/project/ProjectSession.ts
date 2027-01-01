@@ -193,7 +193,7 @@ export class ProjectSession
             if (!values)
                 continue;
 
-            const placeNotes = await assetNotes(platform, settings, this.folder, values.assets);
+            const placeNotes = await assetNotes(settings, this.folder, values.assets);
 
             for (const name of (settings?.extraAssets ?? []).filter(candidate => !extraAssetsMistake([candidate])))
                 pictures.set(path.join(this.folder, name), await fileStamp(path.join(this.folder, name)));

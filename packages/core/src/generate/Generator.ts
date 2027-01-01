@@ -718,7 +718,7 @@ export async function generateProject(folder: string, findLicense?: FindLicense,
 
     for (const platform of values.platforms.filter(name => discPlatforms.includes(name)))
     {
-        for (const note of await assetNotes(platform, values.platformSettings[platform], folder, values.assets))
+        for (const note of await assetNotes(values.platformSettings[platform], folder, values.assets))
             at(platformElementOffset(document, platform, note.field), "error" === note.severity ? "error" : "warning", note.text);
     }
 

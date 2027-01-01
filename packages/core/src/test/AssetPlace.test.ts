@@ -96,11 +96,12 @@ test("finds what the entries bring, by its name in the app", async () =>
         assert.deepEqual(await files(["Resources/Ship"]), ["Assets/Ship/Hull.png", "Assets/Ship/Icons/Icon.png", "Assets/Ship/Ship.mtl", "Assets/Ship/Ship.obj"], "neither hidden nor Roux's own");
         assert.deepEqual(await files(["Resources/Ship/Hull.png", "Resources/Ship/Icons", "Resources/Ship"]), ["Assets/Ship/Hull.png *", "Assets/Ship/Icons/Icon.png", "Assets/Ship/Ship.mtl", "Assets/Ship/Ship.obj"]);
 
-        const notes = async (settings: Parameters<typeof assetNotes>[1]) => (await assetNotes("GameCube", settings, folder, ["Resources"])).map(note => note.severity + " " + note.field + " " + note.text.slice(0, 32));
+        const notes = async (settings: Parameters<typeof assetNotes>[0]) => (await assetNotes(settings, folder, ["Resources"])).map(note => note.severity + " " + note.field + " " + note.text.slice(0, 32));
         const settings = { language: "C++", standard: "23", compiler: "devkitPPC", compilerFlags: [] };
         assert.deepEqual(await notes({ ...settings, output: "DiscImage", assetPlace: "BesideApp", extraAssets: ["Resources/Levels"] }), []);
         assert.deepEqual(await notes({ ...settings, extraAssets: ["Resources/Lost", "Notes.txt"] }), ["error ExtraAssets There's no Resources/Lost in the", "error ExtraAssets Notes.txt lies outside the asset"]);
-        assert.deepEqual(await notes({ ...settings, assetPlace: "BesideApp" }), ["warning AssetPlace A GameCube app can't read files "]);
+        assert.deepEqual(await notes({ ...settings, output: "Homebrew", assetPlace: "BesideApp" }), [], "an SD card holds them");
+        assert.deepEqual(await notes({ ...settings, output: "DolphinDepot", assetPlace: "BesideApp" }), ["warning AssetPlace A Dolphin Depot package holds on"]);
     }
     finally
     {
