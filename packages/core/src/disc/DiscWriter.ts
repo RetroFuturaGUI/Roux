@@ -84,7 +84,7 @@ async function eachPiece(image: DiscImage, use: (piece: Buffer, place: number) =
                 const piece = buffer.subarray(0, Math.min(pieceSize, contents.size - position));
 
                 if (!await readWhole(source, piece, position))
-                    throw new Error(contents.file + " became shorter while the disc was written");
+                    throw new Error(contents.file + " became shorter while it was read");
 
                 if (!await use(piece, place + position))
                     return false;

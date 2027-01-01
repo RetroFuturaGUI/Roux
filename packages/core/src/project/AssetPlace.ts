@@ -23,10 +23,10 @@ export interface ExtraAsset
     readonly isNamed: boolean; //by the entry itself, not by a folder around it
 }
 
-//A disc holds the files anyway. A homebrew app carries them unless it's told otherwise, so it stays one file. A package carries them until it can hold more than the program
+//A disc and a package hold the files anyway. A homebrew app carries them unless it's told otherwise, so it stays one file
 export function assetPlaceOf(settings: Pick<PlatformSettings, "output" | "assetPlace"> | undefined): AssetPlace
 {
-    return settings?.assetPlace ?? ("DiscImage" === settings?.output ? "BesideApp" : "InProgram");
+    return settings?.assetPlace ?? ("DiscImage" === settings?.output || "DolphinDepot" === settings?.output ? "BesideApp" : "InProgram");
 }
 
 //Empty when <ExtraAssets> may be written, else why it can't
@@ -51,11 +51,8 @@ export async function assetNotes(settings: PlatformSettings | undefined, folder:
     const names = settings?.extraAssets ?? [];
     const mistake = extraAssetsMistake(names);
 
-    if ("BesideApp" === settings?.assetPlace && "DolphinDepot" === settings.output)
-        notes.push({ severity: "warning", field: "AssetPlace", text: "A Dolphin Depot package holds only the program so far, so the installed app won't find these files. Leave them in the program until Roux can pack them." });
-
     if (mistake)
-        return [...notes, { severity: "error", field: "ExtraAssets", text: mistake }];
+        return [{ severity: "error", field: "ExtraAssets", text: mistake }];
 
     for (const name of names)
     {

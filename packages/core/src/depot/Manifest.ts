@@ -7,9 +7,11 @@ export function installFolder(slug: string): string
     return "apps/" + slug;
 }
 
-//depotNotes has made sure that the registry takes it all. programName is the .dol's in the release
-export function makeManifest(depot: DepotSettings, entry: DepotEntry, programName: string): string
+//depotNotes has made sure that the registry takes it all. releaseName is the file's in the release: the .dol, or a .zip with
+//the app's whole folder as it lies on an SD card
+export function makeManifest(depot: DepotSettings, entry: DepotEntry, releaseName: string): string
 {
+    const folder = installFolder(entry.slug) + "/";
     const manifest =
     {
         name: entry.name,
@@ -20,11 +22,13 @@ export function makeManifest(depot: DepotSettings, entry: DepotEntry, programNam
         platforms: entry.consoles,
         peripherals: entry.peripherals,
         license: { spdx: entry.license, ...(entry.permission ? { notes: entry.permission } : {}) },
-        source: releaseSource(depot, programName),
+        source: releaseSource(depot, releaseName),
         treatments:
         [
-            { treatment: "contents.move", arguments: [programName, installFolder(entry.slug) + "/default.dol"] },
-            { treatment: "registry.copy", arguments: ["opening.bnr", installFolder(entry.slug) + "/opening.bnr"] }
+            ...(releaseName.endsWith(".zip")
+                ? [{ treatment: "archive.extract", arguments: [releaseName, "."] }, { treatment: "contents.move", arguments: [folder, folder] }]
+                : [{ treatment: "contents.move", arguments: [releaseName, folder + "default.dol"] }]),
+            { treatment: "registry.copy", arguments: ["opening.bnr", folder + "opening.bnr"] }
         ]
     };
 
@@ -33,10 +37,10 @@ export function makeManifest(depot: DepotSettings, entry: DepotEntry, programNam
 
 //The store looks through GitHub's and GitLab's releases itself. It doesn't know Codeberg, whose newest release has an address
 //that stays the same. Forgejo, which Codeberg runs on, doesn't document that one (tried 2026-12-26)
-function releaseSource(depot: DepotSettings, programName: string): object
+function releaseSource(depot: DepotSettings, releaseName: string): object
 {
     if ("Codeberg" === depot.host)
-        return { type: "direct_url", url: "https://codeberg.org/" + depot.repository + "/releases/download/latest/" + programName };
+        return { type: "direct_url", url: "https://codeberg.org/" + depot.repository + "/releases/download/latest/" + releaseName };
 
-    return { type: "GitLab" === depot.host ? "gitlab_release" : "github_release", repository: depot.repository, asset_pattern: programName };
+    return { type: "GitLab" === depot.host ? "gitlab_release" : "github_release", repository: depot.repository, asset_pattern: releaseName };
 }

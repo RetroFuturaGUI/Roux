@@ -64,9 +64,9 @@ test("reads and writes <AssetPlace> and <ExtraAssets>", () =>
     assert.deepEqual(problems(newProjectText("MyApp", "Windows").replace("</Compiler>\n", "</Compiler>\n        <ExtraAssets>{ }</ExtraAssets>\n")), ["<ExtraAssets> is for GameCube only, not for Windows."]);
 });
 
-test("puts a disc's files beside the app, and the others' in the program unless they're told otherwise", () =>
+test("puts a disc's and a package's files beside the app, and the others' in the program unless they're told otherwise", () =>
 {
-    assert.deepEqual([assetPlaceOf({ output: "DiscImage" }), assetPlaceOf({ output: "Homebrew" }), assetPlaceOf({ output: "DolphinDepot" }), assetPlaceOf({}), assetPlaceOf(undefined)], ["BesideApp", "InProgram", "InProgram", "InProgram", "InProgram"]);
+    assert.deepEqual([assetPlaceOf({ output: "DiscImage" }), assetPlaceOf({ output: "Homebrew" }), assetPlaceOf({ output: "DolphinDepot" }), assetPlaceOf({}), assetPlaceOf(undefined)], ["BesideApp", "InProgram", "BesideApp", "InProgram", "InProgram"]);
     assert.deepEqual([assetPlaceOf({ output: "DiscImage", assetPlace: "InProgram" }), assetPlaceOf({ assetPlace: "BesideApp" })], ["InProgram", "BesideApp"]);
 });
 
@@ -101,7 +101,7 @@ test("finds what the entries bring, by its name in the app", async () =>
         assert.deepEqual(await notes({ ...settings, output: "DiscImage", assetPlace: "BesideApp", extraAssets: ["Resources/Levels"] }), []);
         assert.deepEqual(await notes({ ...settings, extraAssets: ["Resources/Lost", "Notes.txt"] }), ["error ExtraAssets There's no Resources/Lost in the", "error ExtraAssets Notes.txt lies outside the asset"]);
         assert.deepEqual(await notes({ ...settings, output: "Homebrew", assetPlace: "BesideApp" }), [], "an SD card holds them");
-        assert.deepEqual(await notes({ ...settings, output: "DolphinDepot", assetPlace: "BesideApp" }), ["warning AssetPlace A Dolphin Depot package holds on"]);
+        assert.deepEqual(await notes({ ...settings, output: "DolphinDepot" }), [], "so does a package");
     }
     finally
     {

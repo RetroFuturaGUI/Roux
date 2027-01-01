@@ -149,7 +149,7 @@ function showAssetPlace(isShown)
 
     const settings = HostBridge.isAvailable ? projectSnapshot?.project.values?.platformSettings[currentPlatform()] : mockPlace;
     const select = document.getElementById("project-assetplace");
-    select.options[0].textContent = "From the output: " + ("DiscImage" == currentOutput() ? "beside the app" : "inside the program");
+    select.options[0].textContent = "From the output: " + ("Homebrew" == currentOutput() ? "inside the program" : "beside the app");
     select.value = settings?.assetPlace ?? "";
     showDiscInput(document.getElementById("project-extraassets"), (settings?.extraAssets ?? []).join("\n"), "ExtraAssets");
 }

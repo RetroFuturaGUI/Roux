@@ -2,14 +2,19 @@
 import { readFile, rm, rmdir } from "node:fs/promises";
 import path from "node:path";
 import type { OutputNote, ProjectValues } from "@retrofuturagui/roux-protocol";
+import { besideFiles } from "../build/BesideFiles.js";
 import { writeChangedFile } from "../build/ChangedFile.js";
 import { configuredBuildType } from "../build/Toolset.js";
 import { makeBanner } from "../disc/Banner.js";
 import { readBannerPicture } from "../disc/BannerChecks.js";
+import type { DiscFile } from "../disc/DiscImage.js";
+import { writeDiscImage } from "../disc/DiscWriter.js";
+import { appFileName, assetNameMistake } from "../project/AssetPlace.js";
 import { discPlatforms } from "../project/Catalog.js";
 import { depotEntry, depotNotes } from "./DepotChecks.js";
 import { fontNotes, type FindLicense } from "./FontNotes.js";
 import { installFolder, makeManifest } from "./Manifest.js";
+import { writeReleaseZip } from "./ReleaseZip.js";
 
 export interface DepotBuild
 {
@@ -23,6 +28,8 @@ export interface DepotBuild
 
 //The files Roux wrote, so it only ever removes its own
 const recordName = ".roux-files.json";
+
+const releaseFolder = "release/"; //holds the .zip for an app with files beside it. Without any, the build's .dol is what a release needs
 
 export function makesDepotPackage(values: ProjectValues | undefined, platform: string): boolean
 {
@@ -53,17 +60,27 @@ export async function buildDepotPackage(projectFolder: string, buildFolder: stri
     if (!program)
         return failed("There's no " + programName + " in " + buildFolder + ": build the project first.");
 
+    const beside = await besideFiles(buildFolder, values.name);
+
+    if (beside.problem)
+        return failed(beside.problem);
+
     const entry = depotEntry(depot, banner, values);
     const picture = banner?.image ? await readBannerPicture(projectFolder, banner.image) : undefined;
     const openingBanner = makeBanner(banner, "America", picture?.picture, values.name, values.authors);
     const card = "sd/" + installFolder(entry.slug) + "/";
     const registry = "registry/" + entry.slug + "/";
 
-    const files = new Map<string, Buffer>(
+    const hasFiles = 0 < beside.files.length;
+    const releaseName = hasFiles ? values.name + ".zip" : programName;
+
+    //A file beside the program is only read while it's copied
+    const files = new Map<string, DiscFile["contents"]>(
     [
         [card + "default.dol", program],
         [card + "opening.bnr", openingBanner],
-        [registry + "manifest.json", Buffer.from(makeManifest(depot, entry, programName))],
+        ...beside.files.map(({ name, contents }) => [card + name, contents] as const),
+        [registry + "manifest.json", Buffer.from(makeManifest(depot, entry, releaseName))],
         [registry + "opening.bnr", openingBanner]
     ]);
 
@@ -81,28 +98,41 @@ export async function buildDepotPackage(projectFolder: string, buildFolder: stri
         if (depot.hero)
             files.set(registry + "hero.png", await readFile(path.join(projectFolder, depot.hero)));
 
+        const zip = releaseFolder + releaseName;
+        const names = new Set([...files.keys(), ...(hasFiles ? [zip] : [])]);
+
+        //Before writing, as on Windows a file whose name only changed its case is still the same file
+        removed = await removeOldFiles(folder, names);
+
         for (const [name, contents] of files)
         {
-            if (await writeChangedFile(path.join(folder, name), contents))
+            if (await writeFileOf(path.join(folder, name), contents))
                 written.push(name);
         }
 
-        removed = await removeOldFiles(folder, files);
-        await writeChangedFile(path.join(folder, recordName), Buffer.from(JSON.stringify([...files.keys()], null, 4) + "\n"));
+        if (hasFiles)
+        {
+            const inFolder = (name: string) => installFolder(entry.slug) + "/" + name;
+
+            if (await writeReleaseZip(path.join(folder, zip), [{ name: inFolder("default.dol"), contents: program }, ...beside.files.map(({ name, contents }) => ({ name: inFolder(name), contents: contents }))]))
+                written.push(zip);
+        }
+
+        await writeChangedFile(path.join(folder, recordName), Buffer.from(JSON.stringify([...names], null, 4) + "\n"));
     }
     catch (error)
     {
         return failed("Can't write the package in " + folder + ": " + (error instanceof Error ? error.message : String(error)));
     }
 
-    const nextStep = "Roux uploads nothing. Try " + card + " on a GameCube, attach " + programName + " to a release of " + depot.repository + " on " + depot.host
+    const nextStep = "Roux uploads nothing. Try " + card + " on a GameCube, attach " + (hasFiles ? releaseFolder : "") + releaseName + " to a release of " + depot.repository + " on " + depot.host
         + ", then open a pull request with " + registry + " at https://github.com/DolphinDepot/registry. A later version only needs a new release.";
 
     return { folder: folder, written: written, removed: removed, notes: notes, nextStep: nextStep, problem: "" };
 }
 
 //Removes what the last package had and this one doesn't, such as a screenshot or everything under another slug
-async function removeOldFiles(folder: string, files: ReadonlyMap<string, Buffer>): Promise<string[]>
+async function removeOldFiles(folder: string, files: ReadonlySet<string>): Promise<string[]>
 {
     const removed: string[] = [];
 
@@ -115,11 +145,24 @@ async function removeOldFiles(folder: string, files: ReadonlyMap<string, Buffer>
         await rm(file, { force: true });
         removed.push(name);
 
-        //Stays when anything else is in it
-        await rmdir(path.dirname(file)).catch(() => undefined);
+        //A folder stays when anything else is in it
+        for (let parent = path.dirname(name); "." !== parent; parent = path.dirname(parent))
+        {
+            if (!await rmdir(path.join(folder, parent)).then(() => true, () => false))
+                break;
+        }
     }
 
     return removed;
+}
+
+//false when the file is there already as it should be
+async function writeFileOf(file: string, contents: DiscFile["contents"]): Promise<boolean>
+{
+    if (contents instanceof Uint8Array)
+        return writeChangedFile(file, Buffer.from(contents));
+
+    return writeDiscImage(file, { size: contents.size, parts: [{ place: 0, contents: contents }] });
 }
 
 //None when there's no record or it's damaged. Only names Roux could have written count, so nothing outside the package is ever removed
@@ -130,10 +173,19 @@ async function recordedFiles(folder: string): Promise<string[]>
     try
     {
         const names: unknown = JSON.parse(text);
-        return Array.isArray(names) ? names.filter((name): name is string => "string" === typeof name && /^(sd\/apps|registry)\/[a-z0-9-]+\/[a-z0-9]+\.[a-z]+$/.test(name)) : [];
+        return Array.isArray(names) ? names.filter((name): name is string => "string" === typeof name && isOwnName(name)) : [];
     }
     catch
     {
         return [];
     }
+}
+
+function isOwnName(name: string): boolean
+{
+    if (/^(sd\/apps|registry)\/[a-z0-9-]+\/[a-z0-9]+\.[a-z]+$/.test(name) || /^release\/[A-Za-z0-9_-]+\.zip$/.test(name))
+        return true;
+
+    const asset = /^sd\/apps\/[a-z0-9-]+\/((?:Assets|Resources)\/.+)$/.exec(name)?.[1];
+    return undefined !== asset && (appFileName === asset || !assetNameMistake(asset, "BesideApp"));
 }
