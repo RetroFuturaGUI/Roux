@@ -1,5 +1,5 @@
-//The pictures a console's program carries. The ones the markup shows its names, converted to what its GPU reads. They lie
-//in source/generated/Pictures/ under the names their files open by and are built in like the baked fonts
+//The pictures a console's app carries, in its program or beside it. The ones the markup shows its names, and those of <ExtraAssets>,
+//converted to what its GPU reads. They lie in source/generated/Pictures/ under the names their files open by
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { readPng, type Picture } from "../disc/PngImage.js";
@@ -16,8 +16,9 @@ export const embeddedPicturesFolder = "source/generated/Pictures";
 const conversionRevision = 2;
 const largeTotal = 6 * 1024 * 1024; //a quarter of the GameCube's memory
 
-//uses. Per platform as the files named by the markup it shows. modelSizes. The memory the models take there already
-export async function embedPictures(folder: string, uses: ReadonlyMap<string, readonly FileUse[]>, modelSizes: ReadonlyMap<string, number>): Promise<ConvertedFiles>
+//uses. Per platform as the files named by the markup it shows. programSizes. The memory the models take there already, only for the
+//platforms whose program carries the files
+export async function embedPictures(folder: string, uses: ReadonlyMap<string, readonly FileUse[]>, programSizes: ReadonlyMap<string, number>): Promise<ConvertedFiles>
 {
     const problems: GenerateProblem[] = [];
     const converted = new Map<string, Buffer>();
@@ -67,11 +68,11 @@ export async function embedPictures(folder: string, uses: ReadonlyMap<string, re
         }
 
         const total = [...pictures.keys()].reduce((sum, name) => sum + (sizes.get(name) ?? 0), 0);
-        const wholeTotal = total + (modelSizes.get(platform) ?? 0);
+        const wholeTotal = total + (programSizes.get(platform) ?? 0);
         const last = named.at(-1);
         totals.set(platform, total);
 
-        if (largeTotal < wholeTotal && last)
+        if (programSizes.has(platform) && largeTotal < wholeTotal && last)
             warn(last, "The " + platform + "'s pictures " + (total < wholeTotal ? "and models " : "") + "take " + (wholeTotal / 1024 / 1024).toFixed(1) + " MB of its memory, which holds the whole program too. Smaller ones, or fewer, leave more to the app.");
 
         if (0 < pictures.size)

@@ -305,6 +305,20 @@ Rebuilt for other projects: none</pre>
                             </select>
                             <span class="hint">A disc has an ID and a region, a package has an entry in the homebrew store. Both have a banner.</span>
                         </div>
+                        <div class="field" id="project-assetplace-field" data-disc="AssetPlace" hidden>
+                            <label for="project-assetplace">Pictures and Models</label>
+                            <select id="project-assetplace">
+                                <option value=""></option>
+                                <option value="InProgram">Inside the program</option>
+                                <option value="BesideApp">Beside the app</option>
+                            </select>
+                            <span class="hint">Inside: they all take memory from start to end. Beside: each loads with the scene that needs it. Fonts are always inside as of now</span>
+                        </div>
+                        <div class="field" id="project-extraassets-field" data-disc="ExtraAssets" hidden>
+                            <label for="project-extraassets">Files opened by C++</label>
+                            <textarea id="project-extraassets" rows="3" spellcheck="false" placeholder="Assets/Levels"></textarea>
+                            <span class="hint">One file or folder per line, relative to the project. What the markup names comes along without this. PNG, JPEG and OBJ files are converted.</span>
+                        </div>
                     </fieldset>
 
                     <!-- The disc, the package (depot.js) and their banner, each shown while the platform's output needs it (disc.js). data-disc has the OutputNote fields shown there -->

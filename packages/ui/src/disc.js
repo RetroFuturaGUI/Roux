@@ -25,6 +25,7 @@ const emptyDisc = { system: "", game: "", region: "", publisher: "", consoleRegi
 const emptyBanner = { image: "", texts: [] };
 const emptyBannerText = { shortName: "", longName: "", shortMaker: "", longMaker: "", description: "" };
 let mockOutput = "DiscImage";
+const mockPlace = { assetPlace: "", extraAssets: [] };
 const mockBlocks = { disc: { ...emptyDisc, game: "Ma", region: "p", publisher: "my" }, banner: emptyBanner };
 
 //The typed fields of <Disc>, and the banner's picture: their value there, and what they take
@@ -107,12 +108,13 @@ function showDisc()
     shownDiscPlatform = platform;
     document.getElementById("project-output-field").hidden = !hasDiscs;
     document.getElementById("project-output").value = currentOutput();
+    showAssetPlace(hasDiscs);
     document.getElementById("project-disc").hidden = !isShown || isPackage();
     document.getElementById("project-banner").hidden = !isShown;
     showDepot(isShown && isPackage());
 
     if (!isShown)
-        return;
+        return showDiscNotes();
 
     const disc = currentDisc();
     const settings = currentBanner();
@@ -134,6 +136,56 @@ function showDisc()
     showDiscLanguages(settings);
     showDiscTexts(settings);
     showDiscNotes();
+}
+
+//Where the console's files lie, whatever its output
+function showAssetPlace(isShown)
+{
+    for (const id of ["project-assetplace-field", "project-extraassets-field"])
+        document.getElementById(id).hidden = !isShown;
+
+    if (!isShown)
+        return;
+
+    const settings = HostBridge.isAvailable ? projectSnapshot?.project.values?.platformSettings[currentPlatform()] : mockPlace;
+    const select = document.getElementById("project-assetplace");
+    select.options[0].textContent = "From the output: " + ("DiscImage" == currentOutput() ? "beside the app" : "inside the program");
+    select.value = settings?.assetPlace ?? "";
+    showDiscInput(document.getElementById("project-extraassets"), (settings?.extraAssets ?? []).join("\n"), "ExtraAssets");
+}
+
+function editAssetPlace(name, key, value, isTyped)
+{
+    const platform = currentPlatform();
+    discRefusals.delete(name);
+
+    if (!HostBridge.isAvailable)
+    {
+        mockPlace[key] = value;
+        return showDisc();
+    }
+
+    const send = () => sendEdit("project.edit", { key: key, platform: platform, value: value }, answer => showOutputAnswer(answer, platform, name));
+
+    if (isTyped)
+        delayedEdit(discEditId(name), send);
+    else
+        immediateEdit(send);
+}
+
+//name is the OutputNote field the edit belongs to
+function showOutputAnswer(answer, platform, name)
+{
+    projectSnapshot = answer.snapshot;
+
+    if (!answer.isWritten && currentPlatform() == platform)
+        discRefusals.set(name, answer.message);
+
+    //A file broken outside meanwhile takes the whole form with it
+    if (projectSnapshot.project.values)
+        showDisc();
+    else
+        showSnapshot(projectSnapshot);
 }
 
 function discEditId(name)
@@ -319,7 +371,7 @@ function showDiscNotes()
 {
     const notes = currentDiscNotes();
 
-    for (const field of document.querySelectorAll("#project-disc .field[data-disc], #project-depot .field[data-disc], #project-banner .field[data-disc], #project-banner .field[data-disc-text]"))
+    for (const field of document.querySelectorAll("#project-assetplace-field, #project-extraassets-field, #project-disc .field[data-disc], #project-depot .field[data-disc], #project-banner .field[data-disc], #project-banner .field[data-disc-text]"))
     {
         const names = field.dataset.disc?.split(" ") ?? ["Text/" + shownLanguage + "/" + field.dataset.discText];
         const own = names.flatMap(name => discRefusals.has(name) ? [{ severity: "error", text: discRefusals.get(name) }] : notes.filter(note => note.field == name));
@@ -375,19 +427,7 @@ function editOutputBlock(key, empty, name, change, isTyped)
         return showDisc();
     }
 
-    const send = () => sendEdit("project.edit", () => ({ key: key, platform: platform, value: change(projectSnapshot.project.values?.platformSettings[platform]?.[key] ?? empty) }), answer =>
-    {
-        projectSnapshot = answer.snapshot;
-
-        if (!answer.isWritten && currentPlatform() == platform)
-            discRefusals.set(name, answer.message);
-
-        //A file broken outside meanwhile takes the whole form with it
-        if (projectSnapshot.project.values)
-            showDisc();
-        else
-            showSnapshot(projectSnapshot);
-    });
+    const send = () => sendEdit("project.edit", () => ({ key: key, platform: platform, value: change(projectSnapshot.project.values?.platformSettings[platform]?.[key] ?? empty) }), answer => showOutputAnswer(answer, platform, name));
 
     if (isTyped)
         delayedEdit(discEditId(name), send);
@@ -424,6 +464,12 @@ function wireDiscFields()
             edit(name, settings => ({ ...settings, [field.key]: field.isNumber ? Number(value) : value }), true);
         });
     }
+
+    const assetPlace = document.getElementById("project-assetplace");
+    assetPlace.addEventListener("change", () => editAssetPlace("AssetPlace", "assetPlace", assetPlace.value, false));
+
+    const extraAssets = document.getElementById("project-extraassets");
+    extraAssets.addEventListener("input", () => editAssetPlace("ExtraAssets", "extraAssets", extraAssets.value.split("\n").map(line => line.trim()).filter(Boolean), true));
 
     const system = document.getElementById("disc-system");
     system.addEventListener("change", () =>

@@ -7,6 +7,7 @@ import type { Diagnostic, Document } from "../bechaml/Syntax.js";
 import { depotEntry, depotNotes, depotPathMistake } from "../depot/DepotChecks.js";
 import { bannerPathMistake, readBannerPicture } from "../disc/BannerChecks.js";
 import { discNotes } from "../disc/DiscChecks.js";
+import { assetNotes, extraAssetsMistake } from "./AssetPlace.js";
 import { editAppSettings, newAppSettingsText, readAppSettings } from "./AppSettingsFile.js";
 import { discPlatforms } from "./Catalog.js";
 import { editProject, newProjectText, projectFileName, readProject } from "./ProjectFile.js";
@@ -179,7 +180,7 @@ export class ProjectSession
         return { snapshot: { folder: this.folder, project: project.state, app: app?.state, outputs: outputs }, project: project, app: app };
     }
 
-    //What the checks say about every disc image and package the project makes, and its banner's picture for the preview
+    //What the checks say about where the files lie and every disc image and package the project makes, and its banner's picture for the preview
     private async readOutputs(values: ProjectValues | undefined): Promise<Record<string, OutputState>>
     {
         const outputs: Record<string, OutputState> = {};
@@ -189,8 +190,21 @@ export class ProjectSession
         {
             const settings = values?.platformSettings[platform];
 
-            if (!values || !settings?.output || "Homebrew" === settings.output)
+            if (!values)
                 continue;
+
+            const placeNotes = await assetNotes(platform, settings, this.folder, values.assets);
+
+            for (const name of (settings?.extraAssets ?? []).filter(candidate => !extraAssetsMistake([candidate])))
+                pictures.set(path.join(this.folder, name), await fileStamp(path.join(this.folder, name)));
+
+            if (!settings?.output || "Homebrew" === settings.output)
+            {
+                if (0 < placeNotes.length)
+                    outputs[platform] = { notes: placeNotes, bannerPicture: "" };
+
+                continue;
+            }
 
             const isPackage = "DolphinDepot" === settings.output;
 
@@ -207,7 +221,7 @@ export class ProjectSession
 
             outputs[platform] =
             {
-                notes: isPackage ? await depotNotes(settings.depot, settings.banner, values, this.folder) : await discNotes(settings.disc, settings.banner, this.folder, values.name, values.authors),
+                notes: [...placeNotes, ...(isPackage ? await depotNotes(settings.depot, settings.banner, values, this.folder) : await discNotes(settings.disc, settings.banner, this.folder, values.name, values.authors))],
                 bannerPicture: bytes ? "data:image/png;base64," + bytes.toString("base64") : "",
                 ...(isPackage ? { entry: depotEntry(settings.depot, settings.banner, values) } : {})
             };

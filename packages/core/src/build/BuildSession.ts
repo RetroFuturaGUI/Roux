@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import type { BuildState, BuildStep, BuildTarget, Events, LogLine, ProjectValues, StepStatus, TargetDevice } from "@retrofuturagui/roux-protocol";
 import { defaultAbi, findAndroidSdk, isAppRunning, listDevices, minimumApiLevel, startEmulator, tripletOf } from "./AndroidDevices.js";
-import { buildDiscImage, makesDiscImage, type DiscBuild } from "../disc/DiscBuild.js";
+import { buildDiscImage, buildFilesDisc, makesDiscImage, type DiscBuild } from "../disc/DiscBuild.js";
 import { buildDepotPackage, makesDepotPackage } from "../depot/DepotBuild.js";
 import type { FindLicense } from "../depot/FontNotes.js";
 import { generateNeed, generateProject } from "../generate/Generator.js";
@@ -17,7 +17,7 @@ import { commandLine } from "../setup/Fixes.js";
 import type { SetupChecks, SetupContext } from "../setup/SetupChecks.js";
 import { hostTriplet } from "../setup/Vcpkg.js";
 import { findExecutable, writeCodeModelQuery } from "./CMakeFileApi.js";
-import { DolphinLog, dolphinArguments, dolphinLogFile, freePort, writeLibogcToolchain } from "./LibogcBuild.js";
+import { DolphinLog, dolphinArguments, dolphinLogFile, filesDiscFile, freePort, writeLibogcToolchain } from "./LibogcBuild.js";
 import { problemSummary, readLogLine } from "./LogLines.js";
 import { buildTypes, readBuildTarget, writeBuildTarget } from "./ProjectUserFile.js";
 import { configuredCompiler, isSameCompiler, visualStudioEnvironment, withVariable, type Toolset } from "./Toolset.js";
@@ -736,7 +736,15 @@ export class BuildSession
             program = disc.file;
         }
 
-        const args = await dolphinArguments(buildFolder, program, port);
+        const filesDisc: Awaited<ReturnType<typeof buildFilesDisc>> = values && program === executable.file ? await buildFilesDisc(buildFolder, values.name, filesDiscFile(buildFolder)) : { problem: "" };
+
+        if (filesDisc.problem)
+        {
+            this.log("run", { text: filesDisc.problem, severity: "error" });
+            return this.finish("run", "failed", "no files");
+        }
+
+        const args = await dolphinArguments(buildFolder, program, port, filesDisc.file);
         log.start();
         const code = await this.execute("run", paths.Dolphin, args, buildFolder, this._environment.variables, buildFolder, true);
         log.stop();

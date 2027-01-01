@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DiscSettings } from "@retrofuturagui/roux-protocol";
 import { makeBanner, rgb5a3 } from "../disc/Banner.js";
-import { makeDiscImage, type DiscContents } from "../disc/DiscImage.js";
+import { makeDiscImage, makeFilesImage, type DiscContents, type DiscImage } from "../disc/DiscImage.js";
 import { readPng } from "../disc/PngImage.js";
 import { testApploader as apploader, testProgram as program } from "./TestDisc.js";
 import { testPng } from "./TestPng.js";
@@ -10,13 +10,26 @@ import { testPng } from "./TestPng.js";
 const noText = { shortName: "", longName: "", shortMaker: "", longMaker: "", description: "" };
 const disc: DiscSettings = { system: "", game: "Ma", region: "p", publisher: "my", consoleRegion: "", number: 1, version: 2 };
 
-const contents = (change: Partial<DiscContents> = {}): DiscContents => ({ disc: disc, title: "MyApp", program: program(), apploader: apploader(), banner: makeBanner(undefined, "Europe", undefined, "MyApp", []), ...change });
+const contents = (change: Partial<DiscContents> = {}): DiscContents => ({ disc: disc, title: "MyApp", program: program(), apploader: apploader(), banner: makeBanner(undefined, "Europe", undefined, "MyApp", []), files: [], ...change });
+
+function bytesOf(image: DiscImage): Buffer
+{
+    const bytes = Buffer.alloc(image.size);
+
+    for (const { place, contents } of image.parts)
+    {
+        assert.ok(contents instanceof Uint8Array);
+        bytes.set(contents, place);
+    }
+
+    return bytes;
+}
 
 function imageOf(change: Partial<DiscContents> = {}): Buffer
 {
     const result = makeDiscImage(contents(change));
     assert.ok("image" in result, "problem" in result ? result.problem : "");
-    return result.image;
+    return bytesOf(result.image);
 }
 
 const text = (bytes: Buffer, offset: number, size: number, encoding = "windows-1252") => new TextDecoder(encoding).decode(bytes.subarray(offset, offset + size)).replace(/\0+$/, "");
@@ -126,6 +139,64 @@ test("puts a disc's parts where the console looks for them", () =>
     const region = (letter: string, consoleRegion = "") => imageOf({ disc: { ...disc, region: letter, consoleRegion: consoleRegion } }).readUInt32BE(0x458);
     assert.deepEqual([region("J"), region("K"), region("E"), region("p"), region("t"), region("t", "Japan")], [0, 0, 1, 2, 1, 0]);
     assert.equal(text(imageOf({ disc: { ...disc, system: "D" } }), 0, 1), "D");
+});
+
+//Every file by its path read as the library does (source/Libogc/DiscFileTable.cpp)
+function filesOn(image: Buffer): Record<string, string>
+{
+    const table = image.subarray(image.readUInt32BE(0x424), image.readUInt32BE(0x424) + image.readUInt32BE(0x428));
+    const count = table.readUInt32BE(8);
+    const files: Record<string, string> = {};
+    const folders = [{ index: 0, end: count, path: "" }];
+
+    for (let entry = 1; count > entry; ++entry)
+    {
+        while ((folders.at(-1)?.end ?? 0) <= entry)
+            folders.pop();
+
+        const [kindAndName, first, second] = [0, 4, 8].map(offset => table.readUInt32BE(entry * 12 + offset)) as [number, number, number];
+        const start = count * 12 + (kindAndName & 0xFFFFFF);
+        const name = (folders.at(-1)?.path ?? "") + table.toString("latin1", start, table.indexOf(0, start));
+
+        if (0 === kindAndName >>> 24)
+        {
+            assert.equal(first % 4, 0);
+            files[name] = image.toString("latin1", first, first + second);
+            continue;
+        }
+
+        assert.equal(first, folders.at(-1)?.index, name + " knows the folder it's in");
+        folders.push({ index: entry, end: second, path: name + "/" });
+    }
+
+    return files;
+}
+
+test("keeps the files beside the app in their folders", () =>
+{
+    const named = (name: string) => ({ name: name, contents: Buffer.from("in " + name) });
+    const files = ["Assets/App.txt", "Assets/Ship/Hull.gx", "Resources/BG.gx", "Assets/Ship/Crew/Names.txt", "Assets/Empty.txt", "Assets/Z.txt"].map(named);
+    const expected = Object.fromEntries(files.map(file => [file.name, file.contents.toString()]));
+    const { "opening.bnr": banner, ...others } = filesOn(imageOf({ files: files }));
+    assert.deepEqual(others, expected);
+    assert.equal(banner, Buffer.from(contents().banner).toString("latin1"));
+
+    const alone = makeFilesImage("MyApp", files);
+    assert.ok("image" in alone);
+    const image = bytesOf(alone.image);
+    assert.deepEqual([filesOn(image), image.readUInt32BE(0x1C), image.readUInt32BE(0x420)], [expected, 0xC2339F3D, 0]);
+
+    const problem = (...names: string[]) => { const made = makeFilesImage("MyApp", names.map(named)); return "problem" in made ? made.problem : ""; };
+    assert.match(problem("Assets/../App.txt"), /names a folder outside/);
+    assert.match(problem("Assets/" + "x".repeat(130)), /too long/);
+
+    //The files are never read here, so the sizes can be anything
+    const sized = (size: number) => makeFilesImage("MyApp", [{ name: "Assets/Big", contents: { file: "Big", size: size } }]);
+    assert.ok("image" in sized(1459978240 - 0x2800));
+    const big = sized(1459978240);
+    assert.match("problem" in big ? big.problem : "", /too big for a disc by 1 MB\. It holds 1392 MB/);
+    const many = makeFilesImage("MyApp", Array.from({ length: 20000 }, (_, index) => named("Assets/A file with a longer name " + index)));
+    assert.match("problem" in many ? many.problem : "", /too many files for a disc/);
 });
 
 test("refuses a program or an apploader the console couldn't load", () =>

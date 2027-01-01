@@ -240,7 +240,7 @@ test("writes nothing while Project.bechaml or CMakeLists.txt has an error, and s
 test("writes the ticked compiler flags for MSVC-like and GCC-like compilers, and none for other languages", () =>
 {
     const values = readProject(parseBechaml(newProjectText("App", "Windows"))).values;
-    const files = { sources: [], includeDirectories: [], assetFolders: [], leftOut: new Map(), embedded: new Map() };
+    const files = { sources: [], includeDirectories: [], assetFolders: [], leftOut: new Map(), embedded: new Map(), beside: new Map() };
     const flagged = { language: "C++", standard: "23", compiler: "MSVC", compilerFlags: ["Wall", "Wextra", "Wshadow", "Werror"] };
 
     const cpp = projectCMakeText({ ...values, platformSettings: { Windows: flagged } }, files);
@@ -258,7 +258,7 @@ test("writes the ticked compiler flags for MSVC-like and GCC-like compilers, and
 test("asks Windows for administrator rights through the program's manifest, only when the project requires them", () =>
 {
     const values = readProject(parseBechaml(newProjectText("App", "Windows"))).values;
-    const files = { sources: [], includeDirectories: [], assetFolders: [], leftOut: new Map(), embedded: new Map() };
+    const files = { sources: [], includeDirectories: [], assetFolders: [], leftOut: new Map(), embedded: new Map(), beside: new Map() };
 
     assert.equal(values.requireAdministrator, false);
     assert.ok(projectCMakeText(values, files).includes("set(ROUX_REQUIRE_ADMINISTRATOR OFF)"));
@@ -281,7 +281,7 @@ test("asks Windows for administrator rights through the program's manifest, only
 test("copies the assets in a target of their own, on every build after the program, not only when the program links", () =>
 {
     const values = readProject(parseBechaml(newProjectText("App", "Windows"))).values;
-    const lines = cmakeRegions(values, { sources: [], includeDirectories: [], assetFolders: ["Resources"], leftOut: new Map(), embedded: new Map() }).find(region => "assets" === region.name)?.lines ?? [];
+    const lines = cmakeRegions(values, { sources: [], includeDirectories: [], assetFolders: ["Resources"], leftOut: new Map(), embedded: new Map(), beside: new Map() }).find(region => "assets" === region.name)?.lines ?? [];
 
     assert.ok(!lines.some(line => line.includes("POST_BUILD")));
     assert.ok(lines.includes("    add_custom_target(\"AppAssets\" ALL"));

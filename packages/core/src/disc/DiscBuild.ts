@@ -2,12 +2,13 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { OutputNote, ProjectValues } from "@retrofuturagui/roux-protocol";
-import { writeChangedFile } from "../build/ChangedFile.js";
+import { besideFiles } from "../build/BesideFiles.js";
 import { discPlatforms } from "../project/Catalog.js";
 import { makeBanner } from "./Banner.js";
 import { readBannerPicture } from "./BannerChecks.js";
 import { consoleOf, discNotes } from "./DiscChecks.js";
-import { makeDiscImage } from "./DiscImage.js";
+import { makeDiscImage, makeFilesImage } from "./DiscImage.js";
+import { writeDiscImage } from "./DiscWriter.js";
 
 export interface DiscBuild
 {
@@ -48,18 +49,47 @@ export async function buildDiscImage(projectFolder: string, buildFolder: string,
     if (!apploader)
         return failed("There's no Apploader.img in " + buildFolder + ", which starts the program from a disc: run Generate, then build again.");
 
+    const beside = await besideFiles(buildFolder, values.name);
+
+    if (beside.problem)
+        return failed(beside.problem);
+
     const picture = banner?.image ? (await readBannerPicture(projectFolder, banner.image)).picture : undefined;
-    const made = makeDiscImage({ disc: disc, title: values.name, program: program, apploader: apploader, banner: makeBanner(banner, consoleOf(disc), picture, values.name, values.authors) });
+    const made = makeDiscImage({ disc: disc, title: values.name, program: program, apploader: apploader, banner: makeBanner(banner, consoleOf(disc), picture, values.name, values.authors), files: beside.files });
 
     if ("problem" in made)
         return failed(made.problem);
 
     try
     {
-        return { file: file, isWritten: await writeChangedFile(file, made.image), notes: notes, problem: "" };
+        return { file: file, isWritten: await writeDiscImage(file, made.image), notes: notes, problem: "" };
     }
     catch (error)
     {
         return failed("Can't write " + file + ". Is it still open in Dolphin? (" + (error instanceof Error ? error.message : String(error)) + ")");
+    }
+}
+
+//The disc Dolphin gets with a program it starts by itself, as it has no SD card for the GameCube. file is undefined when the program has no files beside it
+export async function buildFilesDisc(buildFolder: string, name: string, file: string): Promise<{ readonly file?: string; readonly problem: string }>
+{
+    const beside = await besideFiles(buildFolder, name);
+
+    if (beside.problem || 0 === beside.files.length)
+        return { problem: beside.problem };
+
+    const made = makeFilesImage(name, beside.files);
+
+    if ("problem" in made)
+        return { problem: made.problem };
+
+    try
+    {
+        await writeDiscImage(file, made.image);
+        return { file: file, problem: "" };
+    }
+    catch (error)
+    {
+        return { problem: "Can't write " + file + ". Is it still open in Dolphin? (" + (error instanceof Error ? error.message : String(error)) + ")" };
     }
 }

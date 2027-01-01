@@ -36,6 +36,9 @@ export const bitmapFormats: Readonly<Record<string, readonly number[]>> = { "PNG
 export const discPlatforms: readonly string[] = ["GameCube"];
 export const outputNames = ["Homebrew", "DiscImage", "DolphinDepot"] as const;
 
+//What <AssetPlace> may say (.bechaml plan 3.6)
+export const assetPlaces = ["InProgram", "BesideApp"] as const;
+
 //Every standard of each language, oldest first. Old ones stay, for legacy projects
 export const languageStandards: Record<string, readonly string[]> =
 {

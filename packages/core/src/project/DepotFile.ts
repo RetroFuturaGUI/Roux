@@ -66,7 +66,7 @@ export function isDepotSettings(value: unknown): value is DepotSettings
 //Writes what differs from the file and takes out what's empty, so the rest keeps its layout and comments
 export function writeDepot(editor: BechamlEditor, block: ElementPath, depot: DepotSettings): void
 {
-    const path: ElementPath = [...block, { name: "DolphinDepot", after: ["Language", "Compiler", "CompilerFlags", "Output", "Banner", "Disc"] }];
+    const path: ElementPath = [...block, { name: "DolphinDepot", after: ["Language", "Compiler", "CompilerFlags", "Output", "AssetPlace", "ExtraAssets", "Banner", "Disc"] }];
     const child = (name: string): ElementPath => [...path, { name: name, after: elementOrder.slice(0, elementOrder.indexOf(name) + 1), isElseFirst: true }];
     editor.ensure(path);
 

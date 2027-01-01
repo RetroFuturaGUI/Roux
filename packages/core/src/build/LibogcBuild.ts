@@ -35,7 +35,8 @@ export async function writeLibogcToolchain(buildFolder: string, devkitPro: strin
 
 //Dolphin's arguments to run a program and close with it. Its log goes to a file, which holds what the program prints.
 //debuggerPort: Dolphin waits there for a debugger before it starts the program. Its debug mode makes breakpoints work.+
-export async function dolphinArguments(buildFolder: string, program: string, debuggerPort?: number): Promise<string[]>
+//filesDisc: lies in the drive while a .elf runs
+export async function dolphinArguments(buildFolder: string, program: string, debuggerPort?: number, filesDisc?: string): Promise<string[]>
 {
     const user = path.join(buildFolder, dolphinFolder);
     const settings = path.join(user, "Config", "Dolphin.ini");
@@ -56,10 +57,17 @@ export async function dolphinArguments(buildFolder: string, program: string, deb
         "Logger.Options.WriteToFile=True",
         "Logger.Options.Verbosity=" + (isDebugging ? 4 : 1), //that Dolphin waits for the debugger is only told from 4 on
         "Logger.Logs.OSREPORT=True",
+        ...(filesDisc ? ["Dolphin.Core.DefaultISO=" + filesDisc] : []),
         ...(isDebugging ? ["Logger.Logs.GDB_STUB=True", "Dolphin.Interface.DebugModeEnabled=True", "Dolphin.General.GDBPort=" + debuggerPort] : [])
     ];
 
     return ["-u", user, "-b", ...options.flatMap(option => ["-C", option]), "-e", program];
+}
+
+//In Dolphin's folder, so nobody takes it for the app's own disc and Clean removes it
+export function filesDiscFile(buildFolder: string): string
+{
+    return path.join(buildFolder, dolphinFolder, "Files.iso");
 }
 
 export function dolphinLogFile(buildFolder: string): string

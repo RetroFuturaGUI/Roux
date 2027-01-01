@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { ProjectEdit, ProjectValues } from "@retrofuturagui/roux-protocol";
+import type { AssetPlace, ProjectEdit, ProjectValues } from "@retrofuturagui/roux-protocol";
 import { findChild } from "../bechaml/Editor.js";
 import { LineMap } from "../bechaml/LineMap.js";
 import { parseBechaml } from "../bechaml/Parser.js";
@@ -11,18 +11,20 @@ import { platformBitmapFonts } from "../fonts/PlatformFonts.js";
 import { depotNotes } from "../depot/DepotChecks.js";
 import { fontNotes, type FindLicense } from "../depot/FontNotes.js";
 import { discNotes } from "../disc/DiscChecks.js";
-import { bitmapFontPlatforms } from "../project/Catalog.js";
+import { assetNameMistake, assetNotes, assetPlaceOf, extraAssets, type ExtraAsset } from "../project/AssetPlace.js";
+import { assetKinds } from "../project/Assets.js";
+import { bitmapFontPlatforms, discPlatforms } from "../project/Catalog.js";
 import { depotFieldOffset } from "../project/DepotFile.js";
 import { discFieldOffset } from "../project/DiscFile.js";
 import { projectEditMistake, projectFileName, readProject } from "../project/ProjectFile.js";
 import { newCMakeListsText, updateRegions } from "./CMakeRegions.js";
 import { schemaVersion, type Schema } from "../schema/Schema.js";
 import { headersHash, schemaFile, schemaFileName, schemaPath } from "../schema/SchemaFile.js";
-import { cmakeRegions, headerExtensions, libraryGeneratedFolder, projectCMakePath, projectCMakeText, skippedFolders, sourceExtensions, type ProjectFiles } from "./ProjectCMake.js";
+import { cmakeRegions, headerExtensions, libraryGeneratedFolder, projectCMakePath, projectCMakeText, skippedFolders, sourceExtensions, type EmbeddedAsset, type ProjectFiles } from "./ProjectCMake.js";
 import { generatedMark, type FileUse } from "./MarkupGenerator.js";
 import { embedModels, embeddedModelsFolder } from "../models/EmbeddedModels.js";
 import { polygonomiconFolder, polygonomiconSources, type ModelConverter } from "../models/Polygonomicon.js";
-import { writeConverted } from "../pictures/ConvertedFiles.js";
+import { writeConverted, type ConvertedFiles } from "../pictures/ConvertedFiles.js";
 import { embedPictures } from "../pictures/EmbeddedPictures.js";
 import { orientationsHolding, projectConditionPlatforms, type ConditionPlatforms } from "./ConditionCode.js";
 import { generatePrefab, generatedPrefabsFolder, libraryPrefabsFolder, prefabName, type PrefabModel, type PrefabProject } from "./PrefabGenerator.js";
@@ -67,7 +69,11 @@ const libraryFolderName = "RetroFuturaGUI";
 const codeFolder = "source/code";
 
 //Raised whenever Roux writes other text from the same files, so a newer Roux generates again.
-const generatorRevision = 9;
+const generatorRevision = 10;
+
+//What a console's GPU reads only once it's converted. The other files of <ExtraAssets> are copied as they are
+const convertedPictures = [".png", ".jpg", ".jpeg"];
+const convertedModels = [".obj"];
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -95,7 +101,8 @@ export async function generateNeed(folder: string): Promise<GenerateNeed>
 //The inputs' hashes as Generate keeps them: the fixed ones, every .bechaml file in source/code/ and the .hpp and .cpp
 //next to each, since Roux looks into those for slots. For a bitmap platform also App Settings and the baked fonts' tables,
 //and the pictures and models converted for a console by their files with the converted ones. With models also the sources of
-//Polygonomicon, as RetroFuturaGUI reads only what its own version of it wrote
+//Polygonomicon, as RetroFuturaGUI reads only what its own version of it wrote. The files <ExtraAssets> brings by their names
+//alone, as one that's only copied needs no Generate when it changes
 async function inputsText(folder: string, pictures: Readonly<Record<string, string>>): Promise<string>
 {
     const hashes: Record<string, string> = {};
@@ -113,7 +120,7 @@ async function inputsText(folder: string, pictures: Readonly<Record<string, stri
         hashes[file] = bytes ? createHash("sha256").update(bytes).digest("hex") : "";
     }
 
-    return JSON.stringify({ revision: generatorRevision, pictures: pictures, files: hashes }, undefined, 4) + "\n";
+    return JSON.stringify({ revision: generatorRevision, pictures: pictures, extraAssets: await extraAssetInputs(folder), files: hashes }, undefined, 4) + "\n";
 }
 
 //The pictures and models the last Generate converted. None when it wrote nothing that can be read
@@ -144,6 +151,28 @@ async function bitmapFontInputs(folder: string): Promise<string[]>
 
     const tables = (await bitmapFontPlaces(folder, values.assets)).map(place => place.folder + "/" + place.name + ".txt");
     return [...(values.appSettings ? [values.appSettings] : []), ...tables];
+}
+
+//What <ExtraAssets> brings now, by platform
+async function extraAssetInputs(folder: string): Promise<Record<string, string[]>>
+{
+    const text = await readText(path.join(folder, projectFileName));
+    const inputs: Record<string, string[]> = {};
+
+    if (!text)
+        return inputs;
+
+    const { values } = readProject(parseBechaml(text));
+
+    for (const platform of discPlatforms.filter(name => values.platforms.includes(name)))
+    {
+        const assets = await extraAssets(folder, values.assets, values.platformSettings[platform]?.extraAssets ?? []);
+
+        if (0 < assets.length)
+            inputs[platform] = assets.map(asset => path.relative(folder, asset.source).split(path.sep).join("/"));
+    }
+
+    return inputs;
 }
 
 async function markupFiles(folder: string): Promise<string[]>
@@ -687,6 +716,12 @@ export async function generateProject(folder: string, findLicense?: FindLicense,
     for (const mistake of valueMistakes(values, document))
         at(mistake.offset, "error", mistake.message);
 
+    for (const platform of values.platforms.filter(name => discPlatforms.includes(name)))
+    {
+        for (const note of await assetNotes(platform, values.platformSettings[platform], folder, values.assets))
+            at(platformElementOffset(document, platform, note.field), "error" === note.severity ? "error" : "warning", note.text);
+    }
+
     for (const platform of values.platforms.filter(name => "DiscImage" === values.platformSettings[name]?.output))
     {
         const settings = values.platformSettings[platform];
@@ -722,18 +757,62 @@ export async function generateProject(folder: string, findLicense?: FindLicense,
     const bitmapFonts = await platformBitmapFonts(folder, values);
     const fontTables = new Map([...bitmapFonts].map(([platform, fonts]) => [platform, fonts.map(font => font.table)] as const));
     const { outputs, leftOut, files: namedFiles } = await markupOutputs(folder, values.name, values.startWindow, platformStartWindows, values.assets, values.features, projectConditionPlatforms(values), fontTables, message => at(elementOffset(document, "StartWindow"), "error", message), problems);
-    const models = await embedModels(folder, namedFiles, convertModel);
-    const pictures = await embedPictures(folder, namedFiles, models.sizes);
+    const extra = new Map<string, readonly ExtraAsset[]>();
+
+    for (const platform of values.platforms.filter(name => discPlatforms.includes(name)))
+    {
+        const fontFolders = (bitmapFonts.get(platform) ?? []).map(font => path.posix.dirname(font.table)); //these are in the program already
+        const assets = await extraAssets(folder, values.assets, values.platformSettings[platform]?.extraAssets ?? []);
+        extra.set(platform, assets.filter(asset => !fontFolders.includes(path.posix.dirname(asset.file))));
+    }
+
+    const extraUse = (platform: string, asset: ExtraAsset): FileUse =>
+    {
+        const { line, column } = lineMap.position(platformElementOffset(document, platform, "ExtraAssets", asset.index));
+        return { file: asset.file, source: asset.source, kind: assetKinds[path.extname(asset.file).toLowerCase()], platforms: [platform], isRepeated: false, linePlatforms: [], markup: projectFile, line: line, column: column };
+    };
+
+    const usesWith = (extensions: readonly string[], left: (asset: ExtraAsset) => boolean) => new Map([...new Set([...namedFiles.keys(), ...extra.keys()])].map(platform => [platform,
+    [
+        ...(namedFiles.get(platform) ?? []),
+        ...(extra.get(platform) ?? []).filter(asset => extensions.includes(path.extname(asset.file).toLowerCase()) && !left(asset)).map(asset => extraUse(platform, asset))
+    ]] as const));
+
+    //A model brings its own pictures, so a folder with both doesn't bring them a second time
+    const models = await embedModels(folder, usesWith(convertedModels, () => false), convertModel);
+    const isOfModel = (asset: ExtraAsset) => !asset.isNamed && path.relative(folder, asset.source).split(path.sep).join("/") in models.sources;
+    const pictureUses = usesWith(convertedPictures, isOfModel);
+    const isBeside = (platform: string) => "BesideApp" === assetPlaceOf(values.platformSettings[platform]);
+    const pictures = await embedPictures(folder, pictureUses, new Map([...models.sizes].filter(([platform]) => !isBeside(platform))));
     problems.push(...models.problems, ...pictures.problems);
 
-    //The fonts' folders and the converted pictures and models by where they are in the project and in the program
-    const embedded = new Map([...new Set([...bitmapFonts.keys(), ...pictures.byPlatform.keys(), ...models.byPlatform.keys()])].map(platform => [platform,
-    [
-        ...(bitmapFonts.get(platform) ?? []).map(font => ({ place: font.folder, runtimeName: path.posix.dirname(font.table) })),
-        ...[...(pictures.byPlatform.get(platform) ?? []), ...(models.byPlatform.get(platform) ?? [])].map(converted => ({ place: converted.file, runtimeName: converted.runtimeFile }))
-    ]] as const));
+    const embedded = new Map<string, readonly EmbeddedAsset[]>();
+    const beside = new Map<string, readonly EmbeddedAsset[]>();
+
+    for (const platform of new Set([...bitmapFonts.keys(), ...pictures.byPlatform.keys(), ...models.byPlatform.keys(), ...extra.keys()]))
+    {
+        const fonts = (bitmapFonts.get(platform) ?? []).map(font => ({ place: font.folder, runtimeName: path.posix.dirname(font.table) }));
+        const copied = (extra.get(platform) ?? []).filter(asset => ![...convertedModels, ...convertedPictures].includes(path.extname(asset.file).toLowerCase()) && !isOfModel(asset));
+        const assets = platformAssets(platform, isBeside(platform), [pictures, models], copied.map(asset => ({ place: path.relative(folder, asset.source).split(path.sep).join("/"), runtimeName: asset.file })));
+        const uses = [...(pictureUses.get(platform) ?? []), ...copied.map(asset => extraUse(platform, asset))];
+
+        for (const { name, message } of assetNameMistakes(assets, isBeside(platform) ? "BesideApp" : "InProgram"))
+        {
+            //A model's own picture is named nowhere, so that one is reported at the platform
+            const use = uses.find(candidate => name === candidate.file || name.startsWith(candidate.file + "."));
+
+            if (use)
+                problems.push({ file: use.markup, line: use.line, column: use.column, severity: "error", message: message });
+            else
+                at(platformElementOffset(document, platform, "ExtraAssets"), "error", message);
+        }
+
+        embedded.set(platform, [...fonts, ...(isBeside(platform) ? [] : assets)]);
+        beside.set(platform, isBeside(platform) ? assets : []);
+    }
+
     const stale = await staleFiles(folder, outputs);
-    const files = { ...await projectFiles(folder, values, [...outputs.keys()], stale, leftOut), embedded: embedded };
+    const files = { ...await projectFiles(folder, values, [...outputs.keys()], stale, leftOut), embedded: embedded, beside: beside };
 
     for (const missing of values.assets.filter(asset => !files.assetFolders.includes(asset)))
         at(elementOffset(document, "Assets"), "warning", "The asset folder " + missing + " doesn't exist, so the build copies nothing from it.");
@@ -832,16 +911,54 @@ function valueMistakes(values: ProjectValues, document: Document): { offset: num
     return mistakes;
 }
 
+//A console's converted pictures and models and the files copied as they are by where they are in the project and how the app finds
+//them. Beside the app a converted one shows by its ending what it is, and RetroFuturaGUI adds that when it looks for it
+function platformAssets(platform: string, isBeside: boolean, converted: readonly ConvertedFiles[], copied: readonly EmbeddedAsset[]): EmbeddedAsset[]
+{
+    const files = converted.flatMap(kind => kind.byPlatform.get(platform) ?? []);
+    return [...files.map(file => ({ place: file.file, runtimeName: file.runtimeFile + (isBeside ? path.extname(file.file) : "") })), ...copied];
+}
+
+//The names that can't be, with why
+function assetNameMistakes(assets: readonly EmbeddedAsset[], place: AssetPlace): { name: string; message: string }[]
+{
+    const mistakes: { name: string; message: string }[] = [];
+    const known = new Map<string, string>();
+
+    for (const { runtimeName: name } of assets)
+    {
+        const mistake = assetNameMistake(name, place);
+        const other = known.get(name.toLowerCase());
+        known.set(name.toLowerCase(), name);
+
+        if (mistake)
+            mistakes.push({ name: name, message: mistake });
+        else if (other && "BesideApp" === place)
+            mistakes.push({ name: name, message: other + " and " + name + " can't both lie beside the app, as not every disc or card tells upper from lower case." });
+    }
+
+    return mistakes;
+}
+
 function elementOffset(document: Document, name: string): number
 {
     const root = document.root;
     return (root && findChild(root, { name: name }))?.start ?? root?.start ?? 0;
 }
 
+//An element in a platform's block, or the block where it has none. index. An entry of its list
+function platformElementOffset(document: Document, platform: string, name: string, index?: number): number
+{
+    const block = document.root && findChild(document.root, { name: platform });
+    const element = block && findChild(block, { name: name });
+    const entry = undefined !== index && "List" === element?.value?.kind ? element.value.items[index] : undefined;
+    return entry?.start ?? element?.start ?? block?.start ?? 0;
+}
+
 //Roux's C++ files and the folders holding its headers, in a fixed order so Project.cmake only changes with them: those
 //in source/generated/ now and those this Generate writes there. The user's files in source/code/ are found by CMake
 //while building.
-async function projectFiles(folder: string, values: ProjectValues, planned: readonly string[], stale: readonly string[], leftOut: ReadonlyMap<string, readonly string[]>): Promise<Omit<ProjectFiles, "embedded">>
+async function projectFiles(folder: string, values: ProjectValues, planned: readonly string[], stale: readonly string[], leftOut: ReadonlyMap<string, readonly string[]>): Promise<Omit<ProjectFiles, "embedded" | "beside">>
 {
     const sources: string[] = [];
     const includeDirectories = ["source", generatedFolder, "source/code"];

@@ -109,6 +109,9 @@ export interface FileProblem
 //What a console's build makes. The program alone (a GameCube's .dol), or with it a disc image or a package for the homebrew store Dolphin Depot
 export type PlatformOutput = "Homebrew" | "DiscImage" | "DolphinDepot";
 
+//Where a console's files lie. Inside its one program. Beside it's on the disc
+export type AssetPlace = "InProgram" | "BesideApp";
+
 //The banner's texts in one language. "" for one that's left out
 export interface BannerText
 {
@@ -218,7 +221,9 @@ export interface PlatformSettings
     compiler: string;
     compilerFlags: string[]; //Names out of the core's compilerFlags, such as "Wall"; only C and C++ use them.
     startWindow?: string; //The platform's own <StartWindow>, in place of the project's, such as a one-screen window on Android
-    output?: PlatformOutput; //GameCube only. Homebrew when missing. A "platform" edit leaves this, banner, disc and depot as they are
+    output?: PlatformOutput; //GameCube only, like all below. Homebrew when missing. A "platform" edit leaves these as they are
+    assetPlace?: AssetPlace; //what the output needs when missing
+    extraAssets?: string[]; //files and folders the C++ opens, relative to the project
     banner?: BannerSettings;
     disc?: DiscSettings;
     depot?: DepotSettings;
@@ -367,7 +372,7 @@ export interface ProjectSnapshot
     folder: string;
     project: SettingsFile<ProjectValues>;
     app?: SettingsFile<AppValues>; //missing while Project.bechaml can't be read, since it names the file.
-    outputs: Record<string, OutputState>; //by platform, for those that make a disc image or a package
+    outputs: Record<string, OutputState>; //by platform, for those that make a disc image or a package, or have something to say about their files
 }
 
 export type ProjectEdit =
@@ -377,6 +382,8 @@ export type ProjectEdit =
     | { key: "allowNonRoyaltyFreeCodecs" | "requireAdministrator"; value: boolean }
     | { key: "platform"; platform: string; value: PlatformSettings }
     | { key: "output"; platform: string; value: PlatformOutput }
+    | { key: "assetPlace"; platform: string; value: AssetPlace | "" } //"" goes back to what the output needs
+    | { key: "extraAssets"; platform: string; value: string[] }
     | { key: "banner"; platform: string; value: BannerSettings }
     | { key: "disc"; platform: string; value: DiscSettings }
     | { key: "depot"; platform: string; value: DepotSettings };

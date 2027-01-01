@@ -6,10 +6,11 @@ import { compareVersions } from "../setup/Version.js";
 import { depotMistake } from "../depot/DepotChecks.js";
 import { bannerMistake } from "../disc/BannerChecks.js";
 import { discMistake } from "../disc/DiscChecks.js";
-import { compilerFlags, discPlatforms, featureNames, languageStandards, outputNames, platformCompilers, platformLanguages, platformNames } from "./Catalog.js";
+import { extraAssetsMistake } from "./AssetPlace.js";
+import { assetPlaces, compilerFlags, discPlatforms, featureNames, languageStandards, outputNames, platformCompilers, platformLanguages, platformNames } from "./Catalog.js";
 import { isDepotSettings, writeDepot } from "./DepotFile.js";
 import { isBannerSettings, isDiscSettings, writeBanner, writeDisc } from "./DiscFile.js";
-import { readOutput, writeOutput } from "./OutputFile.js";
+import { readOutput, writeAssetPlace, writeExtraAssets, writeOutput } from "./OutputFile.js";
 import { duplicate, isStringList, relativePathMistake, ValueReader } from "./Values.js";
 
 export const projectFileName = "Project.bechaml";
@@ -192,6 +193,12 @@ export function projectEditMistake(edit: ProjectEdit): string
             return "";
         case "platform":
             return platformSettingsMistake(edit.platform, edit.value);
+        case "assetPlace":
+        case "extraAssets":
+            if (!discPlatforms.includes(edit.platform))
+                return "Roux places the files for " + discPlatforms.join(", ") + " only, not for " + edit.platform + ".";
+
+            return "extraAssets" === edit.key ? extraAssetsMistake(edit.value) : "";
         case "output":
         case "banner":
         case "disc":
@@ -255,6 +262,12 @@ export function isProjectEdit(edit: unknown): edit is ProjectEdit
     if ("output" === key)
         return outputNames.some(name => name === value);
 
+    if ("assetPlace" === key)
+        return "" === value || assetPlaces.some(name => name === value);
+
+    if ("extraAssets" === key)
+        return isStringList(value);
+
     if ("banner" === key)
         return isBannerSettings(value);
 
@@ -308,6 +321,12 @@ export function editProject(document: Document, edit: ProjectEdit): { text: stri
             break;
         case "output":
             writeOutput(editor, platformPath(edit.platform), edit.value);
+            break;
+        case "assetPlace":
+            writeAssetPlace(editor, platformPath(edit.platform), edit.value);
+            break;
+        case "extraAssets":
+            writeExtraAssets(editor, platformPath(edit.platform), edit.value);
             break;
         case "banner":
             writeBanner(editor, platformPath(edit.platform), edit.value);

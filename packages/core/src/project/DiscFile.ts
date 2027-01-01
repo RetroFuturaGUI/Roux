@@ -86,7 +86,7 @@ export function isDiscSettings(value: unknown): value is DiscSettings
 //Both write what differs from the file and take out what's empty, so the rest keeps its layout and comments
 export function writeBanner(editor: BechamlEditor, block: ElementPath, banner: BannerSettings): void
 {
-    const path: ElementPath = [...block, { name: "Banner", after: ["Language", "Compiler", "CompilerFlags", "Output"] }];
+    const path: ElementPath = [...block, { name: "Banner", after: ["Language", "Compiler", "CompilerFlags", "Output", "AssetPlace", "ExtraAssets"] }];
     const written = banner.texts.filter(text => bannerFields.some(field => text[field.key]));
 
     if (!editor.find(path) && !banner.image && 0 === written.length)
@@ -118,7 +118,7 @@ export function writeBanner(editor: BechamlEditor, block: ElementPath, banner: B
 
 export function writeDisc(editor: BechamlEditor, block: ElementPath, disc: DiscSettings): void
 {
-    const path: ElementPath = [...block, { name: "Disc", after: ["Language", "Compiler", "CompilerFlags", "Output", "Banner"] }];
+    const path: ElementPath = [...block, { name: "Disc", after: ["Language", "Compiler", "CompilerFlags", "Output", "AssetPlace", "ExtraAssets", "Banner"] }];
     editor.ensure(path);
 
     for (const key of idKeys)

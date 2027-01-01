@@ -329,7 +329,16 @@ test("builds for the GameCube with devkitPro's toolchain file, and runs the prog
         assert.ok((await run("run")).lines.find(line => "command" === line.severity)?.text.endsWith(" -e " + path.join(buildFolder, "App.elf")));
 
         gameCube.output = "Homebrew";
-        assert.ok((await run("run")).lines.find(line => "command" === line.severity)?.text.endsWith(" -e " + path.join(buildFolder, "App.elf")));
+        const homebrew = (await run("run")).lines.find(line => "command" === line.severity)?.text ?? "";
+        assert.ok(homebrew.endsWith(" -e " + path.join(buildFolder, "App.elf")) && !homebrew.includes("DefaultISO"));
+
+        //Dolphin gets the files beside the program on a disc
+        mkdirSync(path.join(buildFolder, "Assets"));
+        writeFileSync(path.join(buildFolder, "AppBesideFiles.txt"), "Assets/App.txt\n");
+        const incomplete = await run("run");
+        assert.equal(incomplete.summary, "no files", JSON.stringify(incomplete.lines));
+        writeFileSync(path.join(buildFolder, "Assets", "App.txt"), "com.example.app\n0.1.0\n");
+        assert.ok((await run("run")).lines.find(line => "command" === line.severity)?.text.includes("Dolphin.Core.DefaultISO=" + path.join(user, "Files.iso")));
     }
     finally
     {

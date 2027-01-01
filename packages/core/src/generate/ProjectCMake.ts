@@ -21,9 +21,10 @@ export interface ProjectFiles
     readonly assetFolders: readonly string[]; //The asset folders that exist, in the Project's order.
     readonly leftOut: ReadonlyMap<string, readonly string[]>; //Per platform, the sources of the scenes no window shows there.
     readonly embedded: ReadonlyMap<string, readonly EmbeddedAsset[]>; //Per console, the assets built into its program.
+    readonly beside: ReadonlyMap<string, readonly EmbeddedAsset[]>; //And the files lying beside it
 }
 
-//A folder or a file built into a console's program. Where it is in the project, and the name it, or its files, open under
+//A folder or a file a console's app carries. Where it is in the project, and the name it, or its files, open under
 export interface EmbeddedAsset
 {
     readonly place: string;
@@ -176,7 +177,14 @@ export function projectCMakeText(values: ProjectValues, files: ProjectFiles): st
         ")",
         "",
         ...leftOutLines(files.leftOut),
-        ...embeddedLines(files.embedded),
+        ...assetLines(files.embedded, "ROUX_EMBEDDED_ASSETS",
+        [
+            "# What a console's program carries, its baked fonts always: each folder or file and its name in there."
+        ]),
+        ...assetLines(files.beside, "ROUX_BESIDE_ASSETS",
+        [
+            "# What lies beside the program, on its disc: each file and its name there. A converted one ends with what it became."
+        ]),
         "# Every folder holding headers, so they're included by their names.",
         "set(ROUX_INCLUDE_DIRECTORIES",
         ...files.includeDirectories.map(directory => "    " + projectPath(directory)),
@@ -215,21 +223,20 @@ function leftOutLines(leftOut: ReadonlyMap<string, readonly string[]>): string[]
     ];
 }
 
-//The folders and files a console's program carries, each by its place in the project and its name in the program (rfg_embed_assets)
-function embeddedLines(embedded: ReadonlyMap<string, readonly EmbeddedAsset[]>): string[]
+//A list for each console of its files, each by its place in the project and its name in the app, as rfg_embed_assets and rfg_place_assets take them
+function assetLines(assets: ReadonlyMap<string, readonly EmbeddedAsset[]>, variable: string, description: readonly string[]): string[]
 {
-    const platforms = [...embedded].filter(([, assets]) => 0 < assets.length);
+    const platforms = [...assets].filter(([, assets]) => 0 < assets.length);
 
     if (0 === platforms.length)
         return [];
 
     return [
-        "# A console starts one file, so its baked fonts and its converted pictures and models are built into the program: each folder",
-        "# or file and its name in there.",
+        ...description,
         ...platforms.flatMap(([platform, assets], index) =>
         [
             (0 === index ? "if" : "elseif") + "(ROUX_PLATFORM STREQUAL " + cmakeString(platform) + ")",
-            "    set(ROUX_EMBEDDED_ASSETS",
+            "    set(" + variable,
             ...assets.map(({ place, runtimeName }) => "        " + projectPath(place) + " " + cmakeString(runtimeName)),
             "    )"
         ]),
@@ -341,10 +348,13 @@ export function cmakeRegions(values: ProjectValues, files: ProjectFiles): Region
             description: "Rewritten on every Generate. The asset folders are listed in Project.bechaml.",
             lines:
             [
-                "# A console starts one file, so what it reads is built into that",
+                "# A console's files are built into its program or lie beside it. <AssetPlace> in Project.bechaml decides",
                 "if(NINTENDO_GAMECUBE)",
                 "    include(\"${CMAKE_CURRENT_SOURCE_DIR}/RetroFuturaGUI/cmake/EmbedAssets.cmake\")",
                 "    rfg_embed_assets(" + target + " ${ROUX_EMBEDDED_ASSETS})",
+                "",
+                "    include(\"${CMAKE_CURRENT_SOURCE_DIR}/RetroFuturaGUI/cmake/BesideAssets.cmake\")",
+                "    rfg_place_assets(" + target + " " + cmakeString(identifier) + " " + cmakeString(values.version) + " ${ROUX_BESIDE_ASSETS})",
                 "else()",
                 ...[
                     "# Copied on every build, after the program, so a changed asset or shader arrives even when the program isn't rebuilt.",

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { BannerSettings, DiscSettings, ProjectValues } from "@retrofuturagui/roux-protocol";
-import { buildDiscImage, makesDiscImage } from "../disc/DiscBuild.js";
+import { buildDiscImage, buildFilesDisc, makesDiscImage } from "../disc/DiscBuild.js";
 import { testApploader, testProgram } from "./TestDisc.js";
 import { testPng } from "./TestPng.js";
 
@@ -65,6 +65,51 @@ test("puts a built program on its disc, and writes it again only when something 
         rmSync(file);
         mkdirSync(file);
         assert.match((await make()).problem, /^Can't write .*open in Dolphin/);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("puts the files beside the program on its disc, and on one of their own for Dolphin", async () =>
+{
+    const folder = mkdtempSync(path.join(os.tmpdir(), "roux-disc-"));
+    const file = path.join(folder, "MyApp.iso");
+    const filesDisc = path.join(folder, "dolphin-user", "Files.iso");
+    const make = () => buildDiscImage(folder, folder, project("DiscImage"), "GameCube");
+    const large = Buffer.alloc(3 * 1024 * 1024 + 5); //more than one piece
+
+    try
+    {
+        writeFileSync(path.join(folder, "MyApp.dol"), testProgram());
+        writeFileSync(path.join(folder, "Apploader.img"), testApploader());
+        assert.deepEqual(await buildFilesDisc(folder, "MyApp", filesDisc), { problem: "" }, "the program carries everything");
+        assert.ok(!existsSync(filesDisc));
+
+        for (let index = 0; large.length > index; ++index)
+            large[index] = index % 251;
+
+        mkdirSync(path.join(folder, "Assets", "Ship"), { recursive: true });
+        writeFileSync(path.join(folder, "Assets", "App.txt"), "com.example.myapp\n0.1.0\n");
+        writeFileSync(path.join(folder, "MyAppBesideFiles.txt"), "Assets/App.txt\nAssets/Ship/Ship.obj.plgn\n");
+        assert.match((await make()).problem, /There's no Assets\/Ship\/Ship\.obj\.plgn in .*build the project again/);
+        assert.match((await buildFilesDisc(folder, "MyApp", filesDisc)).problem, /build the project again/);
+
+        writeFileSync(path.join(folder, "Assets", "Ship", "Ship.obj.plgn"), large);
+        writeFileSync(path.join(folder, "Assets", "Stray.txt"), "nobody listed this");
+        assert.deepEqual([(await make()).isWritten, (await make()).isWritten], [true, false]);
+        const image = readFileSync(file);
+        assert.ok(image.includes(large) && image.includes("com.example.myapp\n0.1.0\n") && !image.includes("Stray"));
+
+        large[large.length - 1] = 255;
+        writeFileSync(path.join(folder, "Assets", "Ship", "Ship.obj.plgn"), large);
+        assert.equal((await make()).isWritten, true, "only the last byte differs");
+        assert.ok(readFileSync(file).includes(large));
+        assert.ok(!existsSync(file + ".part"));
+
+        assert.deepEqual(await buildFilesDisc(folder, "MyApp", filesDisc), { file: filesDisc, problem: "" });
+        assert.ok(readFileSync(filesDisc).includes(large));
     }
     finally
     {
