@@ -12,7 +12,7 @@ export interface AudioBytes
 }
 
 //What a reader finds in a file, before the project's build is asked whether it plays it
-export type AudioHeader = Omit<AudioInfo, "plays" | "playNote"> &
+export type AudioHeader = Omit<AudioInfo, "plays" | "playNote" | "consoles" | "isOnlyForConsoles"> &
 {
     isModule: boolean; //a tracker module, played through libopenmpt rather than a codec
     problem: string;   //why the library can't decode it in any build: "Encrypted…". "" when it can

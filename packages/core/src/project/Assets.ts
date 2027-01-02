@@ -3,9 +3,10 @@ import { appendFile, copyFile, mkdir, readdir, readFile, rm, stat, writeFile } f
 import os from "node:os";
 import path from "node:path";
 import type { AssetClash, AssetFile, AssetList, AssetSection, AssetView, AudioInfo, ModelInfo } from "@retrofuturagui/roux-protocol";
-import { audioExtensions, audioVerdict, readAudioHeader, type AudioBuildSettings } from "../audio/AudioFile.js";
+import { audioExtensions, audioVerdict, consoleVerdict, readAudioHeader, type AudioBuildSettings } from "../audio/AudioFile.js";
 import { withFileBytes } from "../audio/AudioTags.js";
 import { InvalidParamsError } from "../JsonRpcServer.js";
+import { gxPlatforms } from "./Catalog.js";
 import { modelExtensions, modelFormats, modelPartExtensions, modelParts, readMeshNames } from "../models/ModelFile.js";
 
 //The Assets tab (Roux plan, section 12): the pictures, audio files and models in the project's asset folders and in
@@ -51,15 +52,21 @@ interface Upload
     received: number;
 }
 
+//Which audio the project's app plays, by how it's built and for which platforms
+export interface AudioSettings extends AudioBuildSettings
+{
+    platforms: readonly string[];
+}
+
 export class AssetSession
 {
     private readonly _folder: string;
     private readonly _assetFolders: () => Promise<readonly string[]>;
-    private readonly _audioSettings: () => Promise<AudioBuildSettings>;
+    private readonly _audioSettings: () => Promise<AudioSettings>;
     private readonly _uploads = new Map<string, Upload>();
 
     //assetFolders: the project's, as Project.bechaml lists them now. audioSettings: how it builds the library, which decides what audio plays
-    constructor(folder: string, assetFolders: () => Promise<readonly string[]>, audioSettings: () => Promise<AudioBuildSettings> = async () => ({ hasTrackerModules: true, allowsNonRoyaltyFreeCodecs: false }))
+    constructor(folder: string, assetFolders: () => Promise<readonly string[]>, audioSettings: () => Promise<AudioSettings> = async () => ({ hasTrackerModules: true, allowsNonRoyaltyFreeCodecs: false, platforms: [] }))
     {
         this._folder = folder;
         this._assetFolders = assetFolders;
@@ -99,7 +106,10 @@ export class AssetSession
         const absolute = await this.listedFile(folder, file, audioExtensions, "an audio file");
         const header = await withFileBytes(absolute, readAudioHeader);
         const { isModule: _isModule, problem: _problem, ...info } = header;
-        return { ...info, ...audioVerdict(header, await this._audioSettings()) };
+        const settings = await this._audioSettings();
+        const consoles = settings.platforms.filter(platform => gxPlatforms.includes(platform)).map(platform => ({ platform: platform, ...consoleVerdict(header, platform) }));
+        const isOnlyForConsoles = 0 < consoles.length && consoles.length === settings.platforms.length;
+        return { ...info, ...(isOnlyForConsoles ? { plays: false, playNote: "" } : audioVerdict(header, settings)), isOnlyForConsoles: isOnlyForConsoles, consoles: consoles };
     }
 
     //The files the model loads besides itself, and its meshes' names where Roux can read them, as markup checks them

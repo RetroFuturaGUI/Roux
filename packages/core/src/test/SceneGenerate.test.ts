@@ -132,6 +132,7 @@ async function testSchema(libraryFolder: string): Promise<Schema>
                 element: "Audio",
                 setters:
                 {
+                    File: [{ call: "OpenAudioFile", params: [{ name: "filePath", type: "std::string_view" }] }],
                     Looping: [{ call: "SetLooping", params: [{ name: "isLooping", type: "bool" }] }],
                     Bands: [{ call: "SetFrequencyBandCount", params: [{ name: "bandCount", type: "uSize" }] }]
                 },
@@ -1677,6 +1678,57 @@ test("converts the pictures a console's scenes name and builds them in, and warn
         writeFileSync(path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml"), scene.replace("Image=Assets.Images.Tile.png ImageFit=\"Repeat\"", "Image=Assets.Images.Logo.png"));
         await generateProject(folder);
         assert.deepEqual(readdirSync(converted), ["Logo.png.gx"], "nothing names the tile any more");
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("copies the MP3s a console's scenes name. Warns about other audio and about audio that fills the program", async () =>
+{
+    const scene = [
+        "<Scene Name=\"MenuScene\">",
+        "    <Audio Name=\"Music\" File=Assets.Audio.Track.mp3/>",
+        "    <Audio Name=\"Jingle\" File=Assets.Audio.Jingle.mp3/>",
+        "    <Audio Name=\"Again\" File=Assets.Audio.Track.mp3/>",
+        "    <Lasagna Name=\"RootLasagna\" Rows=1 Columns=1/>",
+        "</Scene>",
+        ""].join("\n");
+
+    const folder = await windowProject(appWindow.replace("    <Scene Name=\"OtherScene\"/>", ""));
+    const audio = path.join(folder, "Assets", "Audio");
+    const project = path.join(folder, "Project.bechaml");
+    const frame = Buffer.concat([Buffer.from([0xFF, 0xFB, 0x90, 0x00]), Buffer.alloc(413)]);
+    const generate = async () => (await generateProject(folder)).problems.map(problem => [problem.severity, problem.line, problem.message]);
+
+    try
+    {
+        writeFileSync(path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml"), scene);
+        writeFileSync(project, readFileSync(project, "utf8").replace("<Assets>{ }</Assets>", "<Assets>{ \"Assets\" }</Assets>"));
+        mkdirSync(audio, { recursive: true });
+        writeFileSync(path.join(audio, "Track.mp3"), Buffer.concat([frame, frame, frame]));
+        writeFileSync(path.join(audio, "Jingle.mp3"), Buffer.concat([Buffer.from("RIFF\0\0\0\0WAVE", "latin1"), Buffer.alloc(64)]));
+        withPlatforms(folder, ["Windows"]);
+        assert.deepEqual(await generate(), [], "Windows plays both");
+        withPlatforms(folder, ["Windows", "GameCube"]);
+        const warning = ["warning", 3, "Assets/Audio/Jingle.mp3 stays out of the GameCube's app. The GameCube plays only MP3 files so far, and this file holds WAV. Save it as an MP3 to hear it there."];
+        const listed = "        \"${PROJECT_SOURCE_DIR}/Assets/Audio/Track.mp3\" \"Assets/Audio/Track.mp3\"\n    )\n";
+        assert.deepEqual(await generate(), [warning], "told by its contents, not its name");
+        assert.ok(read(folder, "source/generated/Project.cmake").includes("    set(ROUX_EMBEDDED_ASSETS\n" + listed), "once, and as it is");
+
+        //The other file is noticed once it's an MP3
+        assert.equal(await generateNeed(folder), "unchanged");
+        writeFileSync(path.join(audio, "Jingle.mp3"), Buffer.concat([frame, frame]));
+        assert.equal(await generateNeed(folder), "changed");
+        assert.deepEqual(await generate(), []);
+
+        //In the program it takes memory beside the app it doesn't
+        writeFileSync(path.join(audio, "Track.mp3"), Buffer.concat([frame, frame, Buffer.alloc(7 * 1024 * 1024)]));
+        assert.deepEqual(await generate(), [["warning", 4, "The GameCube's audio takes 7.0 MB of its memory, which holds the whole program too. Beside the app (<AssetPlace>), audio is read a little at a time instead."]]);
+        writeFileSync(project, readFileSync(project, "utf8").replace("</Platforms>\n", "</Platforms>\n    <GameCube>\n        <Language Name=\"C++\" Standard=\"23\"/>\n        <Compiler>\"devkitPPC\"</Compiler>\n        <AssetPlace>\"BesideApp\"</AssetPlace>\n        <ExtraAssets>{ \"Assets/Audio\" }</ExtraAssets>\n    </GameCube>\n"));
+        assert.deepEqual(await generate(), [], "<ExtraAssets> may list them too");
+        assert.ok(read(folder, "source/generated/Project.cmake").includes("    set(ROUX_BESIDE_ASSETS\n        \"${PROJECT_SOURCE_DIR}/Assets/Audio/Jingle.mp3\" \"Assets/Audio/Jingle.mp3\"\n" + listed));
     }
     finally
     {

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AssetPlace, ProjectEdit, ProjectValues } from "@retrofuturagui/roux-protocol";
+import { embedAudio, isAudio } from "../audio/EmbeddedAudio.js";
 import { findChild } from "../bechaml/Editor.js";
 import { LineMap } from "../bechaml/LineMap.js";
 import { parseBechaml } from "../bechaml/Parser.js";
@@ -74,6 +75,7 @@ const generatorRevision = 10;
 //What a console's GPU reads only once it's converted. The other files of <ExtraAssets> are copied as they are
 const convertedPictures = [".png", ".jpg", ".jpeg"];
 const convertedModels = [".obj"];
+const largeTotal = 6 * 1024 * 1024; //a quarter of the GameCube's memory
 
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -100,7 +102,7 @@ export async function generateNeed(folder: string): Promise<GenerateNeed>
 
 //The inputs' hashes as Generate keeps them: the fixed ones, every .bechaml file in source/code/ and the .hpp and .cpp
 //next to each, since Roux looks into those for slots. For a bitmap platform also App Settings and the baked fonts' tables,
-//and the pictures and models converted for a console by their files with the converted ones. With models also the sources of
+//and the pictures and models converted for a console by their files with the converted ones, and the audio it gets. With models also the sources of
 //Polygonomicon, as RetroFuturaGUI reads only what its own version of it wrote. The files <ExtraAssets> brings by their names
 //alone, as one that's only copied needs no Generate when it changes
 async function inputsText(folder: string, pictures: Readonly<Record<string, string>>): Promise<string>
@@ -123,7 +125,7 @@ async function inputsText(folder: string, pictures: Readonly<Record<string, stri
     return JSON.stringify({ revision: generatorRevision, pictures: pictures, extraAssets: await extraAssetInputs(folder), files: hashes }, undefined, 4) + "\n";
 }
 
-//The pictures and models the last Generate converted. None when it wrote nothing that can be read
+//The pictures and models the last Generate converted, and the audio it looked at. None when it wrote nothing that can be read
 function rememberedPictures(remembered: string | null | undefined): Readonly<Record<string, string>>
 {
     try
@@ -779,22 +781,26 @@ export async function generateProject(folder: string, findLicense?: FindLicense,
     ]] as const));
 
     //A model brings its own pictures, so a folder with both doesn't bring them a second time
-    const models = await embedModels(folder, usesWith(convertedModels, () => false), convertModel);
+    const modelUses = usesWith(convertedModels, () => false);
+    const models = await embedModels(folder, modelUses, convertModel);
     const isOfModel = (asset: ExtraAsset) => !asset.isNamed && path.relative(folder, asset.source).split(path.sep).join("/") in models.sources;
     const pictureUses = usesWith(convertedPictures, isOfModel);
     const isBeside = (platform: string) => "BesideApp" === assetPlaceOf(values.platformSettings[platform]);
-    const pictures = await embedPictures(folder, pictureUses, new Map([...models.sizes].filter(([platform]) => !isBeside(platform))));
-    problems.push(...models.problems, ...pictures.problems);
+    const pictures = await embedPictures(folder, pictureUses);
+    const audio = await embedAudio(folder, namedFiles);
+    problems.push(...models.problems, ...pictures.problems, ...audio.problems);
 
     const embedded = new Map<string, readonly EmbeddedAsset[]>();
     const beside = new Map<string, readonly EmbeddedAsset[]>();
 
-    for (const platform of new Set([...bitmapFonts.keys(), ...pictures.byPlatform.keys(), ...models.byPlatform.keys(), ...extra.keys()]))
+    for (const platform of new Set([...bitmapFonts.keys(), ...pictures.byPlatform.keys(), ...models.byPlatform.keys(), ...audio.byPlatform.keys(), ...extra.keys()]))
     {
         const fonts = (bitmapFonts.get(platform) ?? []).map(font => ({ place: font.folder, runtimeName: path.posix.dirname(font.table) }));
         const copied = (extra.get(platform) ?? []).filter(asset => ![...convertedModels, ...convertedPictures].includes(path.extname(asset.file).toLowerCase()) && !isOfModel(asset));
-        const assets = platformAssets(platform, isBeside(platform), [pictures, models], copied.map(asset => ({ place: path.relative(folder, asset.source).split(path.sep).join("/"), runtimeName: asset.file })));
-        const uses = [...(pictureUses.get(platform) ?? []), ...copied.map(asset => extraUse(platform, asset))];
+        const named = (audio.byPlatform.get(platform) ?? []).filter(file => !copied.some(asset => file.runtimeName === asset.file)); //<ExtraAssets> may list it too
+        const assets = platformAssets(platform, isBeside(platform), [pictures, models], [...copied.map(asset => ({ place: path.relative(folder, asset.source).split(path.sep).join("/"), runtimeName: asset.file })), ...named]);
+        const extraUses = copied.map(asset => extraUse(platform, asset));
+        const uses = [...(pictureUses.get(platform) ?? []), ...extraUses];
 
         for (const { name, message } of assetNameMistakes(assets, isBeside(platform) ? "BesideApp" : "InProgram"))
         {
@@ -805,6 +811,21 @@ export async function generateProject(folder: string, findLicense?: FindLicense,
                 problems.push({ file: use.markup, line: use.line, column: use.column, severity: "error", message: message });
             else
                 at(platformElementOffset(document, platform, "ExtraAssets"), "error", message);
+        }
+
+        if (!isBeside(platform))
+        {
+            const audioFiles = [...copied.map(asset => asset.source).filter(isAudio), ...named.map(file => path.join(folder, ...file.place.split("/")))];
+            const audioSizes = await Promise.all(audioFiles.map(async file => (await stat(file)).size));
+            const problem = memoryProblem(platform,
+            [
+                { name: "pictures", size: pictures.sizes.get(platform) ?? 0, use: pictureUses.get(platform)?.filter(use => "Texture" === use.kind).at(-1) },
+                { name: "models", size: models.sizes.get(platform) ?? 0, use: modelUses.get(platform)?.filter(use => "Model" === use.kind).at(-1) },
+                { name: "audio", size: audioSizes.reduce((sum, size) => sum + size, 0), use: [...(namedFiles.get(platform) ?? []), ...extraUses].filter(use => isAudio(use.file)).at(-1) }
+            ]);
+
+            if (problem)
+                problems.push(problem);
         }
 
         embedded.set(platform, [...fonts, ...(isBeside(platform) ? [] : assets)]);
@@ -864,7 +885,7 @@ export async function generateProject(folder: string, findLicense?: FindLicense,
 
     //Kept after the writes, so it holds CMakeLists.txt as Roux left it. It isn't reported: it's Roux's own bookkeeping.
     const inputsFile = path.join(folder, ...inputsPath.split("/"));
-    const inputs = await inputsText(folder, { ...models.sources, ...pictures.sources });
+    const inputs = await inputsText(folder, { ...audio.sources, ...models.sources, ...pictures.sources });
 
     if (inputs !== await readText(inputsFile))
         await writeFile(inputsFile, inputs, "utf8");
@@ -917,6 +938,22 @@ function platformAssets(platform: string, isBeside: boolean, converted: readonly
 {
     const files = converted.flatMap(kind => kind.byPlatform.get(platform) ?? []);
     return [...files.map(file => ({ place: file.file, runtimeName: file.runtimeFile + (isBeside ? path.extname(file.file) : "") })), ...copied];
+}
+
+//What a console's program carries when that takes much of its memory. Reported where the last file of the largest kind is named
+function memoryProblem(platform: string, kinds: readonly { name: string; size: number; use: FileUse | undefined }[]): GenerateProblem | undefined
+{
+    const carried = kinds.filter(kind => 0 < kind.size);
+    const total = carried.reduce((sum, kind) => sum + kind.size, 0);
+    const use = [...carried].sort((left, right) => right.size - left.size).find(kind => kind.use)?.use;
+
+    if (largeTotal >= total || !use)
+        return undefined;
+
+    const names = carried.map(kind => kind.name);
+    const listed = 1 < names.length ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0];
+    const advice = names.includes("audio") ? "Beside the app (<AssetPlace>), audio is read a little at a time instead." : "Smaller ones, or fewer, leave more to the app.";
+    return { file: use.markup, line: use.line, column: use.column, severity: "warning", message: "The " + platform + "'s " + listed + ("audio" === listed ? " takes " : " take ") + (total / 1024 / 1024).toFixed(1) + " MB of its memory, which holds the whole program too. " + advice };
 }
 
 //The names that can't be, with why

@@ -528,6 +528,14 @@ export interface AudioLoopPoints
     source: string; //where it was found: "WAV smpl chunk", "LOOPSTART/LOOPLENGTH tags"
 }
 
+//Whether a console plays an audio file
+export interface AudioConsole
+{
+    platform: string;
+    plays: boolean;
+    playNote: string;
+}
+
 //What an audio file says about itself, read from its headers by Roux
 export interface AudioInfo
 {
@@ -548,6 +556,8 @@ export interface AudioInfo
     details: { name: string; value: string }[]; //what only this format carries: "Encoder", "LAME3.100"
     plays: boolean;        //whether the project's build plays it
     playNote: string;      //why not, or what it takes: "AAC needs a patent licence…"
+    consoles: AudioConsole[]; //the same for each console of the project, which play fewer formats
+    isOnlyForConsoles: boolean; //then plays says nothing
     previewType: string;   //the MIME type a page may play it as, "" when no browser does (ADX, a tracker module)
 }
 

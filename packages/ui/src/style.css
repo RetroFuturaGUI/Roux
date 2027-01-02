@@ -1542,6 +1542,8 @@ fieldset > button.add
 
 .font-badge
 {
+    display: inline-block; /* A line breaks before a badge, never in it */
+    white-space: nowrap;
     margin-left: 8px;
     padding: 0 6px;
     border: 1px solid var(--roux-accent-border);

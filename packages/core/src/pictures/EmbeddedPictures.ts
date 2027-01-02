@@ -14,11 +14,9 @@ export const embeddedPicturesFolder = "source/generated/Pictures";
 
 //Raised whenever the same picture is converted to something else
 const conversionRevision = 2;
-const largeTotal = 6 * 1024 * 1024; //a quarter of the GameCube's memory
 
-//uses. Per platform as the files named by the markup it shows. programSizes. The memory the models take there already, only for the
-//platforms whose program carries the files
-export async function embedPictures(folder: string, uses: ReadonlyMap<string, readonly FileUse[]>, programSizes: ReadonlyMap<string, number>): Promise<ConvertedFiles>
+//uses. Per platform as the files named by the markup it shows
+export async function embedPictures(folder: string, uses: ReadonlyMap<string, readonly FileUse[]>): Promise<ConvertedFiles>
 {
     const problems: GenerateProblem[] = [];
     const converted = new Map<string, Buffer>();
@@ -35,10 +33,9 @@ export async function embedPictures(folder: string, uses: ReadonlyMap<string, re
 
     for (const platform of gxPlatforms)
     {
-        const named = uses.get(platform) ?? [];
         const pictures = new Map<string, ConvertedFile>();
 
-        for (const use of named)
+        for (const use of uses.get(platform) ?? [])
         {
             if ("Svg" === use.kind)
                 warn(use, "The " + platform + " doesn't show SVGs, so " + use.file + " stays out there. Name a PNG or JPEG for it in <if TargetPlatform is \"" + platform + "\"> … <endif>, and this one in the <else>!");
@@ -67,13 +64,7 @@ export async function embedPictures(folder: string, uses: ReadonlyMap<string, re
             sources[path.relative(folder, use.source).split(path.sep).join("/")] = picture.file;
         }
 
-        const total = [...pictures.keys()].reduce((sum, name) => sum + (sizes.get(name) ?? 0), 0);
-        const wholeTotal = total + (programSizes.get(platform) ?? 0);
-        const last = named.at(-1);
-        totals.set(platform, total);
-
-        if (programSizes.has(platform) && largeTotal < wholeTotal && last)
-            warn(last, "The " + platform + "'s pictures " + (total < wholeTotal ? "and models " : "") + "take " + (wholeTotal / 1024 / 1024).toFixed(1) + " MB of its memory, which holds the whole program too. Smaller ones, or fewer, leave more to the app.");
+        totals.set(platform, [...pictures.keys()].reduce((sum, name) => sum + (sizes.get(name) ?? 0), 0));
 
         if (0 < pictures.size)
             byPlatform.set(platform, [...pictures.values()].sort((left, right) => left.runtimeFile < right.runtimeFile ? -1 : 1));

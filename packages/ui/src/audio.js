@@ -174,9 +174,12 @@ function showAudioInfo(row, info)
     name.querySelector(".font-detail").textContent = known.filter(Boolean).join(" · ");
     name.querySelectorAll(".font-badge").forEach(badge => badge.remove());
 
-    const verdict = fontBadge(info.plays ? "Plays in the app" : "Won't play in the app", info.plays ? "license-free" : "license-unclear");
-    verdict.title = info.playNote || "The project's build decodes " + (info.codec || info.format) + ".";
-    name.append(verdict);
+    for (const verdict of audioVerdicts(info))
+    {
+        const badge = fontBadge((verdict.plays ? "Plays " : "Won't play ") + verdict.place, verdict.plays ? "license-free" : "license-unclear");
+        badge.title = verdict.playNote || "The project's build decodes " + (info.codec || info.format) + ".";
+        name.append(badge);
+    }
 
     if (info.loop)
     {
@@ -189,8 +192,10 @@ function showAudioInfo(row, info)
     tags.textContent = [[info.title, info.artist].filter(Boolean).join(" – "), info.album].filter(Boolean).join(" · ");
     tags.hidden = !tags.textContent;
 
-    if (info.playNote)
-        showAudioNote(row, info.playNote, info.plays);
+    const notes = audioVerdicts(info).filter(verdict => verdict.playNote);
+
+    if (notes.length)
+        showAudioNote(row, notes.map(verdict => verdict.playNote).join(" "), notes.every(verdict => verdict.plays));
 
     if (info.cover)
     {
@@ -210,6 +215,12 @@ function showAudioInfo(row, info)
     const isTooBig = audioPlayBytes < Number(row.dataset.size);
     play.disabled = !canPlay || isTooBig;
     play.title = isTooBig ? "Too big to send to the page to play." : canPlay ? "Plays it here, as the page's browser decodes it." : "This page's browser can't play " + (info.codec || info.format || "it") + ".";
+}
+
+//Where it plays. Consoles play fewer formats, so each has its own
+function audioVerdicts(info)
+{
+    return [...(info.isOnlyForConsoles ? [] : [{ place: "in the app", plays: info.plays, playNote: info.playNote }]), ...info.consoles.map(console => ({ place: "on the " + console.platform, plays: console.plays, playNote: console.playNote }))];
 }
 
 function showAudioNote(row, text, isOk)
@@ -238,7 +249,7 @@ function audioDetails(info)
         ["Title", info.title],
         ["Artist", info.artist],
         ["Album", info.album],
-        ["In the app", info.playNote || (info.plays ? "Plays." : "")],
+        ...audioVerdicts(info).map(verdict => [verdict.place[0].toUpperCase() + verdict.place.slice(1), verdict.playNote || (verdict.plays ? "Plays." : "")]),
         ...info.details.map(detail => [detail.name, detail.value])
     ];
 

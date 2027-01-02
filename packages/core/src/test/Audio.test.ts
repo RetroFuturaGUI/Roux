@@ -467,7 +467,7 @@ test("the audio view lists audio files, reads one and sends it in pieces, and ta
         writeFileSync(path.join(folder, "Assets", "Images", "Logo.png"), Buffer.from([137, 80, 78, 71]));
         mkdirSync(path.join(folder, "RetroFuturaGUI", "Resources", "Audio"), { recursive: true });
         writeFileSync(path.join(folder, "RetroFuturaGUI", "Resources", "Audio", "Click.wav"), "");
-        const session = new AssetSession(folder, async () => ["Assets"], async () => royaltyFreeOnly);
+        const session = new AssetSession(folder, async () => ["Assets"], async () => ({ ...royaltyFreeOnly, platforms: ["Windows"] }));
 
         const list = await session.list("audio");
         assert.equal(list.destination, "Assets/Audio");
@@ -478,7 +478,13 @@ test("the audio view lists audio files, reads one and sends it in pieces, and ta
         assert.equal(info.format, "Opus");
         assert.equal(info.seconds, 2);
         assert.equal(info.plays, true);
+        assert.deepEqual([info.isOnlyForConsoles, info.consoles], [false, []]);
         assert.ok(!("isModule" in info) && !("problem" in info), "the page gets the verdict, not the reader's own fields");
+
+        //A console plays MP3 only, whatever the computers play
+        const onConsole = new AssetSession(folder, async () => ["Assets"], async () => ({ ...royaltyFreeOnly, platforms: ["Windows", "GameCube"] }));
+        const both = await onConsole.audioInfo("Assets", "Audio/Theme.ogg");
+        assert.deepEqual([both.plays, both.isOnlyForConsoles, both.consoles], [true, false, [{ platform: "GameCube", plays: false, playNote: "The GameCube plays only MP3 files so far, and this file holds Opus. Save it as an MP3 to hear it there." }]]);
 
         const piece = await session.read("Assets", "Audio/Theme.ogg", 0);
         assert.equal(piece.size, opus.length);

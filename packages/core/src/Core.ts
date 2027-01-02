@@ -65,7 +65,7 @@ export class Core
             const audioSettings = async () =>
             {
                 const values = (await project.load()).project.values;
-                return { hasTrackerModules: values ? values.features.includes("TrackerModules") : true, allowsNonRoyaltyFreeCodecs: values?.allowNonRoyaltyFreeCodecs ?? false };
+                return { hasTrackerModules: values ? values.features.includes("TrackerModules") : true, allowsNonRoyaltyFreeCodecs: values?.allowNonRoyaltyFreeCodecs ?? false, platforms: values?.platforms ?? [] };
             };
             this._assets = new AssetSession(options.projectFolder, assetFolders, audioSettings);
             const installed = new InstalledFonts(environment, options.rouxFolder ?? rouxFolder, options.projectFolder, async () => this._setup.chosenTools(await this.setupContext(), ["CMake", "Ninja", "Compiler"]),

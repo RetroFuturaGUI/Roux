@@ -148,6 +148,16 @@ export function audioVerdict(header: AudioHeader, settings: AudioBuildSettings):
     };
 }
 
+//The same for a console, where RetroFuturaGUI decodes MP3 and nothing else so far
+export function consoleVerdict(header: AudioHeader, platform: string): Pick<AudioInfo, "plays" | "playNote">
+{
+    if ("MP3" === header.format && !header.problem)
+        return { plays: true, playNote: "" };
+
+    const reason = !header.format ? ", and this file isn't one" : "MP3" === header.format ? ", and this one can't be read" : ", and this file holds " + header.format;
+    return { plays: false, playNote: "The " + platform + " plays only MP3 files so far" + reason + ". Save it as an MP3 to hear it there." };
+}
+
 //Walks a RIFF, AIFF or CAF file's chunks from the offset: each one's id and where its body lies. A body over
 //maximumChunkBytes is read only that far, the audio's own chunk isn't read at all
 async function* chunks(bytes: AudioBytes, offset: number, isBigEndian: boolean, audioChunk: string): AsyncGenerator<{ id: string; size: number; body: Buffer }>
