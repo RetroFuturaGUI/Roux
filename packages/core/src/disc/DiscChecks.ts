@@ -1,7 +1,9 @@
 //What a project says about its disc, checked (.bechaml/Plan.md 3.4). Whatever can't be right is refused by the Project
 //tab as an edit. What is still missing, or doesn't fit the disc, becomes a note, so the tab can show it and be used to fix it
 import type { BannerSettings, OutputNote, DiscSettings } from "@retrofuturagui/roux-protocol";
+import { extraAssetsMistake } from "../project/AssetPlace.js";
 import { bannerNotes, type Mistake } from "./BannerChecks.js";
+import { discEdges } from "./DiscLayout.js";
 import { consoleRegions, consolesOf, customRegions, discSystems, officialRegions, useOfGameCode, type ConsoleRegion } from "./GameIds.js";
 
 //The console the disc is made for: the one the project names, else its region letter's
@@ -42,6 +44,14 @@ function mistakesOf(disc: DiscSettings): Mistake[]
         if (!Number.isInteger(value) || 0 > value || 255 < value)
             wrong(field, field + " is a whole number from 0 to 255.");
     }
+
+    if (disc.edge && !discEdges.some(edge => edge === disc.edge))
+        wrong("Edge", "A disc has no edge " + disc.edge + ". They are " + discEdges.join(" and ") + ".");
+
+    const listMistake = extraAssetsMistake(disc.layout);
+
+    if (listMistake)
+        wrong("Layout", listMistake);
 
     return mistakes;
 }

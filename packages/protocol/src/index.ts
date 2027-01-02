@@ -140,6 +140,8 @@ export interface DiscSettings
     consoleRegion: string; //"Japan", "America" or "Europe"; the region letter's when not set
     number: number;
     version: number;
+    edge: string; //where the files beside the program lie. "Inner" or "Outer". "Inner" when not set
+    layout: string[]; //files and folders for the fast end, the first one furthest out. Relative to the project
 }
 
 //What the store shows and where it finds the app (.bechaml plan 3.5). "" or no items for what isn't set

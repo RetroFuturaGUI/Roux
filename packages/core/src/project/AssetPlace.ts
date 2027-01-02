@@ -29,7 +29,7 @@ export function assetPlaceOf(settings: Pick<PlatformSettings, "output" | "assetP
     return settings?.assetPlace ?? ("DiscImage" === settings?.output || "DolphinDepot" === settings?.output ? "BesideApp" : "InProgram");
 }
 
-//Empty when <ExtraAssets> may be written, else why it can't
+//Empty when <ExtraAssets>, or a disc's <Layout> may be written. Else why it can't
 export function extraAssetsMistake(names: readonly string[]): string
 {
     for (const name of names)
@@ -47,21 +47,24 @@ export function extraAssetsMistake(names: readonly string[]): string
 //What's to say about the two settings. Generate also checks the name of every file
 export async function assetNotes(settings: PlatformSettings | undefined, folder: string, assetFolders: readonly string[]): Promise<OutputNote[]>
 {
-    const notes: OutputNote[] = [];
     const names = settings?.extraAssets ?? [];
     const mistake = extraAssetsMistake(names);
+    return mistake ? [{ severity: "error", field: "ExtraAssets", text: mistake }] : assetPathNotes("ExtraAssets", names, folder, assetFolders);
+}
 
-    if (mistake)
-        return [{ severity: "error", field: "ExtraAssets", text: mistake }];
+//The listed files and folders that aren't there, or that the app couldn't open
+export async function assetPathNotes(field: string, names: readonly string[], folder: string, assetFolders: readonly string[]): Promise<OutputNote[]>
+{
+    const notes: OutputNote[] = [];
 
     for (const name of names)
     {
         const isThere = undefined !== await stat(path.join(folder, ...name.split("/"))).catch(() => undefined);
 
         if (!isThere)
-            notes.push({ severity: "error", field: "ExtraAssets", text: "There's no " + name + " in the project." });
+            notes.push({ severity: "error", field: field, text: "There's no " + name + " in the project." });
         else if (undefined === runtimeName(name, assetFolders))
-            notes.push({ severity: "error", field: "ExtraAssets", text: name + " lies outside the asset folders (" + (assetFolders.join(", ") || "none yet") + "), so the app has no name to open it by. Move it into one, or add its folder to <Assets>." });
+            notes.push({ severity: "error", field: field, text: name + " lies outside the asset folders (" + (assetFolders.join(", ") || "none yet") + "), so the app has no name to open it by. Move it into one, or add its folder to <Assets>." });
     }
 
     return notes;
@@ -117,7 +120,7 @@ export function assetNameMistake(name: string, place: AssetPlace): string
 }
 
 //A project's path as the built app finds it. undefined outside of the asset folders
-function runtimeName(name: string, assetFolders: readonly string[]): string | undefined
+export function runtimeName(name: string, assetFolders: readonly string[]): string | undefined
 {
     for (const [folder, runtimeFolder] of [...assetFolders.map(asset => [asset, "Assets"] as const), [libraryFolder, "Resources"] as const])
     {

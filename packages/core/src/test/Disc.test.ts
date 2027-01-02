@@ -7,6 +7,7 @@ import type { BannerSettings, DiscSettings } from "@retrofuturagui/roux-protocol
 import { parseBechaml } from "../bechaml/Parser.js";
 import { bannerMistake, bannerTexts } from "../disc/BannerChecks.js";
 import { consoleOf, discMistake, discNotes } from "../disc/DiscChecks.js";
+import { layoutNotes } from "../disc/DiscLayout.js";
 import { discCatalog } from "../disc/DiscCatalog.js";
 import { encodeDiscText } from "../disc/DiscText.js";
 import { generateProject } from "../generate/Generator.js";
@@ -85,7 +86,7 @@ const planBlock = [
 const projectWith = (block: string) => "<Project>\n    <Name>\"MyApp\"</Name>\n    <Platforms>{ \"GameCube\" }</Platforms>\n" + block + "\n</Project>\n";
 const noText = { shortName: "", longName: "", shortMaker: "", longMaker: "", description: "" };
 
-const planDisc: DiscSettings = { system: "G", game: "Ma", region: "p", publisher: "my", consoleRegion: "Europe", number: 0, version: 0 };
+const planDisc: DiscSettings = { system: "G", game: "Ma", region: "p", publisher: "my", consoleRegion: "Europe", number: 0, version: 0, edge: "", layout: [] };
 
 const planBanner: BannerSettings =
 {
@@ -120,6 +121,54 @@ test("reads the plan's <Output>, <Banner> and <Disc>, and writes them back uncha
     //Without the elements the block reads as it always did
     const plain = readProject(parseBechaml(projectWith("    <GameCube>\n        <Compiler>\"devkitPPC\"</Compiler>\n    </GameCube>"))).values.platformSettings.GameCube;
     assert.ok(plain && !("output" in plain) && !("banner" in plain) && !("disc" in plain));
+});
+
+test("reads and writes a disc's <Layout>, and says what's wrong with it", async () =>
+{
+    const element = "<Disc Game=\"q9\" Region=\"p\" Publisher=\"my\">\n            <Layout Edge=\"Outer\">\n            {\n                \"Assets/Ship\", <!-- the largest -->\n                \"Assets/Theme.mp3\"\n            }\n            </Layout>\n        </Disc>";
+    const source = projectWith(planBlock.replace(/<Disc .*\/>/, element));
+    const discOf = (text: string) => readProject(parseBechaml(text)).values.platformSettings.GameCube?.disc as DiscSettings;
+    const disc = discOf(source);
+    assert.deepEqual([disc.edge, disc.layout], ["Outer", ["Assets/Ship", "Assets/Theme.mp3"]]);
+    assert.deepEqual(readProject(parseBechaml(source)).problems, []);
+
+    const edited = (text: string, change: Partial<DiscSettings>) =>
+    {
+        const result = editProject(parseBechaml(text), { key: "disc", platform: "GameCube", value: { ...discOf(text), ...change } });
+        assert.ok("text" in result, "message" in result ? result.message : "");
+        assert.deepEqual(discOf(result.text), { ...discOf(text), ...change });
+        return result.text;
+    };
+
+    assert.equal(edited(source, { game: "q8" }), source.replace("q9", "q8"), "the list keeps its lines and comments");
+    assert.equal(edited(source, { edge: "" }), source.replace(" Edge=\"Outer\"", ""));
+    assert.match(edited(source, { layout: [] }), /<Layout Edge="Outer">\s*{ }\s*<\/Layout>/);
+    assert.ok(!edited(source, { edge: "", layout: [] }).includes("Layout"));
+    const plain = projectWith(planBlock);
+    assert.ok(edited(plain, { edge: "Outer" }).includes("<Layout Edge=\"Outer\"/>"));
+    assert.ok(edited(plain, { layout: ["Assets/Ship"] }).includes("<Layout>{ \"Assets/Ship\" }</Layout>"));
+
+    assert.match(discMistake({ ...planDisc, edge: "Middle" }), /no edge Middle\. They are Inner and Outer/);
+    assert.match(discMistake({ ...planDisc, layout: ["Assets/../Secrets"] }), /without \. or \.\./);
+    assert.match(discMistake({ ...planDisc, layout: ["Assets", "Assets"] }), /listed twice/);
+    assert.deepEqual([["Assets"], "Assets", [1]].map(layout => isProjectEdit({ key: "disc", platform: "GameCube", value: { ...planDisc, layout: layout } })), [true, false, false]);
+
+    const folder = mkdtempSync(path.join(os.tmpdir(), "roux-layout-"));
+
+    try
+    {
+        mkdirSync(path.join(folder, "Assets"));
+        writeFileSync(path.join(folder, "Notes.txt"), "");
+        const notes = async (change: Partial<DiscSettings>, assetPlace: "BesideApp" | "InProgram" = "BesideApp") => (await layoutNotes({ language: "C++", standard: "23", compiler: "devkitPPC", compilerFlags: [], output: "DiscImage", assetPlace: assetPlace, disc: { ...freeDisc, ...change } }, folder, ["Assets"])).map(note => note.severity + " " + note.field + ": " + note.text.slice(0, 40));
+        assert.deepEqual(await notes({ edge: "Outer", layout: ["Assets"] }), []);
+        assert.deepEqual(await notes({ layout: ["Assets/Gone", "Notes.txt"] }), ["error Layout: There's no Assets/Gone in the project.", "error Layout: Notes.txt lies outside the asset folders"]);
+        assert.deepEqual(await notes({ edge: "Outer" }, "InProgram"), ["warning Edge: The app's files are inside the program, "]);
+        assert.deepEqual(await notes({}, "InProgram"), []);
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
 });
 
 test("changes only what an edit changes, and takes out what it empties", () =>
@@ -212,7 +261,7 @@ test("reports what a block can't have", () =>
     [
         "There's no output Iso. They are Homebrew, DiscImage, DolphinDepot.",
         "<Disc> has no attribute Gmae. It knows System, Game, Region, Publisher, ConsoleRegion, Number, Version.",
-        "<Disc> has no element Baner.",
+        "<Disc> has no element Baner. It knows Layout.",
         "Region is a string, such as \"p\".",
         "Number is a whole number, such as 0."
     ]);

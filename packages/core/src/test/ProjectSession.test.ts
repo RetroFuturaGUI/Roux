@@ -113,7 +113,7 @@ test("says how a disc image stands, and notices its picture change", { timeout: 
     const folder = temporaryFolder();
     const changes: ProjectSnapshot[] = [];
     const session = new ProjectSession(folder, "GameCube", snapshot => changes.push(snapshot));
-    const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0 };
+    const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0, edge: "", layout: [] };
     const severities = (snapshot: ProjectSnapshot | undefined) => snapshot?.outputs.GameCube?.notes.map(note => note.severity + " " + note.field);
 
     const picture = testPng(96, 32, x => [x, 0, 0, 255]);

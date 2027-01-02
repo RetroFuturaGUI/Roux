@@ -2,13 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DiscSettings } from "@retrofuturagui/roux-protocol";
 import { makeBanner, rgb5a3 } from "../disc/Banner.js";
-import { makeDiscImage, makeFilesImage, type DiscContents, type DiscImage } from "../disc/DiscImage.js";
+import { makeDiscImage, makeFilesImage, discSize, type DiscContents, type DiscImage } from "../disc/DiscImage.js";
 import { readPng } from "../disc/PngImage.js";
 import { testApploader as apploader, testProgram as program } from "./TestDisc.js";
 import { testPng } from "./TestPng.js";
 
 const noText = { shortName: "", longName: "", shortMaker: "", longMaker: "", description: "" };
-const disc: DiscSettings = { system: "", game: "Ma", region: "p", publisher: "my", consoleRegion: "", number: 1, version: 2 };
+const disc: DiscSettings = { system: "", game: "Ma", region: "p", publisher: "my", consoleRegion: "", number: 1, version: 2, edge: "", layout: [] };
 
 const contents = (change: Partial<DiscContents> = {}): DiscContents => ({ disc: disc, title: "MyApp", program: program(), apploader: apploader(), banner: makeBanner(undefined, "Europe", undefined, "MyApp", []), files: [], ...change });
 
@@ -197,6 +197,43 @@ test("keeps the files beside the app in their folders", () =>
     assert.match("problem" in big ? big.problem : "", /too big for a disc by 1 MB\. It holds 1392 MB/);
     const many = makeFilesImage("MyApp", Array.from({ length: 20000 }, (_, index) => named("Assets/A file with a longer name " + index)));
     assert.match("problem" in many ? many.problem : "", /too many files for a disc/);
+});
+
+test("places the files in their order, behind the program or up to the disc's outer edge", () =>
+{
+    const files = ["Assets/App.txt", "Resources/BG.gx", "Assets/Ship/Ship.plgn", "Resources/Logo.gx", "Assets/Ship/Hull.gx"].map((name, index) => ({ name: name, contents: { file: name, size: 1000 * (index + 1) } }));
+    const placed = (edge: string, given: DiscContents["files"] = files) =>
+    {
+        const made = makeDiscImage(contents({ disc: { ...disc, edge: edge }, files: given }));
+        assert.ok("image" in made, "problem" in made ? made.problem : "");
+        const parts = made.image.parts.slice(3); //behind the header, the apploader and the program
+        const table = parts[0]?.contents;
+        assert.ok(table instanceof Uint8Array);
+        return { size: made.image.size, table: Buffer.from(table), parts: parts.slice(1).map(part => ({ place: part.place, name: part.contents instanceof Uint8Array ? "opening.bnr" : part.contents.file, size: part.contents instanceof Uint8Array ? part.contents.length : part.contents.size })) };
+    };
+
+    for (const edge of ["", "Inner", "Outer"])
+    {
+        const { table, parts, size } = placed(edge);
+        assert.deepEqual(parts.map(part => part.name), ["opening.bnr", ...files.map(file => file.name)]);
+        assert.ok(parts.every((part, index) => 0 === part.place % 0x100 && part.place + part.size <= (parts[index + 1]?.place ?? size)), "none lies in another");
+
+        //The list names the same places
+        const count = table.readUInt32BE(8);
+        const entries = Array.from({ length: count }, (_, index) => [0, 4, 8].map(offset => table.readUInt32BE(index * 12 + offset))).filter(([kind = 0]) => 0 === kind >>> 24);
+        assert.deepEqual(entries.map(([, place, length]) => place + " " + length).sort(), parts.map(part => part.place + " " + part.size).sort());
+    }
+
+    const [inner, outer] = [placed("Inner"), placed("Outer")];
+    assert.ok(inner.size < 1024 * 1024);
+    assert.equal(outer.size, discSize);
+    assert.deepEqual(outer.parts.slice(0, 2), inner.parts.slice(0, 2), "what's read at the start stays beside the program");
+    assert.ok(discSize - 0x100 < (outer.parts.at(-1)?.place ?? 0) + 5000 && (outer.parts[2]?.place ?? 0) > discSize - 16 * 1024);
+    assert.ok(placed("Outer", files.slice(0, 1)).size < 1024 * 1024, "without other files the image stays small");
+
+    //A full disc takes the same files at either edge
+    const filled = (edge: string, size: number) => "image" in makeDiscImage(contents({ disc: { ...disc, edge: edge }, files: [{ name: "Assets/Big", contents: { file: "Big", size: size } }] }));
+    assert.deepEqual([filled("Inner", discSize - 0x10000), filled("Outer", discSize - 0x10000), filled("Inner", discSize - 0x1000), filled("Outer", discSize - 0x1000)], [true, true, false, false]);
 });
 
 test("refuses a program or an apploader the console couldn't load", () =>

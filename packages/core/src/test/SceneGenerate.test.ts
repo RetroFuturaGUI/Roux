@@ -1728,7 +1728,52 @@ test("copies the MP3s a console's scenes name. Warns about other audio and about
         assert.deepEqual(await generate(), [["warning", 4, "The GameCube's audio takes 7.0 MB of its memory, which holds the whole program too. Beside the app (<AssetPlace>), audio is read a little at a time instead."]]);
         writeFileSync(project, readFileSync(project, "utf8").replace("</Platforms>\n", "</Platforms>\n    <GameCube>\n        <Language Name=\"C++\" Standard=\"23\"/>\n        <Compiler>\"devkitPPC\"</Compiler>\n        <AssetPlace>\"BesideApp\"</AssetPlace>\n        <ExtraAssets>{ \"Assets/Audio\" }</ExtraAssets>\n    </GameCube>\n"));
         assert.deepEqual(await generate(), [], "<ExtraAssets> may list them too");
-        assert.ok(read(folder, "source/generated/Project.cmake").includes("    set(ROUX_BESIDE_ASSETS\n        \"${PROJECT_SOURCE_DIR}/Assets/Audio/Jingle.mp3\" \"Assets/Audio/Jingle.mp3\"\n" + listed));
+        const jingle = "        \"${PROJECT_SOURCE_DIR}/Assets/Audio/Jingle.mp3\" \"Assets/Audio/Jingle.mp3\"\n";
+        assert.ok(read(folder, "source/generated/Project.cmake").includes("    set(ROUX_BESIDE_ASSETS\n" + listed.replace("    )\n", jingle + "    )\n")), "as the scene names them");
+    }
+    finally
+    {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("lists the files beside a console's app in the order they lie on its disc", async () =>
+{
+    const scene = (name: string, lines: string) => "<Scene Name=\"" + name + "\">\n" + lines + "    <Lasagna Name=\"RootLasagna\" Rows=1 Columns=1/>\n</Scene>\n";
+    const audio = (name: string) => "    <Audio Name=\"" + name + "\" File=Assets.Audio." + name + ".mp3/>\n";
+    const folder = await windowProject(appWindow);
+    const project = path.join(folder, "Project.bechaml");
+    const block = (layout: string) => "    <GameCube>\n        <Language Name=\"C++\" Standard=\"23\"/>\n        <Compiler>\"devkitPPC\"</Compiler>\n        <Output>\"DiscImage\"</Output>\n        <ExtraAssets>{ \"Assets/Levels\" }</ExtraAssets>\n        <Disc Game=\"q9\" Region=\"E\" Publisher=\"my\">" + layout + "</Disc>\n    </GameCube>\n";
+    const order = () => [...(/set\(ROUX_BESIDE_ASSETS\n([^)]*)\)/.exec(read(folder, "source/generated/Project.cmake"))?.[1] ?? "").matchAll(/"Assets\/[^/]*\/([^"]*)"$/gm)].map(match => match[1]);
+
+    try
+    {
+        for (const [name, contents] of [["Levels/A.txt", "a"], ["Levels/B.txt", "b"], ...["Menu", "Both", "Other"].map(track => ["Audio/" + track + ".mp3", Buffer.concat([Buffer.from([0xFF, 0xFB, 0x90, 0x00]), Buffer.alloc(413), Buffer.from([0xFF, 0xFB, 0x90, 0x00]), Buffer.alloc(413)])] as const)] as const)
+        {
+            mkdirSync(path.dirname(path.join(folder, "Assets", name)), { recursive: true });
+            writeFileSync(path.join(folder, "Assets", name), contents);
+        }
+
+        writeFileSync(path.join(folder, "source", "code", "Scenes", "MenuScene.bechaml"), scene("MenuScene", audio("Both") + audio("Menu")));
+        writeFileSync(path.join(folder, "source", "code", "Scenes", "OtherScene.bechaml"), scene("OtherScene", audio("Other") + audio("Both")));
+        withPlatforms(folder, ["GameCube"]);
+        const plain = readFileSync(project, "utf8").replace("<Assets>{ }</Assets>", "<Assets>{ \"Assets\" }</Assets>");
+        const generate = async (layout: string) =>
+        {
+            writeFileSync(project, plain.replace("</Platforms>\n", "</Platforms>\n" + block(layout)));
+            return (await generateProject(folder)).problems.filter(problem => !/picture|banner/i.test(problem.message)).map(problem => [problem.severity, problem.line, problem.message]);
+        };
+
+        assert.deepEqual(await generate(""), []);
+        assert.deepEqual(order(), ["A.txt", "B.txt", "Other.mp3", "Menu.mp3", "Both.mp3"]);
+        assert.deepEqual(await generate("<Layout Edge=\"Outer\">{ \"Assets/Levels/A.txt\", \"Assets/Audio/Menu.mp3\" }</Layout>"), []);
+        assert.deepEqual(order(), ["B.txt", "Other.mp3", "Both.mp3", "Menu.mp3", "A.txt"]);
+
+        //One that's there but on no disc only warns. One that isn't there stops Generate
+        writeFileSync(path.join(folder, "Assets", "Unused.txt"), "");
+        const line = plain.slice(0, plain.indexOf("</Platforms>\n")).split("\n").length + 6;
+        assert.deepEqual(await generate("<Layout>{ \"Assets/Unused.txt\" }</Layout>"), [["warning", line, "Assets/Unused.txt isn't on the disc: no scene shown there names it, and <ExtraAssets> doesn't list it."]]);
+        assert.deepEqual(await generate("<Layout>{ \"Assets/Gone.txt\" }</Layout>"), [["error", line, "There's no Assets/Gone.txt in the project."]]);
     }
     finally
     {

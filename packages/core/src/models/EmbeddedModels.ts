@@ -17,14 +17,19 @@ const modelPictureEnding = ".model";
 //A model, converted once for all consoles.
 interface ConvertedModel
 {
-    readonly files: readonly ConvertedFile[]; //itself and its pictures
+    readonly files: readonly ConvertedFile[]; //itself, then its pictures, as the app reads them
     readonly sizes: ReadonlyMap<string, number>; //by the name in the program
     readonly mistakes: readonly string[]; //each what a warning says, with {platform} for the console's name
     readonly isProgramMissing?: boolean;
 }
 
+export interface ConvertedModels extends ConvertedFiles
+{
+    readonly filesOf: ReadonlyMap<string, readonly ConvertedFile[]>; //each model with its pictures, by the model's name in the app
+}
+
 //uses. Per platform as the files named by the markup it shows. converter. Undefined where nothing can convert a model.
-export async function embedModels(folder: string, uses: ReadonlyMap<string, readonly FileUse[]>, converter: ModelConverter | undefined): Promise<ConvertedFiles>
+export async function embedModels(folder: string, uses: ReadonlyMap<string, readonly FileUse[]>, converter: ModelConverter | undefined): Promise<ConvertedModels>
 {
     const problems: GenerateProblem[] = [];
     const converted = new Map<string, Buffer>();
@@ -70,7 +75,7 @@ export async function embedModels(folder: string, uses: ReadonlyMap<string, read
     }
 
     const stale = await staleConverted(folder, embeddedModelsFolder, byPlatform, bytes => isConvertedModel(bytes) || isConvertedPicture(bytes));
-    return { byPlatform: byPlatform, converted: converted, sources: sources, stale: stale, sizes: totals, problems: problems };
+    return { byPlatform: byPlatform, converted: converted, sources: sources, stale: stale, sizes: totals, problems: problems, filesOf: new Map([...models].map(([name, model]) => [name, model.files])) };
 }
 
 async function convertModel(folder: string, use: FileUse, converter: ModelConverter | undefined, converted: Map<string, Buffer>, sources: Record<string, string>): Promise<ConvertedModel>
@@ -127,10 +132,9 @@ async function convertModel(folder: string, use: FileUse, converter: ModelConver
     if (!(await readFile(file).catch(() => undefined))?.equals(model.bytes))
         converted.set(file, model.bytes);
 
-    files.set(target.runtimeFile, target);
     sizes.set(target.runtimeFile, model.bytes.length);
     [use.source, ...model.files].forEach(source => remember(source, target.file));
-    return { files: [...files.values()], sizes: sizes, mistakes: mistakes };
+    return { files: [target, ...files.values()], sizes: sizes, mistakes: mistakes };
 }
 
 const isConvertedModel = (bytes: Buffer) => plgnMark === bytes.toString("latin1", 0, plgnMark.length);

@@ -38,7 +38,8 @@ const programHeaderSize = 0x100;
 const programSectionCount = 18;
 const alignment = 0x100;
 const sectorSize = 0x800;
-const discSize = 1459978240; //what fits on a GameCube's disc
+export const discSize = 1459978240; //what fits on a GameCube's disc
+const bannerName = "opening.bnr";
 const largestTable = 512 * 1024; //RetroFuturaGUI takes no bigger one (source/Libogc/DiscFileTable.hpp)
 
 const roundUp = (value: number, step: number) => Math.ceil(value / step) * step;
@@ -55,7 +56,7 @@ export function makeDiscImage(contents: DiscContents): { readonly image: DiscIma
 
     const programOffset = roundUp(apploaderOffset + apploader.length, alignment);
     const tableOffset = roundUp(programOffset + program.length, alignment);
-    const made = filesAt(tableOffset, [{ name: "opening.bnr", contents: banner }, ...contents.files]);
+    const made = filesAt(tableOffset, [{ name: bannerName, contents: banner }, ...contents.files], "Outer" === disc.edge);
 
     if ("problem" in made)
         return made;
@@ -76,7 +77,7 @@ export function makeDiscImage(contents: DiscContents): { readonly image: DiscIma
 //A disc with files and nothing that starts, for a program Dolphin runs by itself
 export function makeFilesImage(title: string, files: readonly DiscFile[]): { readonly image: DiscImage } | { readonly problem: string }
 {
-    const made = filesAt(apploaderOffset, files);
+    const made = filesAt(apploaderOffset, files, false);
     return "problem" in made ? made : { image: { size: made.size, parts: [{ place: 0, contents: discHeader("G00E00", title, apploaderOffset, made.tableSize) }, ...made.parts] } };
 }
 
@@ -93,8 +94,9 @@ function discHeader(id: string, title: string, tableOffset: number, tableSize: n
     return header;
 }
 
-//The list of files and the files behind it, with where the disc ends
-function filesAt(tableOffset: number, files: readonly DiscFile[]): { readonly tableSize: number; readonly size: number; readonly parts: DiscImage["parts"] } | { readonly problem: string }
+//The list of files and the files behind it in the order given, with where the disc ends.
+//isOuter. Up to the disc's outer edge, but for what's read before the app opens anything else
+function filesAt(tableOffset: number, files: readonly DiscFile[], isOuter: boolean): { readonly tableSize: number; readonly size: number; readonly parts: DiscImage["parts"] } | { readonly problem: string }
 {
     //Roux and the library have the same rules, so a wrong name never makes a disc the app would refuse
     const mistake = files.map(file => appFileName === file.name ? "" : assetNameMistake(file.name, "BesideApp")).find(Boolean);
@@ -102,18 +104,45 @@ function filesAt(tableOffset: number, files: readonly DiscFile[]): { readonly ta
     if (mistake)
         return { problem: mistake };
 
-    const tableSize = fileTable(files, 0).table.length;
+    const tableSize = fileTable(files, new Map()).length;
 
     if (largestTable < tableSize)
         return { problem: "There are too many files for a disc: their list takes " + kilobytes(tableSize) + ", and " + kilobytes(largestTable) + " fit." };
 
-    const { table, parts, end } = fileTable(files, roundUp(tableOffset + tableSize, alignment));
-    const size = roundUp(end, sectorSize);
+    const first = roundUp(tableOffset + tableSize, alignment);
+    const all = placesOf(files, first);
+    const size = roundUp(all.end, sectorSize);
 
     if (discSize < size)
         return { problem: "The files are too big for a disc by " + Math.ceil((size - discSize) / 1024 / 1024) + " MB. It holds " + Math.floor(discSize / 1024 / 1024) + " MB." };
 
-    return { tableSize: tableSize, size: size, parts: [{ place: tableOffset, contents: table }, ...parts] };
+    const near = files.filter(file => [bannerName, appFileName].includes(file.name));
+    const far = files.filter(file => !near.includes(file));
+    const isApart = isOuter && 0 < far.length;
+    const farSize = placesOf(far, 0).end;
+    const places = isApart ? new Map([...placesOf(near, first).places, ...placesOf(far, Math.floor((discSize - farSize) / alignment) * alignment).places]) : all.places;
+    return { tableSize: tableSize, size: isApart ? discSize : size, parts: [{ place: tableOffset, contents: fileTable(files, places) }, ...[...places].map(([file, place]) => ({ place: place, contents: file.contents }))] };
+}
+
+//One file behind the other, and where the last one ends
+function placesOf(files: readonly DiscFile[], first: number): { readonly places: ReadonlyMap<DiscFile, number>; readonly end: number }
+{
+    const places = new Map<DiscFile, number>();
+    let end = first;
+
+    for (const file of files)
+    {
+        const place = roundUp(end, alignment);
+        places.set(file, place);
+        end = place + sizeOf(file);
+    }
+
+    return { places: places, end: end };
+}
+
+function sizeOf({ contents }: DiscFile): number
+{
+    return contents instanceof Uint8Array ? contents.length : contents.size;
 }
 
 interface Folder
@@ -124,7 +153,7 @@ interface Folder
 
 //The list of files with where each one goes. An entry has 12 bytes. For a file where its name starts, its place and its size; for a
 //folder a 1 in front, the entry it lies in and the one after its last. The disc's own folder comes first. The names follow
-function fileTable(files: readonly DiscFile[], firstPlace: number): { table: Buffer; parts: DiscImage["parts"]; end: number }
+function fileTable(files: readonly DiscFile[], places: ReadonlyMap<DiscFile, number>): Buffer
 {
     const root: Folder = { folders: new Map(), files: new Map() };
 
@@ -144,9 +173,7 @@ function fileTable(files: readonly DiscFile[], firstPlace: number): { table: Buf
 
     const entries: number[][] = [];
     const names: string[] = [];
-    const parts: { place: number; contents: DiscFile["contents"] }[] = [];
     let nameSize = 0;
-    let place = firstPlace;
 
     const addName = (name: string) =>
     {
@@ -162,13 +189,8 @@ function fileTable(files: readonly DiscFile[], firstPlace: number): { table: Buf
         const entry = [0x01000000 + name, parent, 0];
         entries.push(entry);
 
-        for (const [fileName, { contents }] of folder.files)
-        {
-            const size = contents instanceof Uint8Array ? contents.length : contents.size;
-            entries.push([addName(fileName), place, size]);
-            parts.push({ place: place, contents: contents });
-            place = roundUp(place + size, alignment);
-        }
+        for (const [fileName, file] of folder.files)
+            entries.push([addName(fileName), places.get(file) ?? 0, sizeOf(file)]);
 
         for (const [folderName, inside] of folder.folders)
             addFolder(inside, addName(folderName), index);
@@ -180,7 +202,7 @@ function fileTable(files: readonly DiscFile[], firstPlace: number): { table: Buf
     const table = Buffer.alloc(entries.length * 12 + nameSize + 1); //ends with one more zero
     entries.flat().forEach((value, index) => table.writeUInt32BE(value, index * 4));
     table.write(names.join(""), entries.length * 12, "latin1");
-    return { table: table, parts: parts, end: place };
+    return table;
 }
 
 //Why the console couldn't load the program. "" when it can

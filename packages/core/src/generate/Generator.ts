@@ -12,7 +12,8 @@ import { platformBitmapFonts } from "../fonts/PlatformFonts.js";
 import { depotNotes } from "../depot/DepotChecks.js";
 import { fontNotes, type FindLicense } from "../depot/FontNotes.js";
 import { discNotes } from "../disc/DiscChecks.js";
-import { assetNameMistake, assetNotes, assetPlaceOf, extraAssets, type ExtraAsset } from "../project/AssetPlace.js";
+import { discOrder, isListed, layoutNotes } from "../disc/DiscLayout.js";
+import { assetNameMistake, assetNotes, assetPlaceOf, extraAssets, runtimeName, type ExtraAsset } from "../project/AssetPlace.js";
 import { assetKinds } from "../project/Assets.js";
 import { bitmapFontPlatforms, discPlatforms } from "../project/Catalog.js";
 import { depotFieldOffset } from "../project/DepotFile.js";
@@ -23,9 +24,9 @@ import { schemaVersion, type Schema } from "../schema/Schema.js";
 import { headersHash, schemaFile, schemaFileName, schemaPath } from "../schema/SchemaFile.js";
 import { cmakeRegions, headerExtensions, libraryGeneratedFolder, projectCMakePath, projectCMakeText, skippedFolders, sourceExtensions, type EmbeddedAsset, type ProjectFiles } from "./ProjectCMake.js";
 import { generatedMark, type FileUse } from "./MarkupGenerator.js";
-import { embedModels, embeddedModelsFolder } from "../models/EmbeddedModels.js";
+import { embedModels, embeddedModelsFolder, type ConvertedModels } from "../models/EmbeddedModels.js";
 import { polygonomiconFolder, polygonomiconSources, type ModelConverter } from "../models/Polygonomicon.js";
-import { writeConverted, type ConvertedFiles } from "../pictures/ConvertedFiles.js";
+import { convertedExtension, writeConverted, type ConvertedFile, type ConvertedFiles } from "../pictures/ConvertedFiles.js";
 import { embedPictures } from "../pictures/EmbeddedPictures.js";
 import { orientationsHolding, projectConditionPlatforms, type ConditionPlatforms } from "./ConditionCode.js";
 import { generatePrefab, generatedPrefabsFolder, libraryPrefabsFolder, prefabName, type PrefabModel, type PrefabProject } from "./PrefabGenerator.js";
@@ -70,7 +71,7 @@ const libraryFolderName = "RetroFuturaGUI";
 const codeFolder = "source/code";
 
 //Raised whenever Roux writes other text from the same files, so a newer Roux generates again.
-const generatorRevision = 10;
+const generatorRevision = 11;
 
 //What a console's GPU reads only once it's converted. The other files of <ExtraAssets> are copied as they are
 const convertedPictures = [".png", ".jpg", ".jpeg"];
@@ -187,6 +188,14 @@ interface MarkupOutputs
     readonly outputs: Map<string, string>;
     readonly leftOut: ReadonlyMap<string, readonly string[]>;
     readonly files: ReadonlyMap<string, readonly FileUse[]>;
+    readonly groups: ReadonlyMap<string, FileGroups>;
+}
+
+//The same files by who names them, for the order on a disc
+interface FileGroups
+{
+    readonly anywhere: readonly FileUse[]; //flavors and windows
+    readonly scenes: readonly (readonly FileUse[])[]; //in the order the windows list them
 }
 
 //The scenes' and windows' files and the start function (Roux plan, 6.2.1): every .bechaml in source/code/ whose root is
@@ -198,7 +207,8 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
     const outputs = new Map<string, string>();
     const leftOut = new Map<string, readonly string[]>();
     const files = new Map<string, FileUse[]>();
-    const nothing = { outputs: outputs, leftOut: leftOut, files: files };
+    const groups = new Map<string, FileGroups>();
+    const nothing = { outputs: outputs, leftOut: leftOut, files: files, groups: groups };
     const scenes: { file: string; text: string; document: Document }[] = [];
     const windows: { file: string; text: string; document: Document }[] = [];
     const projectPrefabs: SceneInput[] = [];
@@ -360,7 +370,9 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
         const unshown = [...shownOn].filter(([, platforms]) => !platforms.has(platform)).map(([name]) => name).sort(byName);
         leftOut.set(platform, unshown.flatMap(name => sceneSources.get(name) ?? []));
         const shown = [...sceneFiles].filter(([name]) => shownOn.get(name)?.has(platform)).flatMap(([, uses]) => uses);
-        files.set(platform, [...anywhere, ...shown].filter(use => use.platforms.includes(platform)));
+        const onPlatform = (uses: readonly FileUse[]) => uses.filter(use => use.platforms.includes(platform));
+        files.set(platform, onPlatform([...anywhere, ...shown]));
+        groups.set(platform, { anywhere: onPlatform(anywhere), scenes: [...shownOn].filter(([, platforms]) => platforms.has(platform)).map(([name]) => onPlatform(sceneFiles.get(name) ?? [])) });
     }
 
     if (0 < scenes.length)
@@ -415,7 +427,7 @@ async function markupOutputs(folder: string, namespace: string, startWindow: str
             problems.push({ file: file, line: 1, column: 1, severity: "error", message: "Roux didn't write this file, so it doesn't overwrite it: move it away, or rename the scene." });
     }
 
-    return { outputs: outputs, leftOut: leftOut, files: files };
+    return { outputs: outputs, leftOut: leftOut, files: files, groups: groups };
 }
 
 //RetroFuturaGUI's predefined prefabs: source/Prefabs/<Name>/<Name>.bechaml, each in a folder of its own
@@ -728,7 +740,7 @@ export async function generateProject(folder: string, findLicense?: FindLicense,
     {
         const settings = values.platformSettings[platform];
 
-        for (const note of await discNotes(settings?.disc, settings?.banner, folder, values.name, values.authors))
+        for (const note of [...await discNotes(settings?.disc, settings?.banner, folder, values.name, values.authors), ...await layoutNotes(settings, folder, values.assets)])
         {
             if ("note" !== note.severity)
                 at(discFieldOffset(document, platform, note.field), note.severity, note.text);
@@ -758,7 +770,7 @@ export async function generateProject(folder: string, findLicense?: FindLicense,
     const platformStartWindows = new Map(values.platforms.flatMap(platform => values.platformSettings[platform]?.startWindow ? [[platform, values.platformSettings[platform]?.startWindow ?? ""] as [string, string]] : []));
     const bitmapFonts = await platformBitmapFonts(folder, values);
     const fontTables = new Map([...bitmapFonts].map(([platform, fonts]) => [platform, fonts.map(font => font.table)] as const));
-    const { outputs, leftOut, files: namedFiles } = await markupOutputs(folder, values.name, values.startWindow, platformStartWindows, values.assets, values.features, projectConditionPlatforms(values), fontTables, message => at(elementOffset(document, "StartWindow"), "error", message), problems);
+    const { outputs, leftOut, files: namedFiles, groups } = await markupOutputs(folder, values.name, values.startWindow, platformStartWindows, values.assets, values.features, projectConditionPlatforms(values), fontTables, message => at(elementOffset(document, "StartWindow"), "error", message), problems);
     const extra = new Map<string, readonly ExtraAsset[]>();
 
     for (const platform of values.platforms.filter(name => discPlatforms.includes(name)))
@@ -829,7 +841,21 @@ export async function generateProject(folder: string, findLicense?: FindLicense,
         }
 
         embedded.set(platform, [...fonts, ...(isBeside(platform) ? [] : assets)]);
-        beside.set(platform, isBeside(platform) ? assets : []);
+
+        if (!isBeside(platform))
+        {
+            beside.set(platform, []);
+            continue;
+        }
+
+        const settings = values.platformSettings[platform];
+        const layout = settings?.disc?.layout ?? [];
+        const allNamed = [...(namedFiles.get(platform) ?? []), ...(extra.get(platform) ?? [])].map(use => use.file);
+        const { order, unusedEntries } = besideOrder(assets, models, groups.get(platform), allNamed, layout.map(name => runtimeName(name, values.assets)));
+        beside.set(platform, order);
+
+        for (const index of "DiscImage" === settings?.output ? unusedEntries : [])
+            at(layoutEntryOffset(document, platform, index), "warning", layout[index] + " isn't on the disc: no scene shown there names it, and <ExtraAssets> doesn't list it.");
     }
 
     const stale = await staleFiles(folder, outputs);
@@ -937,7 +963,25 @@ function valueMistakes(values: ProjectValues, document: Document): { offset: num
 function platformAssets(platform: string, isBeside: boolean, converted: readonly ConvertedFiles[], copied: readonly EmbeddedAsset[]): EmbeddedAsset[]
 {
     const files = converted.flatMap(kind => kind.byPlatform.get(platform) ?? []);
-    return [...files.map(file => ({ place: file.file, runtimeName: file.runtimeFile + (isBeside ? path.extname(file.file) : "") })), ...copied];
+    return [...files.map(file => ({ place: file.file, runtimeName: isBeside ? besideName(file) : file.runtimeFile })), ...copied];
+}
+
+function besideName(file: ConvertedFile): string
+{
+    return file.runtimeFile + path.extname(file.file);
+}
+
+//The files beside an app in their order on its disc, and which entries of <Layout> brought none.
+//named. Every file the markup or <ExtraAssets> names. layout. The entries by their names in the app
+function besideOrder(assets: readonly EmbeddedAsset[], models: ConvertedModels, groups: FileGroups | undefined, named: readonly string[], layout: readonly (string | undefined)[]): { readonly order: readonly EmbeddedAsset[]; readonly unusedEntries: readonly number[] }
+{
+    const byName = new Map(assets.map(asset => [asset.runtimeName, asset]));
+    const filesOf = (file: string) => [...(models.filesOf.get(file) ?? []).map(besideName), file + convertedExtension, file].filter(name => byName.has(name));
+    const allOf = (uses: readonly FileUse[]) => uses.flatMap(use => filesOf(use.file));
+    const names = [...byName.keys()];
+    const listed = layout.map(entry => undefined === entry ? [] : [...named.filter(file => isListed(entry, file)).flatMap(filesOf), ...names.filter(name => isListed(entry, name))]);
+    const order = discOrder({ names: names, anywhere: allOf(groups?.anywhere ?? []), scenes: (groups?.scenes ?? []).map(allOf), listed: listed });
+    return { order: order.flatMap(name => byName.get(name) ?? []), unusedEntries: [...listed.keys()].filter(index => 0 === listed[index]?.length) };
 }
 
 //What a console's program carries when that takes much of its memory. Reported where the last file of the largest kind is named
@@ -990,6 +1034,14 @@ function platformElementOffset(document: Document, platform: string, name: strin
     const element = block && findChild(block, { name: name });
     const entry = undefined !== index && "List" === element?.value?.kind ? element.value.items[index] : undefined;
     return entry?.start ?? element?.start ?? block?.start ?? 0;
+}
+
+function layoutEntryOffset(document: Document, platform: string, index: number): number
+{
+    const block = document.root && findChild(document.root, { name: platform });
+    const disc = block && findChild(block, { name: "Disc" });
+    const value = disc && findChild(disc, { name: "Layout" })?.value;
+    return ("List" === value?.kind ? value.items[index]?.start : undefined) ?? disc?.start ?? 0;
 }
 
 //Roux's C++ files and the folders holding its headers, in a fixed order so Project.cmake only changes with them: those

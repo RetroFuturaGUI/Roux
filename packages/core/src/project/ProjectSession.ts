@@ -7,6 +7,7 @@ import type { Diagnostic, Document } from "../bechaml/Syntax.js";
 import { depotEntry, depotNotes, depotPathMistake } from "../depot/DepotChecks.js";
 import { bannerPathMistake, readBannerPicture } from "../disc/BannerChecks.js";
 import { discNotes } from "../disc/DiscChecks.js";
+import { layoutNotes } from "../disc/DiscLayout.js";
 import { assetNotes, extraAssetsMistake } from "./AssetPlace.js";
 import { editAppSettings, newAppSettingsText, readAppSettings } from "./AppSettingsFile.js";
 import { discPlatforms } from "./Catalog.js";
@@ -195,7 +196,7 @@ export class ProjectSession
 
             const placeNotes = await assetNotes(settings, this.folder, values.assets);
 
-            for (const name of (settings?.extraAssets ?? []).filter(candidate => !extraAssetsMistake([candidate])))
+            for (const name of [...settings?.extraAssets ?? [], ...settings?.disc?.layout ?? []].filter(candidate => !extraAssetsMistake([candidate])))
                 pictures.set(path.join(this.folder, name), await fileStamp(path.join(this.folder, name)));
 
             if (!settings?.output || "Homebrew" === settings.output)
@@ -221,7 +222,7 @@ export class ProjectSession
 
             outputs[platform] =
             {
-                notes: [...placeNotes, ...(isPackage ? await depotNotes(settings.depot, settings.banner, values, this.folder) : await discNotes(settings.disc, settings.banner, this.folder, values.name, values.authors))],
+                notes: [...placeNotes, ...(isPackage ? await depotNotes(settings.depot, settings.banner, values, this.folder) : [...await discNotes(settings.disc, settings.banner, this.folder, values.name, values.authors), ...await layoutNotes(settings, this.folder, values.assets)])],
                 bannerPicture: bytes ? "data:image/png;base64," + bytes.toString("base64") : "",
                 ...(isPackage ? { entry: depotEntry(settings.depot, settings.banner, values) } : {})
             };

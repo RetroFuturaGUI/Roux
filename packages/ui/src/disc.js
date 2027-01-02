@@ -21,7 +21,7 @@ let discCatalog =
     textBytes: { ShortName: 31, ShortMaker: 31, LongName: 63, LongMaker: 63, Description: 127 }
 };
 
-const emptyDisc = { system: "", game: "", region: "", publisher: "", consoleRegion: "", number: 0, version: 0 };
+const emptyDisc = { system: "", game: "", region: "", publisher: "", consoleRegion: "", number: 0, version: 0, edge: "", layout: [] };
 const emptyBanner = { image: "", texts: [] };
 const emptyBannerText = { shortName: "", longName: "", shortMaker: "", longMaker: "", description: "" };
 let mockOutput = "DiscImage";
@@ -123,6 +123,7 @@ function showDisc()
         showDiscInput(document.getElementById(input.id), String((input.isBanner ? settings : disc)[input.key]), name);
 
     showDiscSelects(disc);
+    showDiscInput(document.getElementById("disc-layout"), disc.layout.join("\n"), "Layout");
 
     const picture = projectSnapshot?.outputs[platform]?.bannerPicture ?? "";
     const banner = document.getElementById("disc-banner");
@@ -202,6 +203,7 @@ function showDiscInput(input, value, name)
 
 function showDiscSelects(disc)
 {
+    showDiscEdge(disc);
     const systems = discCatalog.systems.map(system => ({ label: system.letter + "  " + system.name, value: system.letter }));
     fillSelect(document.getElementById("disc-system"), withFileValue(systems, disc.system), disc.system || "G");
 
@@ -231,6 +233,17 @@ function showDiscSelects(disc)
     document.getElementById("disc-console-hint").textContent = disc.region || disc.consoleRegion
         ? "Starts on " + name + "'s consoles only, " + ("Europe" == name ? "which show 50 and 60 Hz" : "which show 60 Hz") + ". On the disc at 0x458 as " + discCatalog.consoleRegions.indexOf(name) + "."
         : "Follows from the region.";
+}
+
+//"" stands for the inner edge, as in the file
+function showDiscEdge(disc)
+{
+    const edges = [{ label: "Inner edge, right behind the program", value: "" }, { label: "Outer edge, where the drive reads faster", value: "Outer" }];
+    const edge = "Inner" == disc.edge ? "" : disc.edge;
+    fillSelect(document.getElementById("disc-edge"), withFileValue(edges, edge), edge);
+    document.getElementById("disc-edge-hint").textContent = "Outer" == edge
+        ? "The image always takes 1.4 GB, and writing it takes longer. SD cards and devices that replace the drive gain nothing."
+        : "The image is as small as the app. At the outer edge the drive reads about half as fast again, but the image always takes 1.4 GB.";
 }
 
 //A value written into the file by hand is shown too, even when it's wrong
@@ -491,6 +504,20 @@ function wireDiscFields()
     {
         const name = consoleSelect.value;
         editDisc("ConsoleRegion", disc => ({ ...disc, consoleRegion: name }), false);
+    });
+
+    const edge = document.getElementById("disc-edge");
+    edge.addEventListener("change", () =>
+    {
+        const name = edge.value;
+        editDisc("Edge", disc => ({ ...disc, edge: name }), false);
+    });
+
+    const layout = document.getElementById("disc-layout");
+    layout.addEventListener("input", () =>
+    {
+        const names = layout.value.split("\n").map(line => line.trim()).filter(Boolean);
+        editDisc("Layout", disc => ({ ...disc, layout: names }), true);
     });
 
     document.getElementById("disc-languages").addEventListener("click", event =>

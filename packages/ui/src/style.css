@@ -977,6 +977,13 @@ fieldset > button.add
 .warnings .warning::before { content: "⚠"; color: var(--roux-warning); }
 .warnings .error::before { content: "✖"; color: var(--roux-error); }
 
+.disc-advice
+{
+    margin: 10px 0;
+    padding: 6px 10px;
+    border-left: 3px solid var(--roux-accent);
+}
+
 /* Build tab. */
 .build-actions
 {

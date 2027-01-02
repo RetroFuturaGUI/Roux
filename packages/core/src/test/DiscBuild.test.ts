@@ -8,7 +8,7 @@ import { buildDiscImage, buildFilesDisc, makesDiscImage } from "../disc/DiscBuil
 import { testApploader, testProgram } from "./TestDisc.js";
 import { testPng } from "./TestPng.js";
 
-const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0 };
+const disc: DiscSettings = { system: "", game: "q9", region: "p", publisher: "my", consoleRegion: "", number: 0, version: 0, edge: "", layout: [] };
 const project = (output: string, settings: DiscSettings | undefined = disc, banner?: BannerSettings) => ({ name: "MyApp", authors: [], platforms: ["GameCube", "Windows"], platformSettings: { GameCube: { output: output, disc: settings, banner: banner }, Windows: { output: output } } }) as unknown as ProjectValues;
 
 test("makes a disc image only for a platform with discs that asks for one", () =>

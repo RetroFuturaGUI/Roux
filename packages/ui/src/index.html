@@ -369,6 +369,17 @@ Rebuilt for other projects: none</pre>
                             <input id="disc-version" class="disc-code" inputmode="numeric" autocomplete="off"/>
                             <span class="hint">0 for the first release, up to 255.</span>
                         </div>
+                        <p class="disc-advice">Play no audio during loading times. The laser would jump between the music and the files, causing slowdowns.</p>
+                        <div class="field" data-disc="Edge">
+                            <label for="disc-edge">Files on the disc</label>
+                            <select id="disc-edge"></select>
+                            <span class="hint" id="disc-edge-hint"></span>
+                        </div>
+                        <div class="field" data-disc="Layout">
+                            <label for="disc-layout">Fastest place</label>
+                            <textarea id="disc-layout" rows="3" spellcheck="false" placeholder="Assets/Models/Ship"></textarea>
+                            <span class="hint">One file or folder per line relative to the project. The first one goes furthest out where the drive reads fastest. The other files follow by themselves, such as those several scenes use.</span>
+                        </div>
                     </fieldset>
 
                     <fieldset id="project-depot" hidden>

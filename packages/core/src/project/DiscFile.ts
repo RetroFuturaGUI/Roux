@@ -1,6 +1,6 @@
 //<Banner> and <Disc> in a platform's block of Project.bechaml (.bechaml/Plan.md 3.4)
 import type { BannerSettings, BannerText, DiscSettings } from "@retrofuturagui/roux-protocol";
-import { formatInteger, formatString } from "../bechaml/Edit.js";
+import { formatInteger, formatList, formatString } from "../bechaml/Edit.js";
 import { findChild, stringAttribute, type BechamlEditor, type ElementPath } from "../bechaml/Editor.js";
 import type { Document, Element } from "../bechaml/Syntax.js";
 import { bannerFields } from "../disc/BannerChecks.js";
@@ -41,7 +41,12 @@ export function readDisc(element: Element, reader: ValueReader): DiscSettings
     if (misplaced)
         reader.problem(misplaced.nameToken ?? misplaced, "<Banner> belongs beside <Disc>, not inside it. Move it out, into the platform's block.");
 
-    reader.knownParts({ ...element, elements: element.elements.filter(child => "Banner" !== child.name) }, [...Object.values(idAttributes).map(attribute => attribute.name), ...Object.values(numberAttributes)], []);
+    reader.knownParts({ ...element, elements: element.elements.filter(child => "Banner" !== child.name) }, [...Object.values(idAttributes).map(attribute => attribute.name), ...Object.values(numberAttributes)], ["Layout"]);
+    const layout = findChild(element, { name: "Layout" });
+
+    if (layout)
+        reader.knownParts(layout, ["Edge"], []);
+
     const text = (key: IdKey) => reader.stringAttribute(element, idAttributes[key].name, idAttributes[key].example);
 
     return {
@@ -51,7 +56,9 @@ export function readDisc(element: Element, reader: ValueReader): DiscSettings
         publisher: text("publisher"),
         consoleRegion: text("consoleRegion"),
         number: reader.integerAttribute(element, numberAttributes.number),
-        version: reader.integerAttribute(element, numberAttributes.version)
+        version: reader.integerAttribute(element, numberAttributes.version),
+        edge: layout ? reader.stringAttribute(layout, "Edge", "\"Outer\"") : "",
+        layout: reader.strings(layout, "{ \"Assets/Models/Ship\" }")
     };
 }
 
@@ -80,7 +87,8 @@ export function isDiscSettings(value: unknown): value is DiscSettings
         return false;
 
     const disc = value as Record<string, unknown>;
-    return idKeys.every(key => "string" === typeof disc[key]) && numberKeys.every(key => "number" === typeof disc[key]);
+    return idKeys.every(key => "string" === typeof disc[key]) && numberKeys.every(key => "number" === typeof disc[key])
+        && "string" === typeof disc.edge && Array.isArray(disc.layout) && disc.layout.every(name => "string" === typeof name);
 }
 
 //Both write what differs from the file and take out what's empty, so the rest keeps its layout and comments
@@ -129,6 +137,26 @@ export function writeDisc(editor: BechamlEditor, block: ElementPath, disc: DiscS
         if (0 !== disc[key] || editor.find(path)?.attributes.some(attribute => numberAttributes[key] === attribute.name))
             editor.setAttribute(path, numberAttributes[key], formatInteger(disc[key]));
     }
+
+    writeLayout(editor, [...path, { name: "Layout" }], disc);
+}
+
+function writeLayout(editor: BechamlEditor, path: ElementPath, disc: DiscSettings): void
+{
+    if (!disc.edge && 0 === disc.layout.length)
+    {
+        editor.remove(path);
+        return;
+    }
+
+    editor.ensure(path);
+    writeText(editor, path, "Edge", disc.edge);
+    const value = editor.find(path)?.value;
+    const written = "List" === value?.kind ? value.items.map(item => "String" === item.kind ? item.value : "") : [];
+
+    //Only another list is written, so the lines of this one stay as they are
+    if (written.length !== disc.layout.length || written.some((name, index) => name !== disc.layout[index]))
+        editor.setValue(path, formatList(disc.layout.map(formatString)));
 }
 
 function textStep(language: string)
@@ -156,8 +184,9 @@ export function discFieldOffset(document: Document, platform: string, field: str
     const block = root && findChild(root, { name: platform });
     const [part = "", language, name] = field.split("/");
     const element = block && findChild(block, { name: ["Banner", "Image", "Text"].includes(part) ? "Banner" : "Disc" });
+    const layout = element && ["Edge", "Layout"].includes(part) ? findChild(element, { name: "Layout" }) : undefined;
     const text = element && undefined !== language ? element.elements.find(child => "Text" === child.name && language === (stringAttribute(child, "Language") ?? "")) : undefined;
-    const owner = text ?? element ?? (block && findChild(block, { name: "Output" })) ?? block ?? root;
+    const owner = text ?? layout ?? element ?? (block && findChild(block, { name: "Output" })) ?? block ?? root;
     const attribute = owner?.attributes.find(candidate => (name ?? part) === candidate.name);
     return attribute?.start ?? ("Description" === name ? text?.value?.start : undefined) ?? owner?.start ?? 0;
 }
